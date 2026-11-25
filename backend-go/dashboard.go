@@ -69,6 +69,15 @@ func numberValue(value any) float64 {
 	}
 }
 
+// Ownership and share rules depend on these keys. Combine hours, countries and
+// individual URLs before applying the same rules to each site's daily revenue.
+func groupedChannelFacts(where, alias string) string {
+	return "(SELECT rf.report_date,rf.source_file,rf.account,rf.ad_unit,rf.domain,rf.channel_id," +
+		"SUM(rf.revenue) revenue,SUM(rf.requests) requests,SUM(rf.matched_requests) matched_requests," +
+		"SUM(rf.impressions) impressions,SUM(rf.clicks) clicks FROM revenue_facts rf WHERE " + where +
+		" GROUP BY rf.report_date,rf.source_file,rf.account,rf.ad_unit,rf.domain,rf.channel_id) " + alias
+}
+
 func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	u := currentUser(r)
@@ -103,16 +112,17 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	where := "report_date BETWEEN ? AND ?"
 	args := []any{start, end}
+	if restOnly && !ready {
+		where += " AND source_file LIKE 'gam-rest:%'"
+	}
 	if scope > 0 {
 		if u.Role == "channel" {
-			where += " AND " + channelDomainScopeSQL("revenue_facts", scope)
+			source = groupedChannelFacts(where, "revenue_facts")
+			where = channelDomainScopeSQL("revenue_facts", scope)
 		} else {
 			where += " AND channel_id=?"
 			args = append(args, scope)
 		}
-	}
-	if restOnly && !ready {
-		where += " AND source_file LIKE 'gam-rest:%'"
 	}
 	upstreamField := ""
 	if ready && u.Role == "admin" {

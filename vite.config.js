@@ -1,8 +1,24 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { gzipSync } from 'node:zlib';
+
+function compressedAssets() {
+  return {
+    name: 'compressed-assets',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      for (const item of Object.values(bundle)) {
+        if (!/\.(js|css)$/.test(item.fileName)) continue;
+        const source = item.type === 'chunk' ? item.code : item.source;
+        if (source.length < 1024) continue;
+        this.emitFile({ type:'asset', fileName:item.fileName + '.gz', source:gzipSync(source) });
+      }
+    }
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), compressedAssets()],
   server: {
     port: 4173,
     proxy: { '/api': 'http://127.0.0.1:4180' }

@@ -1,5 +1,8 @@
 const prefix = 'adx:read-cache:v2:';
 const maxEntries = 8;
+// A preview lives inside an authenticated operations page. Keep its results
+// only for this page lifetime and key them by the selected publisher.
+const previewEntries = new Map();
 
 function keyFor(user) {
   if (!user?.id || user.readOnlyPreview) return '';
@@ -7,6 +10,7 @@ function keyFor(user) {
 }
 
 export function readCached(user, path) {
+  if (user?.readOnlyPreview && user.id) return previewEntries.get(JSON.stringify([user.id,user.channelId,path])) || null;
   const key = keyFor(user);
   if (!key) return null;
   try {
@@ -17,6 +21,13 @@ export function readCached(user, path) {
 }
 
 export function rememberRead(user, path, data) {
+  if (user?.readOnlyPreview && user.id && data?.ok === true) {
+    const key = JSON.stringify([user.id,user.channelId,path]);
+    previewEntries.delete(key);
+    previewEntries.set(key,{savedAt:Date.now(),data});
+    if (previewEntries.size > maxEntries) previewEntries.delete(previewEntries.keys().next().value);
+    return;
+  }
   const key = keyFor(user);
   if (!key || data?.ok !== true) return;
   try {
@@ -29,6 +40,7 @@ export function rememberRead(user, path, data) {
 }
 
 export function clearCachedUser(user) {
+  previewEntries.clear();
   const key = keyFor(user);
   if (!key) return;
   try { sessionStorage.removeItem(key); } catch { /* Storage may be disabled. */ }

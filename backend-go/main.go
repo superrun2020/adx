@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -347,6 +348,19 @@ func (a *app) static(w http.ResponseWriter, r *http.Request) {
 	if err == nil && !info.IsDir() {
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			ext := filepath.Ext(requested)
+			if ext == ".js" || ext == ".css" {
+				w.Header().Add("Vary", "Accept-Encoding")
+				if acceptsGzip(r.Header.Get("Accept-Encoding")) && r.Header.Get("Range") == "" {
+					if compressed, err := os.Open(requested + ".gz"); err == nil {
+						defer compressed.Close()
+						w.Header().Set("Content-Encoding", "gzip")
+						w.Header().Set("Content-Type", mime.TypeByExtension(ext))
+						http.ServeContent(w, r, info.Name(), info.ModTime(), compressed)
+						return
+					}
+				}
+			}
 		} else {
 			w.Header().Set("Cache-Control", "public, max-age=3600")
 		}
@@ -355,6 +369,22 @@ func (a *app) static(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeFile(w, r, filepath.Join(dist, "index.html"))
+}
+
+func acceptsGzip(header string) bool {
+	for _, item := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(item, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		if strings.TrimSpace(params) == "" {
+			return true
+		}
+		key, value, ok := strings.Cut(strings.TrimSpace(params), "=")
+		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return ok && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+	}
+	return false
 }
 
 type sqlQueryer interface {
