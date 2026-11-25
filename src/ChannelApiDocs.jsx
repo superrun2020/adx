@@ -145,7 +145,8 @@ export default function ChannelApiDocs({ user }) {
     if (includeSubdomains) params.set('include_subdomains', 'true');
     if (source === 'rest') params.set('source', 'rest');
     if (mode !== 'domains' && mode !== 'summary') {
-      params.set('sort_by', mode === 'reports' || metrics.some(([key]) => key === sort) ? sort : 'revenue');
+      const allowedSort = metrics.some(([key]) => key === sort) || (mode === 'reports' && selectedDimensions.includes(sort));
+      params.set('sort_by', allowedSort ? sort : 'revenue');
       params.set('sort_order', direction);
     }
     params.set('page', String(page));
@@ -189,8 +190,8 @@ export default function ChannelApiDocs({ user }) {
           <div className="api-docs-field"><label>{t.endpoint}</label><Select value={mode} onChange={setMode} options={endpointOptions} style={selectStyle}/></div>
           <div className="api-docs-field"><label>{t.period}</label><DatePicker.RangePicker value={period} onChange={setPeriod} style={selectStyle}/></div>
           {mode === 'reports' && <>
-            <div className="api-docs-field"><label>{t.dims}</label><Select mode="multiple" value={selectedDimensions} onChange={setDimensions} options={options(dimensions)} style={selectStyle} maxTagCount="responsive"/></div>
-            <div className="api-docs-field"><label>{t.values}</label><Select mode="multiple" value={selectedMetrics} onChange={setMetrics} options={options(metrics)} style={selectStyle} maxTagCount="responsive"/></div>
+            <div className="api-docs-field"><label>{t.dims}</label><Select mode="multiple" value={selectedDimensions} onChange={values => setDimensions(values.length ? values : ['date'])} options={options(dimensions)} style={selectStyle} maxTagCount="responsive"/></div>
+            <div className="api-docs-field"><label>{t.values}</label><Select mode="multiple" value={selectedMetrics} onChange={values => setMetrics(values.length ? values : ['revenue'])} options={options(metrics)} style={selectStyle} maxTagCount="responsive"/></div>
           </>}
           <div className="api-docs-field"><label>{t.domain}</label><Input.TextArea value={domains} onChange={event => setDomains(event.target.value)} placeholder={t.domainHint} autoSize={{minRows: 2, maxRows: 4}}/></div>
           <Checkbox checked={includeSubdomains} onChange={event => setIncludeSubdomains(event.target.checked)}>{t.subdomains}</Checkbox>
@@ -198,7 +199,7 @@ export default function ChannelApiDocs({ user }) {
             <Col xs={12}><div className="api-docs-field"><label>{t.source}</label><Select value={source} onChange={setSource} options={[{value:'rest',label:t.rest},{value:'all',label:t.all}]} style={selectStyle}/></div></Col>
             <Col xs={12}><div className="api-docs-field"><label>{t.size}</label><Select value={pageSize} onChange={setPageSize} options={[100,500,1000,5000].map(value => ({value,label:String(value)}))} style={selectStyle}/></div></Col>
             <Col xs={12}><div className="api-docs-field"><label>{t.page}</label><InputNumber min={1} max={1000000} value={page} onChange={value => setPage(value || 1)} style={selectStyle}/></div></Col>
-            {mode !== 'domains' && mode !== 'summary' && <><Col xs={12}><div className="api-docs-field"><label>{t.sort}</label><Select value={sort} onChange={setSort} options={[...options(metrics),...(mode === 'reports' ? options(dimensions.filter(([key]) => selectedDimensions.includes(key))) : [])]} style={selectStyle}/></div></Col><Col xs={12}><div className="api-docs-field"><label>{t.order}</label><Select value={direction} onChange={setDirection} options={[{value:'desc',label:t.descending},{value:'asc',label:t.ascending}]} style={selectStyle}/></div></Col></>}
+            {mode !== 'domains' && mode !== 'summary' && <><Col xs={12}><div className="api-docs-field"><label>{t.sort}</label><Select value={metrics.some(([key]) => key === sort) || (mode === 'reports' && selectedDimensions.includes(sort)) ? sort : 'revenue'} onChange={setSort} options={[...options(metrics),...(mode === 'reports' ? options(dimensions.filter(([key]) => selectedDimensions.includes(key))) : [])]} style={selectStyle}/></div></Col><Col xs={12}><div className="api-docs-field"><label>{t.order}</label><Select value={direction} onChange={setDirection} options={[{value:'desc',label:t.descending},{value:'asc',label:t.ascending}]} style={selectStyle}/></div></Col></>}
           </Row>
           <details className="api-docs-filters"><summary>{t.filters}</summary><Row gutter={12}>{filterFields.map(key => <Col xs={24} sm={12} key={key}><div className="api-docs-field"><label>{key}</label><Input value={filters[key] || ''} onChange={event => setFilters(current => ({...current,[key]:event.target.value}))} placeholder={key === 'hour' ? '0–23' : key}/></div></Col>)}</Row></details>
         </Col>
