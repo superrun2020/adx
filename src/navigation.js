@@ -13,12 +13,13 @@ export const viewPaths = Object.freeze({
   'channel-links': '/my-links',
   'channel-contract': '/my-contract',
   'channel-billing': '/my-bills',
+	'channel-api-key': '/my-api-key',
   'channel-regression': '/channel-regression',
   api: '/api-docs'
 });
 
 const pathViews = new Map(Object.entries(viewPaths).map(([view, path]) => [path, view]));
-const channelViews = new Set(['dashboard', 'reports', 'channel-links', 'channel-contract', 'channel-regression', 'channel-billing', 'api']);
+const channelViews = new Set(['dashboard', 'reports', 'channel-links', 'channel-contract', 'channel-regression', 'channel-billing', 'channel-api-key', 'api']);
 
 export const adminPermissionOptions = Object.freeze([
   { value: 'dashboard', label: '经营总览' }, { value: 'gam', label: '账号管理' },

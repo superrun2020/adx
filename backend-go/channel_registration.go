@@ -540,9 +540,14 @@ func (a *app) approveChannelRegistration(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	created, err := tx.ExecContext(r.Context(), "INSERT INTO channels(name,email,share_percent,status,internal_only) SELECT ?,?,?,'active',0 WHERE EXISTS ("+
+	_, apiHash, apiCipher, err := a.newChannelAPIKey()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	created, err := tx.ExecContext(r.Context(), "INSERT INTO channels(name,email,share_percent,status,internal_only,api_secret_hash,api_secret_ciphertext) SELECT ?,?,?,'active',0,?,? WHERE EXISTS ("+
 		"SELECT 1 FROM channel_registrations r JOIN users u ON u.id=r.user_id WHERE r.id=? AND r.status='signed' AND u.status='pending')",
-		name, strings.ToLower(fieldString(reg, "email")), share, id)
+		name, strings.ToLower(fieldString(reg, "email")), share, apiHash, apiCipher, id)
 	if err != nil {
 		if duplicateDatabaseKey(err) {
 			writeError(w, 409, "registration_email_unavailable")

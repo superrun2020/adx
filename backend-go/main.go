@@ -29,6 +29,8 @@ type app struct {
 	production     bool
 	attempts       *loginLimiter
 	apiLimiter     *requestLimiter
+	apiQueryLocks  [64]sync.Mutex
+	apiQuerySlots  chan struct{}
 	gamMu          sync.Mutex
 	gamTokens      map[int64]*gamTokenEntry
 	gamBusy        map[int64]bool
@@ -64,6 +66,7 @@ func newApp(root string) (*app, error) {
 		production:    os.Getenv("NODE_ENV") == "production" || os.Getenv("ADX_ENV") == "production",
 		attempts:      newLoginLimiter(),
 		apiLimiter:    newRequestLimiter(),
+		apiQuerySlots: make(chan struct{}, 6),
 		gamTokens:     make(map[int64]*gamTokenEntry),
 		gamBusy:       make(map[int64]bool),
 		gamCreating:   make(map[string]bool),
@@ -77,6 +80,10 @@ func newApp(root string) (*app, error) {
 		return nil, err
 	}
 	if err := a.checkPlatformSchema(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := a.ensureChannelAPIKeys(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -151,6 +158,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/channels/{id}/password", a.auth("admin", a.resetChannelPassword))
 	mux.HandleFunc("POST /api/admin/channels/{id}/api-secret", a.auth("admin", a.rotateChannelSecret))
 	mux.HandleFunc("GET /api/channel/api-secret", a.auth("", a.channelAPISecret))
+	mux.HandleFunc("POST /api/channel/api-secret/rotate", a.auth("channel", a.rotateOwnChannelAPISecret))
 	mux.HandleFunc("GET /api/admin/users", a.auth("admin", a.admins))
 	mux.HandleFunc("POST /api/admin/users", a.auth("admin", a.createAdmin))
 	mux.HandleFunc("PUT /api/admin/users/{id}", a.auth("admin", a.updateAdmin))
@@ -161,6 +169,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/imports", a.auth("admin", a.importRows))
 	mux.HandleFunc("GET /api/admin/imports", a.auth("admin", a.importRuns))
 	mux.HandleFunc("GET /api/public/channel/revenue", a.publicChannelRevenue)
+	mux.HandleFunc("GET /api/public/channel/reports", a.publicChannelReports)
+	mux.HandleFunc("GET /api/public/channel/summary", a.publicChannelSummary)
+	mux.HandleFunc("GET /api/public/channel/domains", a.publicChannelDomains)
 	mux.HandleFunc("GET /api/admin/gam-accounts", a.auth("admin", a.gamAccounts))
 	mux.HandleFunc("POST /api/admin/gam-accounts", a.auth("admin", gamRoute(a.createGamAccount)))
 	mux.HandleFunc("PUT /api/admin/gam-accounts/{id}", a.auth("admin", gamRoute(a.updateGamAccount)))
@@ -375,6 +386,10 @@ func queryMaps(db sqlQueryer, query string, args ...any) ([]map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	return scanMaps(rows)
+}
+
+func scanMaps(rows *sql.Rows) ([]map[string]any, error) {
 	defer rows.Close()
 	columns, err := rows.Columns()
 	if err != nil {

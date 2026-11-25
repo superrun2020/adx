@@ -31,6 +31,7 @@ test('newly registered channels can only open contract management', () => {
   assert.equal(canVisit(pending, 'dashboard'), false);
   assert.equal(canVisit(pending, 'reports'), false);
   assert.equal(canVisit(pending, 'channel-links'), false);
+  assert.equal(canVisit(pending, 'channel-api-key'), false);
   assert.equal(viewForPath('/reports', 'dashboard', pending), 'channel-contract');
   assert.equal(viewForPath('/my-contract', 'dashboard', pending), 'channel-contract');
 });

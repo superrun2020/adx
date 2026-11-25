@@ -424,6 +424,7 @@ export default {
   "API 密钥已复制": "API key copied",
   "复制失败，请手动复制": "Copy failed, please copy manually",
   "渠道 API": "Channel API",
+  "我的 API Key": "My API Key",
   "渠道密钥只允许读取本渠道授权数据": "The channel key only allows reading authorized data of this channel",
   "专用 API Key": "Private API Key",
   "这是当前渠道专用的 API Key，仅能查询本渠道结算数据。": "This is the API Key specific to the current channel. Only the settlement data of this channel can be queried.",

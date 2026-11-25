@@ -38,6 +38,7 @@ const BotReport = React.lazy(() => import('./BotReport.jsx'));
 const ChannelRegistration = React.lazy(() => import('./ChannelRegistration.jsx'));
 const ChannelPortalPage = React.lazy(() => import('./ChannelPortalPage.jsx'));
 const ChannelBilling = React.lazy(() => import('./BillingCenter.jsx'));
+const ChannelApiKeyPage = React.lazy(() => import('./ChannelApiKeyPage.jsx'));
 async function api(path, options = {}) {
   const response = await sessionFetch(path, {
     credentials: 'include',
@@ -314,9 +315,9 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
         sidebarItem('channel-contract',<FileProtectOutlined/>,'合同管理')])
     ]},
     ...(admin?[{type:'group',label:'平台管理',children:[sidebarItem('channels',<TeamOutlined/>,'渠道管理'),sidebarItem('settlement',<DollarOutlined/>,'账单中心'),sidebarItem('admins',<UserSwitchOutlined/>,'管理员账户'),sidebarItem('report-keys',<KeyOutlined/>,'账户日报 API Key')]}]:[]),
-    {type:'group',label:'开发能力',children:[sidebarItem('api',<ApiOutlined/>,'渠道 API')]}
+    {type:'group',label:'开发能力',children:[...(!admin?[sidebarItem('channel-api-key',<KeyOutlined/>,'我的 API Key')]:[]),sidebarItem('api',<ApiOutlined/>,'渠道 API')]}
   ].map(group=>({...group,children:group.children.filter(item=>canVisit(user,item.key))})).filter(group=>group.children.length),[user]);
-  const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'?<ChannelBilling publisher/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
+  const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'?<ChannelBilling publisher/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='channel-api-key'?<ChannelApiKeyPage user={user} onOpenDocs={()=>navigate('api')}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
   return <Layout className="app-shell"><Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={248}><div className="side-brand"><img src="/google-g.png" alt="Google" />{!collapsed&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(collapsed?' sidebar-profile-collapsed':'')} title={user.name||user.email}>
       <Avatar size={36} className="sidebar-avatar">{Array.from(user.name||user.email||'?')[0].toUpperCase()}</Avatar>
       {!collapsed&&<div className="sidebar-profile-text"><strong>{user.name||user.email}</strong><span>{user.isSuperAdmin?'最高管理员':admin?'平台管理员':user.status==='pending'?'待完成签约':'渠道账号'}</span></div>}

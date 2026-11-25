@@ -20,6 +20,7 @@ import { channelGAMDomains } from './channel-domain-catalog.mjs';
 import { sessionFetch } from './sessionFetch.js';
 import BillingCenter from './BillingCenter.jsx';
 import SignaturePad from './SignaturePad.jsx';
+import ChannelApiDocs from './ChannelApiDocs.jsx';
 import './channel-registration.css';
 
 const { Title, Text } = Typography;
@@ -473,7 +474,7 @@ function Channels({ user }) {
       }
     });
   };
-  const rotateSecret=async r=>{const {secret}=await api(`/api/admin/channels/${r.id}/api-secret`,{method:'POST'});Modal.info({title:'新的渠道 API 密钥',width:620,content:<><Alert type="warning" showIcon message="密钥只显示这一次，请立即交付给渠道并妥善保存"/><Input.TextArea value={secret} readOnly autoSize style={{marginTop:16}}/></>});load()};
+  const rotateSecret=async r=>{const {secret}=await api(`/api/admin/channels/${r.id}/api-secret`,{method:'POST'});Modal.info({title:'新的渠道 API 密钥',width:620,content:<><Alert type="warning" showIcon message="密钥已同步至渠道后台「我的 API Key」。请通过安全方式交付，并妥善保存"/><Input.TextArea value={secret} readOnly autoSize style={{marginTop:16}}/></>});load()};
   const showDomainList=row=>setDomainModalChannel(row);
   const domainColumn={title:<Space size={4}>真实 GAM 域名<Button type="text" size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains()}/></Space>,width:290,
     render:(_,row)=>{const domains=domainsByChannel.get(row.id)||[];
@@ -819,32 +820,7 @@ function ReportApiKeys(){
 }
 
 function ApiDocs({ user }) {
-  const [secret,setSecret]=useState('');
-  const [error,setError]=useState('');
-  const ownKey=user?.role==='channel' && !user.readOnlyPreview;
-  useEffect(()=>{
-    let active=true;
-    if(ownKey) api('/api/channel/api-secret')
-      .then(data=>{if(active) setSecret(data.secret||'')})
-      .catch(cause=>{if(active && cause.message!=='api_secret_not_generated') setError(cause.message)});
-    return ()=>{active=false};
-  },[ownKey,user?.id]);
-  return <Space direction="vertical" size={16} className="page-stack">
-    <div className="page-heading"><Title level={2}>渠道 API</Title></div>
-    {ownKey && <Card title="专用 API Key">
-      {error && <Alert type="error" showIcon message={error}/>}
-      <Input.Password readOnly value={secret} placeholder="尚未生成，请联系管理员"
-        addonAfter={<Button type="text" disabled={!secret} icon={<CopyOutlined/>}
-          onClick={()=>navigator.clipboard.writeText(secret).then(()=>message.success('API 密钥已复制')).catch(()=>message.error('复制失败，请手动复制'))}>复制</Button>}/>
-    </Card>}
-    <Card title="查询渠道收入">
-      <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{`curl -H "Authorization: Bearer YOUR_SECRET" "https://adxpub.geekforest.ai/api/public/channel/revenue?start_date=2026-10-01&end_date=2026-10-31&page=1&page_size=500"`}</pre>
-      <p>日期格式为 YYYY-MM-DD。page 从 1 开始，page_size 默认 500，最多 5000。</p>
-      <p>每分钟最多 60 次请求。按页读取 data，直到读完 meta.total 条记录。</p>
-      <Text>date、url、country、requests、matched_requests、impressions、clicks、revenue、ecpm</Text>
-      <Alert type="info" showIcon message="revenue 为本渠道的报表结算收入。核对月度实收账单请查看「我的账单」。"/>
-    </Card>
-  </Space>;
+  return <ChannelApiDocs user={user}/>;
 }
 
 function SettlementConfigEditor() {
