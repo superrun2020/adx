@@ -116,10 +116,14 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	u := currentUser(r)
 	isAdmin := u.Role == "admin"
 	for _, key := range dimensions {
-		if !isAdmin && (key == "channel" || key == "advertiser" || key == "bd") {
+		if !isAdmin && (key == "channel" || key == "advertiser" || key == "bd" || key == "adUnit" || key == "adUnitId") {
 			writeError(w, 403, "report_dimension_forbidden")
 			return
 		}
+	}
+	if !isAdmin && (q.Get("adUnit") != "" || q.Get("adUnitId") != "") {
+		writeError(w, 403, "report_filter_forbidden")
+		return
 	}
 	if !isAdmin && (q.Get("advertiser") != "" || q.Get("bd") != "") {
 		writeError(w, 403, "report_filter_forbidden")
@@ -251,7 +255,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		for key, value := range drill {
 			expression, allowed := reportDimensions[key]
-			if !allowed || (!isAdmin && (key == "channel" || key == "advertiser" || key == "bd")) {
+			if !allowed || (!isAdmin && (key == "channel" || key == "advertiser" || key == "bd" || key == "adUnit" || key == "adUnitId")) {
 				writeError(w, 400, "invalid_report_drill")
 				return
 			}

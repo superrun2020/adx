@@ -22,6 +22,7 @@ test('channel accounts cannot open administrator routes directly', () => {
   assert.equal(viewForPath('/links', 'dashboard', 'channel'), 'dashboard');
   assert.equal(viewForPath('/bot-report', 'dashboard', 'channel'), 'dashboard');
   assert.equal(viewForPath('/reports', 'dashboard', 'channel'), 'reports');
+  assert.equal(viewForPath('/api-docs', 'dashboard', 'channel'), 'api');
 });
 
 test('newly registered channels can only open contract management', () => {

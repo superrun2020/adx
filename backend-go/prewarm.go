@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 )
 
@@ -38,7 +39,11 @@ func (a *app) warmDefaultReports() {
 			u.ChannelID = sql.NullInt64{Int64: channelID, Valid: true}
 		}
 		for _, view := range views {
-			request := httptest.NewRequest(http.MethodGet, view.path, nil)
+			path := view.path
+			if u.Role == "channel" {
+				path = strings.Replace(path, "url%2CadUnit%2CadUnitId", "url", 1)
+			}
+			request := httptest.NewRequest(http.MethodGet, path, nil)
 			request = request.WithContext(context.WithValue(request.Context(), userKey{}, u))
 			response := httptest.NewRecorder()
 			view.handler(response, request)

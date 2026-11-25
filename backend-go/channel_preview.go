@@ -26,6 +26,8 @@ func (a *app) channelPreview(w http.ResponseWriter, r *http.Request) {
 		handler = a.cachedReport(a.reports)
 	case "/api/reports/export":
 		handler = a.reportsExport
+	case "/api/channel/billing":
+		handler = a.listMonthlyBills
 	case "/api/channel/domains":
 		handler = a.channelDomains
 	case "/api/channel/contract":

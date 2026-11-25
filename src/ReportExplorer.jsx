@@ -39,12 +39,12 @@ const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advert
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
   minRevenue:'', minMatchRate:'', minEcpm:'' };
 const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(Boolean);
-const defaultDimensions = ['url','adUnit','adUnitId'];
+const defaultDimensions = admin => admin ? ['url','adUnit','adUnitId'] : ['url'];
 const width = { date:115, hour:75, account:170, channel:140, advertiser:150, bd:130,
   url:240, country:90, adUnit:240, adUnitId:150 };
-const defaultReportPath = range => '/api/reports?' + new URLSearchParams({
+const defaultReportPath = (range, admin) => '/api/reports?' + new URLSearchParams({
   start:range[0].format('YYYY-MM-DD'), end:range[1].format('YYYY-MM-DD'),
-  dimensions:defaultDimensions.join(','), page:'1', pageSize:'50', source:'rest'
+  dimensions:defaultDimensions(admin).join(','), page:'1', pageSize:'50', source:'rest'
 });
 
 async function getJson(path, signal) {
@@ -65,13 +65,13 @@ function metricColumns(selected, admin, sort, onSort) {
 }
 
 export default function ReportExplorer({ range, setRange, admin, user }) {
-  const [selectedDimensions, setSelectedDimensions] = useState(defaultDimensions);
+  const [selectedDimensions, setSelectedDimensions] = useState(() => defaultDimensions(admin));
   const [selectedMetrics, setSelectedMetrics] = useState(() => defaultMetrics(admin));
   const [filters, setFilters] = useState(defaultFilters), [applied, setApplied] = useState(defaultFilters);
   const [options, setOptions] = useState({ accounts:[], channels:[] });
-  const [rows, setRows] = useState(() => readCached(user, defaultReportPath(range))?.data?.items || []);
-  const [total, setTotal] = useState(() => readCached(user, defaultReportPath(range))?.data?.total || 0);
-  const [cachedRows, setCachedRows] = useState(() => Boolean(readCached(user, defaultReportPath(range))));
+  const [rows, setRows] = useState(() => readCached(user, defaultReportPath(range, admin))?.data?.items || []);
+  const [total, setTotal] = useState(() => readCached(user, defaultReportPath(range, admin))?.data?.total || 0);
+  const [cachedRows, setCachedRows] = useState(() => Boolean(readCached(user, defaultReportPath(range, admin))));
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(50);
   const [sort, setSort] = useState(null), [dailySort, setDailySort] = useState(null);
   const [dailyRows, setDailyRows] = useState([]), [dailyTotal, setDailyTotal] = useState(0);
@@ -82,7 +82,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   const [selectedDate, setSelectedDate] = useState(null);
   const [loading, setLoading] = useState(false), [error, setError] = useState('');
   const [filterOpen, setFilterOpen] = useState(false), [exporting, setExporting] = useState(false);
-  const shownDimensions = dimensions.filter(([key]) => admin || !['channel','advertiser','bd'].includes(key));
+  const shownDimensions = dimensions.filter(([key]) => admin || !['channel','advertiser','bd','adUnit','adUnitId'].includes(key));
   const dailyBreakdownOptions = [{value:'',label:'仅按日期'},
     ...shownDimensions.filter(([key]) => !['date','hour'].includes(key))
       .map(([value,label]) => ({value,label:'日期 + ' + label}))];
@@ -141,7 +141,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     setApplied({ ...filters, domain:domains.join(',') }); setFilterOpen(false);
   };
   const reset = () => { setFilters(defaultFilters); setApplied(defaultFilters); setPage(1); setDailyPage(1); setSelectedDate(null);
-    setSelectedDimensions(defaultDimensions); setSelectedMetrics(defaultMetrics(admin)); setSort(null); setDailySort(null); };
+    setSelectedDimensions(defaultDimensions(admin)); setSelectedMetrics(defaultMetrics(admin)); setSort(null); setDailySort(null); };
   const exportCsv = async () => {
     setExporting(true);
     try {
@@ -158,11 +158,11 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     } catch (cause) { message.error(cause.message); } finally { setExporting(false); }
   };
   const dimensionColumns = dims => dims.map(key => ({
-    title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, width:width[key],
+    title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, width:width[key], align:'left',
     render:value => value === null || value === undefined || value === '' ? '—' : String(value)
   }));
   const columns = [...dimensionColumns(selectedDimensions),...metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); })];
-  const detailColumnWeight = column => ['url','adUnit','account'].includes(column.dataIndex) ? 1.7
+  const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7
     : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
   const detailColumns = columns.map(column => ({...column,
@@ -248,9 +248,9 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       <Space direction="vertical" style={{width:'100%'}} size={14}>
         <label>数据来源<Select value={filters.source} onChange={value => setFilter('source',value)}
           options={[{value:'rest',label:'Google REST 实际同步'},{value:'all',label:'全部来源'}]} style={{width:'100%'}}/></label>
-        <label>广告单元名称<Input value={filters.adUnit} onChange={event => setFilter('adUnit',event.target.value)}/></label>
+        {admin && <label>广告单元名称<Input value={filters.adUnit} onChange={event => setFilter('adUnit',event.target.value)}/></label>}
         {admin && <label>BD<Input value={filters.bd} onChange={event => setFilter('bd',event.target.value)}/></label>}
-        <label>广告单元 ID<Input value={filters.adUnitId} onChange={event => setFilter('adUnitId',event.target.value)}/></label>
+        {admin && <label>广告单元 ID<Input value={filters.adUnitId} onChange={event => setFilter('adUnitId',event.target.value)}/></label>}
         <label>国家代码<Input value={filters.country} onChange={event => setFilter('country',event.target.value)}/></label>
         <label>小时<InputNumber min={0} max={23} value={filters.hour === '' ? null : Number(filters.hour)}
           onChange={value => setFilter('hour',value)} style={{width:'100%'}}/></label>

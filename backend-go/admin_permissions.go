@@ -37,7 +37,7 @@ func (u user) sidebarViews() []string {
 		if u.Status == "pending" {
 			return []string{"channel-contract"}
 		}
-		return []string{"dashboard", "reports", "channel-links", "channel-contract", "channel-regression"}
+		return []string{"dashboard", "reports", "channel-links", "channel-contract", "channel-regression", "channel-billing", "api"}
 	}
 	if u.IsSuperAdmin || !u.SidebarPermissions.Valid {
 		return append([]string(nil), adminSidebarViews...)
@@ -87,7 +87,7 @@ func (u user) allowedRequest(r *http.Request) bool {
 	case path == "/api/admin/link-metadata" || path == "/api/admin/link-metadata/sync":
 		views = []string{"links"}
 	case path == "/api/admin/gam-accounts" && method == http.MethodGet:
-		views = []string{"gam", "links", "ad-units", "regression", "channels"}
+		views = []string{"gam", "links", "ad-units", "regression", "channels", "settlement"}
 	case strings.HasPrefix(path, "/api/admin/gam-accounts/") && method == http.MethodGet &&
 		(strings.HasSuffix(path, "/sites") || strings.HasSuffix(path, "/site-domains")):
 		views = []string{"gam", "links", "ad-units", "channels"}
@@ -112,6 +112,8 @@ func (u user) allowedRequest(r *http.Request) bool {
 		views = []string{"channels"}
 	case path == "/api/admin/upstream-accounts" && method == http.MethodGet:
 		views = []string{"settlement", "gam", "reports"}
+	case path == "/api/admin/billing" || strings.HasPrefix(path, "/api/admin/billing/"):
+		views = []string{"settlement"}
 	case strings.HasPrefix(path, "/api/admin/upstream-accounts") || strings.HasPrefix(path, "/api/admin/ad-unit-domains") ||
 		strings.HasPrefix(path, "/api/admin/share-rules") || strings.HasPrefix(path, "/api/admin/domain-share-rules"):
 		views = []string{"settlement"}

@@ -12,19 +12,20 @@ export const viewPaths = Object.freeze({
   'report-keys': '/report-keys',
   'channel-links': '/my-links',
   'channel-contract': '/my-contract',
+  'channel-billing': '/my-bills',
   'channel-regression': '/channel-regression',
   api: '/api-docs'
 });
 
 const pathViews = new Map(Object.entries(viewPaths).map(([view, path]) => [path, view]));
-const channelViews = new Set(['dashboard', 'reports', 'channel-links', 'channel-contract', 'channel-regression']);
+const channelViews = new Set(['dashboard', 'reports', 'channel-links', 'channel-contract', 'channel-regression', 'channel-billing', 'api']);
 
 export const adminPermissionOptions = Object.freeze([
   { value: 'dashboard', label: '经营总览' }, { value: 'gam', label: '账号管理' },
   { value: 'links', label: '链接管理' }, { value: 'ad-units', label: '广告单元创建' },
   { value: 'reports', label: '数据报告' }, { value: 'regression', label: '数据回退监测' },
   { value: 'bot-report', label: '机器人汇报' },
-  { value: 'channels', label: '渠道管理' }, { value: 'settlement', label: '结算配置' },
+  { value: 'channels', label: '渠道管理' }, { value: 'settlement', label: '账单中心' },
   { value: 'report-keys', label: '账户日报 API Key' }, { value: 'api', label: '渠道 API' }
 ]);
 

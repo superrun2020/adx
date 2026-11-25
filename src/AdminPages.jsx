@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Checkbox, Col, Collapse, DatePicker, Descriptions, Drawer, Dropdown, Empty, Form,
   Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Spin, Statistic, Switch,
-  Tag, Typography, message
+  Tabs, Tag, Typography, message
 } from 'antd';
 import {
   ApiOutlined, BarChartOutlined, CopyOutlined, DashboardOutlined, DollarOutlined, FileProtectOutlined, KeyOutlined,
@@ -18,6 +18,7 @@ import { catalogLinksWithManual, hostname } from './link-catalog.mjs';
 import { previewPagePath } from './channelPreview.js';
 import { channelGAMDomains } from './channel-domain-catalog.mjs';
 import { sessionFetch } from './sessionFetch.js';
+import BillingCenter from './BillingCenter.jsx';
 import SignaturePad from './SignaturePad.jsx';
 import './channel-registration.css';
 
@@ -758,7 +759,7 @@ function GamAccounts() {
         </Row>
         <Form.Item name="notes" label="备注"><Input.TextArea rows={2} maxLength={2000} showCount/></Form.Item>
         <div className="account-proxy-note"><strong>代理配置（可选）</strong><Text type="secondary">当前 REST 连接沿用服务器网络代理配置。</Text></div>
-        <Text type="secondary">账号资料中的广告主比例仅用于记录；实际结算以「结算配置」为准。停用账号会暂停自动同步。</Text>
+        <Text type="secondary">账号资料中的广告主比例仅用于记录；实际结算以「账单中心」为准。停用账号会暂停自动同步。</Text>
         <div className="account-modal-actions"><Button onClick={()=>setEditing(null)}>取消</Button><Button type="primary" htmlType="submit" loading={busy==='save'}>保存账号</Button></div>
       </Form>
     </Modal>
@@ -818,10 +819,32 @@ function ReportApiKeys(){
 }
 
 function ApiDocs({ user }) {
-  const [secret,setSecret]=useState(''),[loading,setLoading]=useState(false);
-  useEffect(()=>{if(user?.role!=='channel')return;setLoading(true);api('/api/channel/api-secret').then(r=>setSecret(r.secret||'')).catch(e=>message.error(`API 密钥加载失败：${e.message}`)).finally(()=>setLoading(false))},[user]);
-  const copy=async()=>{try{await navigator.clipboard.writeText(secret);message.success('API 密钥已复制')}catch{message.error('复制失败，请手动复制')}};
-  return <Space direction="vertical" size={16} className="page-stack"><div className="page-heading"><div><Title level={2}>渠道 API</Title><Text type="secondary">渠道密钥只允许读取本渠道授权数据</Text></div></div><Card title="专用 API Key">{user?.role==='channel'?<Space direction="vertical" style={{width:'100%'}}><Text type="secondary">这是当前渠道专用的 API Key，仅能查询本渠道结算数据。</Text><Input.Password value={secret} readOnly loading={loading} addonAfter={<Button type="text" icon={<CopyOutlined/>} disabled={!secret} onClick={copy}>复制</Button>} placeholder="尚未生成，请联系管理员"/></Space>:<Alert type="info" showIcon message="管理员请在渠道管理中创建或轮换渠道 API Key"/>}</Card><Card title="认证方式"><Title level={4}>请求地址</Title><pre>{`GET /api/public/channel/revenue\nAuthorization: Bearer YOUR_SECRET`}</pre><Title level={4}>查询参数</Title><Space wrap><Tag>start_date</Tag><Tag>end_date</Tag><Tag>page</Tag><Tag>page_size</Tag></Space><Title level={4} style={{marginTop:20}}>返回字段</Title><Text>date、url、ad_unit、country、requests、matched_requests、impressions、clicks、revenue</Text><Alert style={{marginTop:20}} type="info" showIcon message={user?.role==='admin'?'管理员可在渠道管理中轮换密钥':'当前接口只返回你的渠道数据与结算后收入'} /></Card></Space>
+  const [secret,setSecret]=useState('');
+  const [error,setError]=useState('');
+  const ownKey=user?.role==='channel' && !user.readOnlyPreview;
+  useEffect(()=>{
+    let active=true;
+    if(ownKey) api('/api/channel/api-secret')
+      .then(data=>{if(active) setSecret(data.secret||'')})
+      .catch(cause=>{if(active && cause.message!=='api_secret_not_generated') setError(cause.message)});
+    return ()=>{active=false};
+  },[ownKey,user?.id]);
+  return <Space direction="vertical" size={16} className="page-stack">
+    <div className="page-heading"><Title level={2}>渠道 API</Title></div>
+    {ownKey && <Card title="专用 API Key">
+      {error && <Alert type="error" showIcon message={error}/>}
+      <Input.Password readOnly value={secret} placeholder="尚未生成，请联系管理员"
+        addonAfter={<Button type="text" disabled={!secret} icon={<CopyOutlined/>}
+          onClick={()=>navigator.clipboard.writeText(secret).then(()=>message.success('API 密钥已复制')).catch(()=>message.error('复制失败，请手动复制'))}>复制</Button>}/>
+    </Card>}
+    <Card title="查询渠道收入">
+      <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{`curl -H "Authorization: Bearer YOUR_SECRET" "https://adxpub.geekforest.ai/api/public/channel/revenue?start_date=2026-10-01&end_date=2026-10-31&page=1&page_size=500"`}</pre>
+      <p>日期格式为 YYYY-MM-DD。page 从 1 开始，page_size 默认 500，最多 5000。</p>
+      <p>每分钟最多 60 次请求。按页读取 data，直到读完 meta.total 条记录。</p>
+      <Text>date、url、country、requests、matched_requests、impressions、clicks、revenue、ecpm</Text>
+      <Alert type="info" showIcon message="revenue 为本渠道的报表结算收入。核对月度实收账单请查看「我的账单」。"/>
+    </Card>
+  </Space>;
 }
 
 function SettlementConfigEditor() {
@@ -842,7 +865,6 @@ function SettlementConfigEditor() {
     catch(e) { message.error(e.message); }
   };
   return <Space direction="vertical" size={16} className="page-stack">
-    <div className="page-heading"><Title level={2}>结算配置</Title></div>
     <Row gutter={[16,16]}>
       <Col xs={24} xl={10}><Card title={editingUp?'编辑上游账户':'新增上游账户'}><Form form={upForm} layout="vertical" onFinish={saveUp}>
         <Form.Item name="gamAccountId" label="Google Ad Manager REST 账户" rules={[{required:true}]}><Select options={gamAccounts.map(x=>({value:x.id,label:x.name+'（'+x.networkCode+'）'}))}/></Form.Item>
@@ -876,7 +898,10 @@ export default function AdminPages({ view, user }) {
   if (view === 'channels') return <Channels key={user?.id || user?.email} user={user}/>;
   if (view === 'imports') return <DataImport/>;
   if (view === 'gam') return <GamAccounts/>;
-  if (view === 'settlement') return <SettlementConfigEditor/>;
+  if (view === 'settlement') return <Tabs items={[
+    { key:'bills', label:'月度账单', children:<BillingCenter/> },
+    { key:'rules', label:'分成规则', children:<SettlementConfigEditor/> }
+  ]}/>;
   if (view === 'ad-units') return <AdUnitBuilder/>;
   if (view === 'admins') return <AdminUsers user={user}/>;
   if (view === 'report-keys') return <ReportApiKeys/>;

@@ -274,3 +274,38 @@ CREATE TABLE IF NOT EXISTS contract_signature_templates (
 );
 UPDATE contract_signature_templates SET signer_title='Director', updated_at=CURRENT_TIMESTAMP
 WHERE id=1 AND signer_name='Haijun Lyu' AND signer_title='VP';
+
+CREATE TABLE IF NOT EXISTS adx_monthly_bills (
+    id INTEGER PRIMARY KEY,
+    bill_month TEXT NOT NULL,
+    gam_account_id INTEGER NOT NULL,
+    network_code TEXT NOT NULL,
+    gam_account_name TEXT NOT NULL,
+    settlement_account TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    settlement_date TEXT NOT NULL,
+    fx_rate TEXT NOT NULL,
+    gross TEXT NOT NULL,
+    upstream TEXT NOT NULL,
+    upstream_percent TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_by TEXT NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (bill_month, network_code)
+);
+
+CREATE TABLE IF NOT EXISTS adx_monthly_bill_links (
+    bill_id INTEGER NOT NULL,
+    domain TEXT COLLATE NOCASE NOT NULL,
+    channel_id INTEGER NOT NULL,
+    channel_name TEXT NOT NULL,
+    share_percent TEXT NOT NULL,
+    gross TEXT NOT NULL,
+    upstream TEXT NOT NULL,
+    payout TEXT NOT NULL,
+    payout_usd TEXT NOT NULL,
+    PRIMARY KEY (bill_id, domain),
+    CONSTRAINT adx_billing_bill_fk FOREIGN KEY (bill_id) REFERENCES adx_monthly_bills (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS adx_billing_channel ON adx_monthly_bill_links(channel_id,bill_id);

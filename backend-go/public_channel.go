@@ -101,7 +101,7 @@ func (a *app) publicChannelRevenue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settled := settledRevenueForChannelSQL("revenue_facts", channelID)
-	query := "SELECT report_date date," + mappedDomainSQL("revenue_facts") + " url,ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(" + settled + ",6) revenue,CASE WHEN impressions>0 THEN ROUND(" + settled + "*1000.0/impressions,6) ELSE 0 END ecpm FROM revenue_facts WHERE " + scope + " AND report_date BETWEEN ? AND ? ORDER BY url,ad_unit LIMIT ? OFFSET ?"
+	query := "SELECT report_date date," + mappedDomainSQL("revenue_facts") + " url,ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(" + settled + ",6) revenue,CASE WHEN impressions>0 THEN ROUND(" + settled + "*1000.0/impressions,6) ELSE 0 END ecpm FROM revenue_facts WHERE " + scope + " AND report_date BETWEEN ? AND ? ORDER BY url,ad_unit,report_date,id LIMIT ? OFFSET ?"
 	rows, err := queryMaps(a.db, query, start, end, size, (page-1)*size)
 	if err != nil {
 		serverError(w, err)

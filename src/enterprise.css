@@ -607,13 +607,24 @@ body {
 .app-shell .report-explorer .report-detail-table .numeric-sort-column {
   padding-left: 4px !important;
 }
+.report-explorer {
+  --report-cell-end: 8px;
+  --report-sort-width: 16px;
+}
+.app-shell .report-explorer .ant-table-thead > tr > th.numeric-sort-column {
+  padding-inline-end: var(--report-cell-end) !important;
+}
+.app-shell .report-explorer .numeric-sort-header {
+  padding-inline-end: var(--report-sort-width);
+}
+.app-shell .report-explorer .ant-table-tbody > tr > td.numeric-sort-column {
+  padding-inline-end: calc(var(--report-cell-end) + var(--report-sort-width)) !important;
+}
+.bill-table .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
 @media(max-width:1250px) {
-  .app-shell .report-explorer .ant-table-tbody > tr > td.numeric-sort-column {
-    padding-right: 18px !important;
-  }
-  .app-shell .report-explorer .ant-table-thead > tr > th.numeric-sort-column {
-    padding-right: 2px !important;
-  }
+  .report-explorer { --report-cell-end: 2px; }
 }
 
 .metric-stack {display:grid;gap:7px}
