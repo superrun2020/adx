@@ -178,7 +178,7 @@ func (a *app) createManagedAdUnits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	statement, err := tx.PrepareContext(r.Context(), "INSERT OR IGNORE INTO managed_ad_units(code,name,subdomain,inventory_type,size,description,adsense_enabled,placement,target_window,label,source_row_json,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+	statement, err := tx.PrepareContext(r.Context(), insertOnce("INSERT INTO managed_ad_units(code,name,subdomain,inventory_type,size,description,adsense_enabled,placement,target_window,label,source_row_json,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", "code"))
 	if err != nil {
 		serverError(w, err)
 		return

@@ -165,7 +165,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	args := []any{start, end}
 	addExact := func(expression, value string) {
 		if strings.TrimSpace(value) != "" {
-			where = append(where, expression+"=? COLLATE NOCASE")
+			where = append(where, expression+"=?"+noCaseSQL)
 			args = append(args, strings.TrimSpace(value))
 		}
 	}
@@ -230,7 +230,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			if q.Get("domainMatch") == "contains" {
 				matches = append(matches, "INSTR(LOWER("+expression+"),LOWER(?))>0")
 			} else {
-				matches = append(matches, expression+"=? COLLATE NOCASE")
+				matches = append(matches, expression+"=?"+noCaseSQL)
 			}
 			args = append(args, domain)
 		}
@@ -285,7 +285,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		} else {
 			selects = append(selects, expression+" AS "+key)
 		}
-		groups = append(groups, expression)
+		groups = append(groups, strconv.Itoa(len(groups)+1))
+		if key == "channel" {
+			groups = append(groups, strconv.Itoa(len(groups)+1))
+		}
 	}
 	visible := "grossRevenue"
 	channelRevenueExpression := settledRevenueSQL("rf")

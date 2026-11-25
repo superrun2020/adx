@@ -15,7 +15,7 @@ import (
 type responseCache struct {
 	mu      sync.Mutex
 	conn    *sql.Conn
-	version int64
+	version string
 	entries map[string]*list.Element
 	order   *list.List
 }
@@ -31,7 +31,7 @@ func newResponseCache(db *sql.DB) (*responseCache, error) {
 		return nil, err
 	}
 	cache := &responseCache{conn: conn, entries: make(map[string]*list.Element), order: list.New()}
-	if err = conn.QueryRowContext(context.Background(), "PRAGMA data_version").Scan(&cache.version); err != nil {
+	if err = conn.QueryRowContext(context.Background(), cacheVersionQuery).Scan(&cache.version); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -52,10 +52,10 @@ func (a *app) invalidateReportCache() {
 	cache.order.Init()
 	cache.mu.Unlock()
 }
-func (cache *responseCache) lookup(ctx context.Context, key string) (*cachedResponse, int64) {
-	var version int64
-	if err := cache.conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
-		return nil, -1
+func (cache *responseCache) lookup(ctx context.Context, key string) (*cachedResponse, string) {
+	var version string
+	if err := cache.conn.QueryRowContext(ctx, cacheVersionQuery).Scan(&version); err != nil {
+		return nil, ""
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -72,12 +72,12 @@ func (cache *responseCache) lookup(ctx context.Context, key string) (*cachedResp
 	saved := element.Value.(*cachedResponse)
 	return &cachedResponse{body: append([]byte(nil), saved.body...), headers: saved.headers.Clone()}, version
 }
-func (cache *responseCache) save(ctx context.Context, startVersion int64, key string, body []byte, headers http.Header) {
-	if startVersion < 0 {
+func (cache *responseCache) save(ctx context.Context, startVersion string, key string, body []byte, headers http.Header) {
+	if startVersion == "" {
 		return
 	}
-	var version int64
-	if err := cache.conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
+	var version string
+	if err := cache.conn.QueryRowContext(ctx, cacheVersionQuery).Scan(&version); err != nil {
 		return
 	}
 	cache.mu.Lock()

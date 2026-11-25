@@ -101,15 +101,15 @@ func (a *app) createLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	if main != fields.domain {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO link_metadata(network_code,domain,is_manual,updated_by)
-            VALUES(?,?,1,?)`, fields.network, main, currentUser(r).Email); err != nil {
+		if _, err = tx.Exec(insertOnce(`INSERT INTO link_metadata(network_code,domain,is_manual,updated_by)
+            VALUES(?,?,1,?)`, "domain"), fields.network, main, currentUser(r).Email); err != nil {
 			return err
 		}
 	}
 	_, err = tx.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by)
         VALUES(?,?,1,?,?,?,?)`, fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseKey(err) {
 			return errors.New("link_already_exists")
 		}
 		return err
@@ -162,9 +162,8 @@ func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("invalid_gam_site_domain")
 		}
 		_, err = a.db.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by)
-            VALUES(?,?,0,?,?,?,?) ON CONFLICT(network_code,domain) DO UPDATE SET
-			is_manual=0,monitor_domains_json=excluded.monitor_domains_json,channel_id=excluded.channel_id,notes=excluded.notes,
-            updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`,
+            VALUES(?,?,0,?,?,?,?)`+onConflictUpdate("network_code,domain", `is_manual=0,monitor_domains_json=excluded.monitor_domains_json,channel_id=excluded.channel_id,notes=excluded.notes,
+            updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`),
 			fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email)
 	} else {
 		if (originalNetwork != fields.network || originalDomain != fields.domain) &&
@@ -176,7 +175,7 @@ func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 			fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email, originalNetwork, originalDomain)
 	}
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseKey(err) {
 			return errors.New("link_already_exists")
 		}
 		return err
@@ -205,7 +204,7 @@ func (a *app) validateChannelLinkAssignment(r *http.Request, input map[string]an
 		trimmed := strings.TrimSpace(txt)
 		assignment.txt = &trimmed
 	}
-	known := a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=? UNION ALL SELECT 1 FROM revenue_facts WHERE domain=? COLLATE NOCASE AND source_file LIKE ? LIMIT 1", fields.network, fields.domain, fields.domain, "gam-rest:"+fields.network+":%")
+	known := a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=? UNION ALL SELECT 1 FROM revenue_facts WHERE domain=?"+noCaseSQL+" AND source_file LIKE ? LIMIT 1", fields.network, fields.domain, fields.domain, "gam-rest:"+fields.network+":%")
 	if !known {
 		siteName := fieldString(input, "siteName")
 		if siteName == "" {
@@ -269,9 +268,8 @@ func (a *app) assignChannelLink(w http.ResponseWriter, r *http.Request) error {
 	actor := currentUser(r).Email
 	for _, assignment := range assignments {
 		result, err := tx.ExecContext(r.Context(), `INSERT INTO link_metadata(network_code,domain,channel_id,channel_assigned,adx_txt,updated_by)
-			SELECT ?,?,c.id,1,COALESCE(?,''),? FROM channels c WHERE c.id=? AND c.status='active'
-			ON CONFLICT(network_code,domain) DO UPDATE SET channel_id=excluded.channel_id,channel_assigned=1,
-			adx_txt=COALESCE(?,link_metadata.adx_txt),updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`,
+			SELECT ?,?,c.id,1,COALESCE(?,''),? FROM channels c WHERE c.id=? AND c.status='active'`+onConflictUpdate("network_code,domain", `channel_id=excluded.channel_id,channel_assigned=1,
+			adx_txt=COALESCE(?,link_metadata.adx_txt),updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`),
 			assignment.network, assignment.domain, assignment.txt, actor, channelID, assignment.txt)
 		if err != nil {
 			return err
@@ -280,7 +278,7 @@ func (a *app) assignChannelLink(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if written != 1 {
+		if written != 1 && !(mysqlBackend && written == 2) {
 			return errors.New("invalid_channel_id")
 		}
 		if _, err = tx.ExecContext(r.Context(), `INSERT INTO audit_logs(actor_email,action,target_type,target_id,detail,ip)

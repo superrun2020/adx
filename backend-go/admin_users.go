@@ -9,7 +9,7 @@ import (
 )
 
 func (a *app) channels(w http.ResponseWriter, r *http.Request) {
-	a.sendItems(w, "SELECT c.id,c.name,CASE WHEN c.internal_only=1 THEN '' ELSE c.email END email,c.internal_only internalOnly,c.share_percent sharePercent,c.status,c.created_at createdAt,(SELECT u.id FROM users u WHERE u.channel_id=c.id AND u.role='channel' AND u.status='active' ORDER BY u.id LIMIT 1) userId,(SELECT COUNT(*) FROM channel_domains d WHERE d.channel_id=c.id) domainCount,COALESCE((SELECT json_group_array(s.id) FROM soap_accounts s WHERE s.rest_channel_id=c.id),'[]') gamAccountIds,CASE WHEN c.api_secret_hash IS NULL THEN 0 ELSE 1 END apiConfigured FROM channels c WHERE c.status<>'deleted' ORDER BY c.id DESC")
+	a.sendItems(w, "SELECT c.id,c.name,CASE WHEN c.internal_only=1 THEN '' ELSE c.email END email,c.internal_only internalOnly,c.share_percent sharePercent,c.status,c.created_at createdAt,(SELECT u.id FROM users u WHERE u.channel_id=c.id AND u.role='channel' AND u.status='active' ORDER BY u.id LIMIT 1) userId,(SELECT COUNT(*) FROM channel_domains d WHERE d.channel_id=c.id) domainCount,COALESCE((SELECT "+dbSQL("json_group_array(s.id)", "JSON_ARRAYAGG(s.id)")+" FROM soap_accounts s WHERE s.rest_channel_id=c.id),'[]') gamAccountIds,CASE WHEN c.api_secret_hash IS NULL THEN 0 ELSE 1 END apiConfigured FROM channels c WHERE c.status<>'deleted' ORDER BY c.id DESC")
 }
 
 func (a *app) createChannel(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +86,7 @@ func (a *app) createChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := tx.Exec("INSERT INTO channels(name,email,share_percent,status,api_secret_hash,api_secret_ciphertext,internal_only) VALUES(?,?,?,?,?,?,?)", name, email, share, status, secretHash, secretCipher, internalOnly)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseKey(err) {
 			writeError(w, 409, "email_exists")
 		} else {
 			serverError(w, err)
@@ -193,7 +193,7 @@ func (a *app) updateChannel(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	if _, err = tx.Exec("INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(?,?,?,?) ON CONFLICT(channel_id,effective_from) DO UPDATE SET share_percent=excluded.share_percent,created_by=excluded.created_by", id, share, effective, currentUser(r).Email); err != nil {
+	if _, err = tx.Exec("INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(?,?,?,?)"+onConflictUpdate("channel_id,effective_from", "share_percent=excluded.share_percent,created_by=excluded.created_by"), id, share, effective, currentUser(r).Email); err != nil {
 		serverError(w, err)
 		return
 	}

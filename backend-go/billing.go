@@ -371,9 +371,9 @@ func (a *app) saveMonthlyBill(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if r.Method == http.MethodPost {
-		result, err := tx.ExecContext(ctx, `INSERT INTO adx_monthly_bills
+		result, err := tx.ExecContext(ctx, insertOnce(`INSERT INTO adx_monthly_bills
 			(bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,settlement_date,fx_rate,gross,upstream,upstream_percent,updated_by)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(bill_month,network_code) DO NOTHING`, bill.Month, bill.GAMAccountID, bill.NetworkCode, bill.GAMAccountName, bill.SettlementAccount, bill.Currency,
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, "bill_month"), bill.Month, bill.GAMAccountID, bill.NetworkCode, bill.GAMAccountName, bill.SettlementAccount, bill.Currency,
 			bill.SettlementDate, bill.FXRate, bill.Gross, bill.Upstream, bill.UpstreamPercent, actor)
 		if err != nil {
 			a.billingError(w, err)

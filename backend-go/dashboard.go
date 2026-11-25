@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -30,21 +31,21 @@ func reportRange(r *http.Request) (string, string) {
 	return start, end
 }
 func mappedDomainSQL(alias string) string {
-	return "COALESCE((SELECT m.domain FROM ad_unit_domains m WHERE m.ad_unit=" + alias + ".ad_unit COLLATE NOCASE LIMIT 1)," + alias + ".domain)"
+	return "COALESCE((SELECT m.domain FROM ad_unit_domains m WHERE m.ad_unit=" + alias + ".ad_unit" + noCaseSQL + " LIMIT 1)," + alias + ".domain)"
 }
 func effectiveShareSQL(alias string) string {
 	return "(SELECT v.share_percent FROM channel_share_versions v WHERE v.channel_id=" + alias + ".channel_id AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1)"
 }
 func upstreamShareSQL(alias string) string {
-	return "COALESCE((SELECT v.share_percent FROM upstream_share_versions v JOIN upstream_accounts u ON u.id=v.upstream_account_id WHERE u.account_key=" + alias + ".account COLLATE NOCASE AND u.status='active' AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1)," +
-		"(SELECT u.share_percent FROM upstream_accounts u WHERE u.account_key=" + alias + ".account COLLATE NOCASE AND u.status='active' LIMIT 1),100)"
+	return "COALESCE((SELECT v.share_percent FROM upstream_share_versions v JOIN upstream_accounts u ON u.id=v.upstream_account_id WHERE u.account_key=" + alias + ".account" + noCaseSQL + " AND u.status='active' AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1)," +
+		"(SELECT u.share_percent FROM upstream_accounts u WHERE u.account_key=" + alias + ".account" + noCaseSQL + " AND u.status='active' LIMIT 1),100)"
 }
 func channelRuleShareSQL(alias string) string {
 	domain := mappedDomainSQL(alias)
 	return "COALESCE(" +
-		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id WHERE r.channel_id=" + alias + ".channel_id AND u.account_key=" + alias + ".account COLLATE NOCASE AND (r.domain='' OR r.domain=" + domain + " COLLATE NOCASE) AND r.effective_from<=" + alias + ".report_date ORDER BY CASE WHEN r.domain='' THEN 1 ELSE 0 END,r.effective_from DESC,r.id DESC LIMIT 1)," +
-		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='ad_unit' AND r.scope_value=" + alias + ".ad_unit COLLATE NOCASE AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
-		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='account' AND r.scope_value=" + alias + ".account COLLATE NOCASE AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
+		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id WHERE r.channel_id=" + alias + ".channel_id AND u.account_key=" + alias + ".account" + noCaseSQL + " AND (r.domain='' OR r.domain=" + domain + noCaseSQL + ") AND r.effective_from<=" + alias + ".report_date ORDER BY CASE WHEN r.domain='' THEN 1 ELSE 0 END,r.effective_from DESC,r.id DESC LIMIT 1)," +
+		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='ad_unit' AND r.scope_value=" + alias + ".ad_unit" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
+		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='account' AND r.scope_value=" + alias + ".account" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		effectiveShareSQL(alias) + ")"
 }
 func settledRevenueSQL(alias string) string {
@@ -52,6 +53,9 @@ func settledRevenueSQL(alias string) string {
 }
 func numberValue(value any) float64 {
 	switch x := value.(type) {
+	case json.Number:
+		n, _ := x.Float64()
+		return n
 	case int64:
 		return float64(x)
 	case int:
@@ -72,6 +76,9 @@ func numberValue(value any) float64 {
 // Ownership and share rules depend on these keys. Combine hours, countries and
 // individual URLs before applying the same rules to each site's daily revenue.
 func groupedChannelFacts(where, alias string) string {
+	if mysqlBackend {
+		return "(SELECT * FROM adx_unit_daily rf WHERE " + where + ") " + alias
+	}
 	return "(SELECT rf.report_date,rf.source_file,rf.account,rf.ad_unit,rf.domain,rf.channel_id," +
 		"SUM(rf.revenue) revenue,SUM(rf.requests) requests,SUM(rf.matched_requests) matched_requests," +
 		"SUM(rf.impressions) impressions,SUM(rf.clicks) clicks FROM revenue_facts rf WHERE " + where +
@@ -169,7 +176,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	if ready {
 		domain = "domain"
 	}
-	top, err := queryMaps(a.db, "SELECT "+domain+" url,SUM(impressions) impressions,ROUND(SUM("+factor+"),6) revenue FROM "+source+" WHERE "+where+" GROUP BY "+domain+" ORDER BY revenue DESC LIMIT 10", args...)
+	top, err := queryMaps(a.db, "SELECT "+domain+" url,SUM(impressions) impressions,ROUND(SUM("+factor+"),6) revenue FROM "+source+" WHERE "+where+" GROUP BY 1 ORDER BY revenue DESC LIMIT 10", args...)
 	if err != nil {
 		a.dashboardFailure(w, err)
 		return
@@ -191,7 +198,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	settlementMS := time.Since(started) - sumMS - trendMS - topMS
 	var lastSync sql.NullString
-	lastSyncSQL := "SELECT MAX(value) FROM (SELECT MAX(created_at) value FROM import_runs UNION ALL SELECT MAX(finished_at) value FROM soap_sync_runs WHERE status='success')"
+	lastSyncSQL := "SELECT MAX(value) FROM (SELECT MAX(created_at) value FROM import_runs UNION ALL SELECT MAX(finished_at) value FROM soap_sync_runs WHERE status='success') sync_times"
 	if restOnly {
 		lastSyncSQL = "SELECT MAX(finished_at) FROM soap_sync_runs WHERE status='success'"
 	}
@@ -229,27 +236,30 @@ func (a *app) dashboardFailure(w http.ResponseWriter, err error) {
 }
 
 func (a *app) initializeDashboardDaily() error {
-	_, err := a.db.Exec("CREATE TABLE IF NOT EXISTS dashboard_daily (report_date TEXT NOT NULL,channel_id INTEGER NOT NULL,domain TEXT NOT NULL,requests INTEGER NOT NULL,matched_requests INTEGER NOT NULL,impressions INTEGER NOT NULL,clicks INTEGER NOT NULL,revenue REAL NOT NULL,upstream_revenue REAL NOT NULL DEFAULT 0,settled_revenue REAL NOT NULL,PRIMARY KEY(report_date,channel_id,domain)) WITHOUT ROWID")
-	if err != nil {
-		return err
-	}
-	_, err = a.db.Exec("CREATE TABLE IF NOT EXISTS dashboard_rest_daily (report_date TEXT NOT NULL,channel_id INTEGER NOT NULL,network_code TEXT NOT NULL,domain TEXT NOT NULL,requests INTEGER NOT NULL,matched_requests INTEGER NOT NULL,impressions INTEGER NOT NULL,clicks INTEGER NOT NULL,revenue REAL NOT NULL,upstream_revenue REAL NOT NULL DEFAULT 0,settled_revenue REAL NOT NULL,PRIMARY KEY(report_date,channel_id,network_code,domain)) WITHOUT ROWID")
-	if err != nil {
-		return err
-	}
-	legacyDaily, err := a.ensureDashboardUpstreamColumn("dashboard_daily")
-	if err != nil {
-		return err
-	}
-	legacyRest, err := a.ensureDashboardUpstreamColumn("dashboard_rest_daily")
-	if err != nil {
-		return err
+	var legacyDaily, legacyRest bool
+	if !mysqlBackend {
+		_, err := a.db.Exec("CREATE TABLE IF NOT EXISTS dashboard_daily (report_date TEXT NOT NULL,channel_id INTEGER NOT NULL,domain TEXT NOT NULL,requests INTEGER NOT NULL,matched_requests INTEGER NOT NULL,impressions INTEGER NOT NULL,clicks INTEGER NOT NULL,revenue REAL NOT NULL,upstream_revenue REAL NOT NULL DEFAULT 0,settled_revenue REAL NOT NULL,PRIMARY KEY(report_date,channel_id,domain)) WITHOUT ROWID")
+		if err != nil {
+			return err
+		}
+		_, err = a.db.Exec("CREATE TABLE IF NOT EXISTS dashboard_rest_daily (report_date TEXT NOT NULL,channel_id INTEGER NOT NULL,network_code TEXT NOT NULL,domain TEXT NOT NULL,requests INTEGER NOT NULL,matched_requests INTEGER NOT NULL,impressions INTEGER NOT NULL,clicks INTEGER NOT NULL,revenue REAL NOT NULL,upstream_revenue REAL NOT NULL DEFAULT 0,settled_revenue REAL NOT NULL,PRIMARY KEY(report_date,channel_id,network_code,domain)) WITHOUT ROWID")
+		if err != nil {
+			return err
+		}
+		legacyDaily, err = a.ensureDashboardUpstreamColumn("dashboard_daily")
+		if err != nil {
+			return err
+		}
+		legacyRest, err = a.ensureDashboardUpstreamColumn("dashboard_rest_daily")
+		if err != nil {
+			return err
+		}
 	}
 	var daily, facts int
 	if err := a.db.QueryRow("SELECT COUNT(*) FROM dashboard_daily").Scan(&daily); err != nil {
 		return err
 	}
-	if err := a.db.QueryRow("SELECT COUNT(*) FROM revenue_facts").Scan(&facts); err != nil {
+	if err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM revenue_facts)").Scan(&facts); err != nil {
 		return err
 	}
 	if (daily == 0 || legacyDaily) && facts > 0 {
@@ -263,7 +273,7 @@ func (a *app) initializeDashboardDaily() error {
 	if err := a.db.QueryRow("SELECT COUNT(*) FROM dashboard_rest_daily").Scan(&restDaily); err != nil {
 		return err
 	}
-	if err := a.db.QueryRow("SELECT COUNT(*) FROM revenue_facts WHERE source_file LIKE 'gam-rest:%'").Scan(&restFacts); err != nil {
+	if err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM revenue_facts WHERE source_file LIKE 'gam-rest:%')").Scan(&restFacts); err != nil {
 		return err
 	}
 	if (restDaily == 0 || legacyRest) && restFacts > 0 {
@@ -322,16 +332,20 @@ func (a *app) refreshDashboardTable(table string, channelID int64, start, end st
 	}
 	domain := mappedDomainSQL("rf")
 	columns := "report_date,channel_id,domain,requests,matched_requests,impressions,clicks,revenue,upstream_revenue,settled_revenue"
-	group := "rf.report_date,rf.channel_id," + domain
+	group := "1,2,3"
 	selectFields := "rf.report_date,rf.channel_id," + domain
 	if restOnly {
 		network := "CASE WHEN instr(substr(rf.source_file,10),':')>0 THEN substr(rf.source_file,10,instr(substr(rf.source_file,10),':')-1) ELSE substr(rf.source_file,10) END"
 		columns = "report_date,channel_id,network_code,domain,requests,matched_requests,impressions,clicks,revenue,upstream_revenue,settled_revenue"
-		group = "rf.report_date,rf.channel_id," + network + "," + domain
+		group = "1,2,3,4"
 		selectFields = "rf.report_date,rf.channel_id," + network + "," + domain
 	}
+	source := "revenue_facts"
+	if mysqlBackend {
+		source = "adx_unit_daily"
+	}
 	query := "INSERT INTO " + table + "(" + columns + ") " +
-		"SELECT " + selectFields + ",SUM(rf.requests),SUM(rf.matched_requests),SUM(rf.impressions),SUM(rf.clicks),SUM(rf.revenue),SUM(rf.revenue*(" + upstreamShareSQL("rf") + ")/100.0),SUM(" + settledRevenueSQL("rf") + ") FROM revenue_facts rf" + where +
+		"SELECT " + selectFields + ",SUM(rf.requests),SUM(rf.matched_requests),SUM(rf.impressions),SUM(rf.clicks),SUM(rf.revenue),SUM(rf.revenue*(" + upstreamShareSQL("rf") + ")/100.0),SUM(" + settledRevenueSQL("rf") + ") FROM " + source + " rf" + where +
 		" GROUP BY " + group
 	if _, err = tx.Exec(query, args...); err != nil {
 		return err

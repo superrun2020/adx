@@ -230,7 +230,7 @@ func (a *app) runCoverageAlertsAt(ctx context.Context, account map[string]any, n
 		if owner <= 0 {
 			continue
 		}
-		_, err = a.db.ExecContext(ctx, "INSERT OR IGNORE INTO coverage_alerts(soap_account_id,report_date,report_hour,domain,channel_id,baseline_requests,baseline_matched,current_requests,current_matched) VALUES(?,?,?,?,?,?,?,?,?)", accountID, date, hour, domain, owner, pair.Before.Requests, pair.Before.Matched, pair.After.Requests, pair.After.Matched)
+		_, err = a.db.ExecContext(ctx, insertOnce("INSERT INTO coverage_alerts(soap_account_id,report_date,report_hour,domain,channel_id,baseline_requests,baseline_matched,current_requests,current_matched) VALUES(?,?,?,?,?,?,?,?,?)", "soap_account_id"), accountID, date, hour, domain, owner, pair.Before.Requests, pair.Before.Matched, pair.After.Requests, pair.After.Matched)
 		if err != nil {
 			return err
 		}

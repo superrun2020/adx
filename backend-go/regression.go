@@ -798,7 +798,7 @@ func (a *app) saveRegressionRun(ctx context.Context, account map[string]any, win
 }
 
 func (a *app) runRegressionForAccount(ctx context.Context, account map[string]any) {
-	if _, err := a.db.ExecContext(ctx, "DELETE FROM regression_runs WHERE (cadence='day' AND finished_at<datetime('now','-90 days')) OR (cadence<>'day' AND finished_at<datetime('now','-365 days'))"); err != nil {
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM regression_runs WHERE (cadence='day' AND finished_at<"+dbSQL("datetime('now','-90 days')", "UTC_TIMESTAMP()-INTERVAL 90 DAY")+") OR (cadence<>'day' AND finished_at<"+dbSQL("datetime('now','-365 days')", "UTC_TIMESTAMP()-INTERVAL 365 DAY")+")"); err != nil {
 		log.Printf("regression_retention_failed: %v", err)
 	}
 	a.retryRegressionAlerts(ctx, account)
@@ -932,7 +932,7 @@ func (a *app) retryRegressionAlertsAt(ctx context.Context, account map[string]an
 	if err != nil || !config.Enabled || config.Ciphertext == "" {
 		return
 	}
-	rows, err := a.db.QueryContext(ctx, "SELECT e.id,e.cadence,e.period_start,e.period_end,r.baseline_start,r.baseline_end,e.domain,e.old_revenue,e.new_revenue,e.old_requests,e.new_requests,e.old_impressions,e.new_impressions,e.old_clicks,e.new_clicks,COALESCE(e.drop_start_date,''),e.created_at,e.alert_old_revenue,e.alert_new_revenue FROM regression_events e JOIN regression_runs r ON r.id=e.run_id WHERE e.soap_account_id=? AND e.period_end<? AND e.alert_status IN ('pending','failed') AND e.send_attempts<5 AND (e.last_attempt_at IS NULL OR e.last_attempt_at<=datetime('now','-15 minutes')) AND NOT EXISTS (SELECT 1 FROM regression_events sent WHERE sent.soap_account_id=e.soap_account_id AND sent.cadence=e.cadence AND sent.period_start=e.period_start AND sent.period_end=e.period_end AND sent.domain=e.domain AND sent.alert_status='sent') ORDER BY e.cadence,e.period_start,e.period_end,e.id DESC LIMIT 100", intMap(account, "id"), today)
+	rows, err := a.db.QueryContext(ctx, "SELECT e.id,e.cadence,e.period_start,e.period_end,r.baseline_start,r.baseline_end,e.domain,e.old_revenue,e.new_revenue,e.old_requests,e.new_requests,e.old_impressions,e.new_impressions,e.old_clicks,e.new_clicks,COALESCE(e.drop_start_date,''),e.created_at,e.alert_old_revenue,e.alert_new_revenue FROM regression_events e JOIN regression_runs r ON r.id=e.run_id WHERE e.soap_account_id=? AND e.period_end<? AND e.alert_status IN ('pending','failed') AND e.send_attempts<5 AND (e.last_attempt_at IS NULL OR e.last_attempt_at<="+dbSQL("datetime('now','-15 minutes')", "UTC_TIMESTAMP()-INTERVAL 15 MINUTE")+") AND NOT EXISTS (SELECT 1 FROM regression_events sent WHERE sent.soap_account_id=e.soap_account_id AND sent.cadence=e.cadence AND sent.period_start=e.period_start AND sent.period_end=e.period_end AND sent.domain=e.domain AND sent.alert_status='sent') ORDER BY e.cadence,e.period_start,e.period_end,e.id DESC LIMIT 100", intMap(account, "id"), today)
 	if err != nil {
 		log.Printf("regression_retry_query_failed account=%d error=%v", intMap(account, "id"), err)
 		return

@@ -264,7 +264,11 @@ func (a *app) importRows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	statement, err := tx.PrepareContext(r.Context(), "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country) DO UPDATE SET requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP")
+	if err = lockUnitDays(r.Context(), tx); err != nil {
+		serverError(w, err)
+		return
+	}
+	statement, err := tx.PrepareContext(r.Context(), "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"+onConflictUpdate("channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country", "requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP"))
 	if err != nil {
 		serverError(w, err)
 		return
@@ -276,6 +280,10 @@ func (a *app) importRows(w http.ResponseWriter, r *http.Request) {
 			serverError(w, err)
 			return
 		}
+	}
+	if err = refreshUnitDays(r.Context(), tx, firstDate, lastDate); err != nil {
+		serverError(w, err)
+		return
 	}
 	rejected := len(rows) - len(facts)
 	status, summary := "success", ""

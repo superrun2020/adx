@@ -282,7 +282,7 @@ func (a *app) runBotReportAt(ctx context.Context, now time.Time, send botReportS
 	}
 	clock := now.UTC().Format("2006-01-02 15:04:05")
 	cutoff := now.Add(-15 * time.Minute).UTC().Format("2006-01-02 15:04:05")
-	if _, err = a.db.ExecContext(ctx, "INSERT OR IGNORE INTO bot_report_deliveries(report_date) VALUES(?)", date); err != nil {
+	if _, err = a.db.ExecContext(ctx, insertOnce("INSERT INTO bot_report_deliveries(report_date) VALUES(?)", "report_date"), date); err != nil {
 		return err
 	}
 	claim, err := a.db.ExecContext(ctx, "UPDATE bot_report_deliveries SET status='sending',attempts=attempts+1,last_attempt_at=?,error='' WHERE report_date=? AND status<>'sent' AND (last_attempt_at IS NULL OR last_attempt_at<=?)", clock, date, cutoff)

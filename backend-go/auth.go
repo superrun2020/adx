@@ -160,7 +160,7 @@ func (a *app) auth(role string, next http.HandlerFunc) http.HandlerFunc {
 		var u user
 		var super int64
 		err := a.db.QueryRowContext(r.Context(),
-			"SELECT u.id,u.email,u.name,u.company_name,u.role,u.channel_id,u.status,u.is_super_admin,u.sidebar_permissions FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')",
+			"SELECT u.id,u.email,u.name,u.company_name,u.role,u.channel_id,u.status,u.is_super_admin,u.sidebar_permissions FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>CURRENT_TIMESTAMP",
 			sha256Hex(token)).Scan(&u.ID, &u.Email, &u.Name, &u.CompanyName, &u.Role, &u.ChannelID, &u.Status, &super, &u.SidebarPermissions)
 		u.IsSuperAdmin = super == 1
 		if err != nil || (u.Status != "active" && !(u.Status == "pending" && u.Role == "channel")) ||
@@ -264,8 +264,8 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	ttl := sessionTTLHours()
-	if _, err := a.db.Exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now',?))",
-		sha256Hex(token), u.ID, "+"+strconv.Itoa(ttl)+" hours"); err != nil {
+	if _, err := a.db.Exec("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+		sha256Hex(token), u.ID, time.Now().UTC().Add(time.Duration(ttl)*time.Hour).Format(time.DateTime)); err != nil {
 		writeError(w, 500, "internal_error")
 		return
 	}

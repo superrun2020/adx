@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"math"
@@ -59,6 +60,11 @@ func (a *app) lockChannelAccounts(ids []int64) (func(), error) {
 // Bind selected GAM accounts to this channel from the report date onward.
 // Previous report dates keep their original settlement owner.
 func assignChannelAccounts(tx *sql.Tx, channelID int64, ids []int64, effective, actor string) (map[int64]string, error) {
+	if len(ids) > 0 {
+		if err := lockUnitDays(context.Background(), tx); err != nil {
+			return nil, err
+		}
+	}
 	affected := map[int64]string{}
 	for _, id := range ids {
 		var network, status, reportName string
@@ -85,7 +91,7 @@ func assignChannelAccounts(tx *sql.Tx, channelID int64, ids []int64, effective, 
 			if oldChannel.Valid {
 				_, err = tx.Exec("INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) SELECT ?,?,'1900-01-01',? WHERE NOT EXISTS (SELECT 1 FROM gam_channel_assignments WHERE soap_account_id=?)", id, oldChannel.Int64, actor, id)
 			} else {
-				_, err = tx.Exec("INSERT OR IGNORE INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,'1900-01-01',?)", id, channelID, actor)
+				_, err = tx.Exec(insertOnce("INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,'1900-01-01',?)", "soap_account_id"), id, channelID, actor)
 			}
 			if err != nil {
 				return nil, err
@@ -99,7 +105,7 @@ func assignChannelAccounts(tx *sql.Tx, channelID int64, ids []int64, effective, 
 			var channels int
 			var lastDate sql.NullString
 			prefix := "gam-rest:" + network + ":%"
-			unassignedDomain := "NOT EXISTS (SELECT 1 FROM gam_domain_channel_assignments d WHERE d.effective_from<=revenue_facts.report_date AND (lower(revenue_facts.domain)=lower(d.root_domain) OR lower(revenue_facts.domain) LIKE '%.'||lower(d.root_domain)))"
+			unassignedDomain := "NOT EXISTS (SELECT 1 FROM gam_domain_channel_assignments d WHERE d.effective_from<=revenue_facts.report_date AND (lower(revenue_facts.domain)=lower(d.root_domain) OR lower(revenue_facts.domain) LIKE " + dbSQL("'%.'||lower(d.root_domain)", "CONCAT('%.',lower(d.root_domain))") + "))"
 			if err = tx.QueryRow("SELECT COUNT(DISTINCT channel_id),MAX(report_date) FROM revenue_facts WHERE account=? AND report_date>=? AND source_file LIKE ? AND "+unassignedDomain, accountKey, effective, prefix).Scan(&channels, &lastDate); err != nil {
 				return nil, err
 			}
@@ -108,6 +114,9 @@ func assignChannelAccounts(tx *sql.Tx, channelID int64, ids []int64, effective, 
 			}
 			if lastDate.Valid {
 				if _, err = tx.Exec("UPDATE revenue_facts SET channel_id=? WHERE account=? AND report_date>=? AND source_file LIKE ? AND "+unassignedDomain, channelID, accountKey, effective, prefix); err != nil {
+					return nil, err
+				}
+				if err := refreshUnitDays(context.Background(), tx, effective, lastDate.String); err != nil {
 					return nil, err
 				}
 				if oldChannel.Valid && lastDate.String > affected[oldChannel.Int64] {

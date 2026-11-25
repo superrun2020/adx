@@ -78,7 +78,7 @@ func (a *app) queryDashboardHighlights(periods []dashboardAccountPeriod, month b
 	if ready {
 		domain = "rd.domain"
 	}
-	query := fmt.Sprintf("SELECT %s url,SUM(%s.impressions) impressions,ROUND(SUM(%s),6) revenue FROM %s WHERE %s GROUP BY %s ORDER BY revenue DESC LIMIT 10", domain, alias, factor, source, where, domain)
+	query := fmt.Sprintf("SELECT %s url,SUM(%s.impressions) impressions,ROUND(SUM(%s),6) revenue FROM %s WHERE %s GROUP BY 1 ORDER BY revenue DESC LIMIT 10", domain, alias, factor, source, where)
 	return queryMaps(a.db, query, args...)
 }
 

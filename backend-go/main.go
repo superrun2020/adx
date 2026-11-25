@@ -54,29 +54,8 @@ func envDefault(key, fallback string) string {
 }
 
 func newApp(root string) (*app, error) {
-	dbPath := os.Getenv("ADX_DB_PATH")
-	if dbPath == "" {
-		dbPath = filepath.Join(root, "data", "adx-channel.sqlite")
-	}
-	if !filepath.IsAbs(dbPath) {
-		dbPath = filepath.Join(root, dbPath)
-	}
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open(sqliteDriver, sqliteDSN(dbPath))
+	db, err := openPlatformDatabase(root)
 	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(8)
-	db.SetMaxIdleConns(8)
-	db.SetConnMaxIdleTime(5 * time.Minute)
-	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		db.Close()
 		return nil, err
 	}
 	a := &app{db: db, root: root,
@@ -97,7 +76,7 @@ func newApp(root string) (*app, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := a.ensureSchema(); err != nil {
+	if err := a.checkPlatformSchema(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -291,7 +270,7 @@ func main() {
 			}
 		}()
 	}
-	if contractEmailConfigured() {
+	if contractEmailConfigured() && os.Getenv("ADX_MAIL_WORKER_DISABLED") != "true" {
 		go func() {
 			run := func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -401,6 +380,10 @@ func queryMaps(db sqlQueryer, query string, args ...any) ([]map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
 	result := make([]map[string]any, 0)
 	for rows.Next() {
 		values := make([]any, len(columns))
@@ -414,7 +397,11 @@ func queryMaps(db sqlQueryer, query string, args ...any) ([]map[string]any, erro
 		item := make(map[string]any, len(columns))
 		for i, column := range columns {
 			if data, ok := values[i].([]byte); ok {
-				item[column] = string(data)
+				if mysqlBackend && types[i].DatabaseTypeName() == "DECIMAL" {
+					item[column] = json.Number(string(data))
+				} else {
+					item[column] = string(data)
+				}
 			} else {
 				item[column] = values[i]
 			}

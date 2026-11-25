@@ -7,16 +7,22 @@ import (
 
 func channelDomainOwnerAtSQL(domainExpr, dateExpr, networkExpr string) string {
 	domain := "LOWER(RTRIM(SUBSTR(" + domainExpr + ",1,INSTR(" + domainExpr + "||'/', '/')-1),'.'))"
+	if mysqlBackend {
+		domain = "LOWER(TRIM(TRAILING '.' FROM SUBSTRING_INDEX(" + domainExpr + ",'/',1)))"
+	}
 	return "(SELECT owner.channel_id FROM (" +
 		"SELECT m.channel_id,m.domain,3 priority,m.updated_at stamp,m.network_code network,m.channel_assigned explicit FROM link_metadata m WHERE m.channel_id IS NOT NULL " +
 		"UNION ALL SELECT d.channel_id,d.root_domain,2 priority,d.effective_from stamp,NULL network,0 explicit FROM gam_domain_channel_assignments d WHERE d.effective_from<=" + dateExpr + " " +
 		"UNION ALL SELECT cd.channel_id,cd.domain,1 priority,cd.created_at stamp,s.network_code network,0 explicit FROM channel_domains cd LEFT JOIN soap_accounts s ON s.id=cd.gam_account_id" +
-		") owner WHERE (owner.network IS NULL OR owner.network=" + networkExpr + ") AND (" + domain + "=LOWER(owner.domain) OR (owner.explicit=0 AND " + domain + " LIKE '%.'||LOWER(owner.domain))) " +
+		") owner WHERE (owner.network IS NULL OR owner.network=" + networkExpr + ") AND (" + domain + "=LOWER(owner.domain) OR (owner.explicit=0 AND " + domain + " LIKE " + dbSQL("'%.'||LOWER(owner.domain)", "CONCAT('%.',LOWER(owner.domain))") + ")) " +
 		"ORDER BY LENGTH(owner.domain) DESC,owner.priority DESC,owner.stamp DESC LIMIT 1)"
 }
 
 func factNetworkSQL(alias string) string {
 	source := alias + ".source_file"
+	if mysqlBackend {
+		return "CASE WHEN " + source + " LIKE 'gam-rest:%' THEN SUBSTRING_INDEX(SUBSTR(" + source + ",10),':',1) ELSE '' END"
+	}
 	return "CASE WHEN " + source + " LIKE 'gam-rest:%' THEN substr(" + source + ",10,instr(substr(" + source + ",10)||':',':')-1) ELSE '' END"
 }
 
@@ -29,13 +35,13 @@ func channelRuleShareForSQL(alias string, channelID int64) string {
 	domain := mappedDomainSQL(alias)
 	return "COALESCE(" +
 		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id " +
-		"WHERE r.channel_id=" + id + " AND u.account_key=" + alias + ".account COLLATE NOCASE " +
-		"AND (r.domain='' OR r.domain=" + domain + " COLLATE NOCASE) AND r.effective_from<=" + alias + ".report_date " +
+		"WHERE r.channel_id=" + id + " AND u.account_key=" + alias + ".account" + noCaseSQL + " " +
+		"AND (r.domain='' OR r.domain=" + domain + noCaseSQL + ") AND r.effective_from<=" + alias + ".report_date " +
 		"ORDER BY CASE WHEN r.domain='' THEN 1 ELSE 0 END,r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + id + " AND r.scope_type='ad_unit' " +
-		"AND r.scope_value=" + alias + ".ad_unit COLLATE NOCASE AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
+		"AND r.scope_value=" + alias + ".ad_unit" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + id + " AND r.scope_type='account' " +
-		"AND r.scope_value=" + alias + ".account COLLATE NOCASE AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
+		"AND r.scope_value=" + alias + ".account" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT v.share_percent FROM channel_share_versions v WHERE v.channel_id=" + id + " AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1),100)"
 }
 
@@ -54,12 +60,12 @@ func assignedSitesSQL() string {
 		"COALESCE(s.name,'') accountName,a.network_code networkCode,a.assigned_at assignedAt " +
 		"FROM assigned a LEFT JOIN channel_domains cd ON lower(cd.domain)=lower(a.domain) AND cd.channel_id=a.channel_id AND (cd.gam_account_id IS NULL OR cd.gam_account_id=a.gam_account_id) " +
 		"LEFT JOIN soap_accounts s ON s.id=a.gam_account_id WHERE a.channel_id IS NOT NULL AND " +
-		channelDomainOwnerAtSQL("a.domain", "date('now','+8 hours')", "a.network_code") + "=a.channel_id"
+		channelDomainOwnerAtSQL("a.domain", dbSQL("date('now','+8 hours')", "DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR)"), "a.network_code") + "=a.channel_id"
 }
 
 func (a *app) channelDomains(w http.ResponseWriter, r *http.Request) {
 	channelID := currentUser(r).ChannelID.Int64
-	sql := "SELECT * FROM (" + assignedSitesSQL() + ") WHERE channelId=? ORDER BY domain"
+	sql := "SELECT * FROM (" + assignedSitesSQL() + ") sites WHERE channelId=? ORDER BY domain"
 	rows, err := queryMaps(a.db, sql, channelID)
 	if err != nil {
 		writeError(w, 500, "channel_domains_unavailable")
@@ -79,7 +85,7 @@ func (a *app) channelContract(w http.ResponseWriter, r *http.Request) {
 	}
 	var assignedDomainCount, gamAccountCount int
 	if user.ChannelID.Valid {
-		_ = a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM ("+assignedSitesSQL()+") WHERE channelId=?", user.ChannelID.Int64).Scan(&assignedDomainCount)
+		_ = a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM ("+assignedSitesSQL()+") sites WHERE channelId=?", user.ChannelID.Int64).Scan(&assignedDomainCount)
 		_ = a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM soap_accounts WHERE rest_channel_id=?", user.ChannelID.Int64).Scan(&gamAccountCount)
 	}
 	contract, found := a.one("SELECT version,contract_text contractText,contract_hash contractHash,signer_name signerName,signer_title signerTitle,signed_at signedAt,signature_data signatureData,counter_signer counterSigner,counter_signer_title counterSignerTitle,counter_signature_data counterSignatureData,countersigned_at countersignedAt,signed_pdf_sha256 signedPdfSha256 FROM channel_registration_contracts WHERE registration_id=? ORDER BY id DESC LIMIT 1", intMap(registration, "id"))

@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
-	"strconv"
+
 	"strings"
 	"time"
 )
@@ -162,7 +162,7 @@ func (a *app) registerChannel(w http.ResponseWriter, r *http.Request) {
 	userResult, err := tx.ExecContext(r.Context(), "INSERT INTO users(email,name,password_hash,company_name,role,channel_id,status) VALUES(?,?,?,?,'channel',NULL,'pending')",
 		input.Email, input.ContactName, hash, input.CompanyName)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseKey(err) {
 			writeError(w, 409, "registration_email_unavailable")
 		} else {
 			serverError(w, err)
@@ -170,8 +170,8 @@ func (a *app) registerChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, _ := userResult.LastInsertId()
-	_, err = tx.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now',?))",
-		sha256Hex(token), userID, "+"+strconv.Itoa(ttl)+" hours")
+	_, err = tx.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+		sha256Hex(token), userID, time.Now().UTC().Add(time.Duration(ttl)*time.Hour).Format(time.DateTime))
 	if err != nil {
 		serverError(w, err)
 		return
@@ -268,7 +268,7 @@ func (a *app) signChannelContract(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) channelRegistrations(w http.ResponseWriter, r *http.Request) {
-	items, err := queryMaps(a.db, "WITH site_counts AS (SELECT channelId,COUNT(*) n,group_concat(domain,', ') domains FROM ("+assignedSitesSQL()+") GROUP BY channelId) SELECT COALESCE(r.id,-u.id) id,u.id userId,COALESCE(r.company_name,u.company_name) companyName,"+
+	items, err := queryMaps(a.db, "WITH site_counts AS (SELECT channelId,COUNT(*) n,"+dbSQL("group_concat(domain,', ')", "GROUP_CONCAT(domain SEPARATOR ', ')")+" domains FROM ("+assignedSitesSQL()+") sites GROUP BY channelId) SELECT COALESCE(r.id,-u.id) id,u.id userId,COALESCE(r.company_name,u.company_name) companyName,"+
 		"COALESCE(r.contact_name,u.name) contactName,COALESCE(r.registration_number,'') registrationNumber,COALESCE(r.country,'') country,"+
 		"COALESCE(r.registered_address,'') registeredAddress,u.email,COALESCE(r.phone,'') phone,COALESCE(r.status,'registered') status,"+
 		"r.channel_id channelId,COALESCE(r.review_note,'') reviewNote,COALESCE(r.created_at,u.created_at) createdAt,"+
@@ -324,20 +324,23 @@ func (a *app) deletePendingChannelRegistration(w http.ResponseWriter, r *http.Re
 		writeError(w, 400, "invalid_channel_registration")
 		return
 	}
-	var deletedID int64
-	err = tx.QueryRowContext(r.Context(), "DELETE FROM users WHERE id=? AND role='channel' AND status='pending' AND channel_id IS NULL AND "+
-		eligibility+" RETURNING id", id).Scan(&deletedID)
-	if err == sql.ErrNoRows {
-		writeError(w, 409, "channel_registration_not_deletable")
-		return
-	}
+	result, err := tx.ExecContext(r.Context(), "DELETE FROM users WHERE id=? AND role='channel' AND status='pending' AND channel_id IS NULL AND "+eligibility, id)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if n != 1 {
+		writeError(w, 409, "channel_registration_not_deletable")
+		return
+	}
 	// The user foreign keys also remove sessions and outstanding email codes.
 	if _, err = tx.ExecContext(r.Context(), `INSERT INTO audit_logs(actor_email,action,target_type,target_id,detail,ip)
-		VALUES(?,'channel.registration_deleted','user',?,'{}',?)`, currentUser(r).Email, deletedID, clientIP(r)); err != nil {
+		VALUES(?,'channel.registration_deleted','user',?,'{}',?)`, currentUser(r).Email, id, clientIP(r)); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -415,7 +418,7 @@ func (a *app) updateContractSignatureTemplate(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "invalid_party_a_signature_template")
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO contract_signature_templates(id,signer_name,signer_title,signature_data,signature_hash,updated_by) VALUES(1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET signer_name=excluded.signer_name,signer_title=excluded.signer_title,signature_data=excluded.signature_data,signature_hash=excluded.signature_hash,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO contract_signature_templates(id,signer_name,signer_title,signature_data,signature_hash,updated_by) VALUES(1,?,?,?,?,?)"+onConflictUpdate("id", "signer_name=excluded.signer_name,signer_title=excluded.signer_title,signature_data=excluded.signature_data,signature_hash=excluded.signature_hash,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP"),
 		signerName, signerTitle, signatureData, signatureHash, currentUser(r).Email)
 	if err != nil {
 		serverError(w, err)
@@ -541,7 +544,7 @@ func (a *app) approveChannelRegistration(w http.ResponseWriter, r *http.Request)
 		"SELECT 1 FROM channel_registrations r JOIN users u ON u.id=r.user_id WHERE r.id=? AND r.status='signed' AND u.status='pending')",
 		name, strings.ToLower(fieldString(reg, "email")), share, id)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseKey(err) {
 			writeError(w, 409, "registration_email_unavailable")
 		} else {
 			writeError(w, 500, "channel_creation_failed")
@@ -596,12 +599,12 @@ func (a *app) approveChannelRegistration(w http.ResponseWriter, r *http.Request)
 			writeError(w, 500, "channel_domain_assignment_failed")
 			return
 		}
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES(?,?,?,?) ON CONFLICT(root_domain,effective_from) DO UPDATE SET channel_id=excluded.channel_id,created_by=excluded.created_by",
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES(?,?,?,?)"+onConflictUpdate("root_domain,effective_from", "channel_id=excluded.channel_id,created_by=excluded.created_by"),
 			chosen.Domain, channelID, effective, currentUser(r).Email); err != nil {
 			writeError(w, 500, "channel_domain_assignment_failed")
 			return
 		}
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by) VALUES(?,?,0,'[]',?,'',?) ON CONFLICT(network_code,domain) DO UPDATE SET channel_id=excluded.channel_id,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+		if _, err = tx.ExecContext(r.Context(), "INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by) VALUES(?,?,0,'[]',?,'',?)"+onConflictUpdate("network_code,domain", "channel_id=excluded.channel_id,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP"),
 			network, chosen.Domain, channelID, currentUser(r).Email); err != nil {
 			writeError(w, 500, "channel_domain_link_failed")
 			return

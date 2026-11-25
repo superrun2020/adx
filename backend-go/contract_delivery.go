@@ -40,7 +40,7 @@ func (a *app) deliverSignedContractEmailWith(ctx context.Context, registrationID
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	claimed, err := a.db.ExecContext(ctx, "UPDATE channel_contract_mail_deliveries SET status='sending',attempts=attempts+1,last_attempt_at=? "+
 		"WHERE registration_id=? AND purpose=? AND status IN ('pending','failed','sending') AND attempts<8 "+
-		"AND (last_attempt_at IS NULL OR julianday(last_attempt_at)<=julianday('now','-15 minutes'))", now, registrationID, purpose)
+		"AND (last_attempt_at IS NULL OR "+dbSQL("julianday(last_attempt_at)<=julianday('now','-15 minutes')", "REPLACE(LEFT(last_attempt_at,19),'T',' ') <= UTC_TIMESTAMP()-INTERVAL 15 MINUTE")+")", now, registrationID, purpose)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func (a *app) runPendingContractDeliveries(ctx context.Context) {
 	}
 	rows, err := a.db.QueryContext(ctx, "SELECT registration_id,purpose FROM channel_contract_mail_deliveries "+
 		"WHERE status IN ('pending','failed','sending') AND attempts<8 "+
-		"AND (last_attempt_at IS NULL OR julianday(last_attempt_at)<=julianday('now','-15 minutes')) "+
+		"AND (last_attempt_at IS NULL OR "+dbSQL("julianday(last_attempt_at)<=julianday('now','-15 minutes')", "REPLACE(LEFT(last_attempt_at,19),'T',' ') <= UTC_TIMESTAMP()-INTERVAL 15 MINUTE")+") "+
 		"ORDER BY registration_id,purpose LIMIT 10")
 	if err != nil {
 		log.Printf("contract_mail_queue_read_failed code=%s", contractMailFailure(err))

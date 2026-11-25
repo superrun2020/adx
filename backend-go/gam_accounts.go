@@ -89,7 +89,7 @@ func (a *app) createGamAccount(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO soap_accounts(name,network_code,credential_ciphertext,account_email,advertiser,bd,advertiser_share_percent,operation_status,enabled,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(network_code) DO UPDATE SET name=excluded.name,credential_ciphertext=excluded.credential_ciphertext,status='untested',last_test_at=NULL,last_test_status=NULL,last_test_summary='',rest_report_name='',rest_sync_enabled=0,rest_last_preview_at=NULL,rest_last_preview_rows=0,updated_at=CURRENT_TIMESTAMP", name, network, cipher, meta.email, meta.advertiser, meta.bd, meta.share, meta.operation, meta.enabled, meta.notes, currentUser(r).Email)
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO soap_accounts(name,network_code,credential_ciphertext,account_email,advertiser,bd,advertiser_share_percent,operation_status,enabled,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)"+onConflictUpdate("network_code", "name=excluded.name,credential_ciphertext=excluded.credential_ciphertext,status='untested',last_test_at=NULL,last_test_status=NULL,last_test_summary='',rest_report_name='',rest_sync_enabled=0,rest_last_preview_at=NULL,rest_last_preview_rows=0,updated_at=CURRENT_TIMESTAMP"), name, network, cipher, meta.email, meta.advertiser, meta.bd, meta.share, meta.operation, meta.enabled, meta.notes, currentUser(r).Email)
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,7 @@ func (a *app) gamAccountSiteDomains(w http.ResponseWriter, r *http.Request) erro
 	prefix := "gam-rest:" + importString(account["network_code"])
 	query := `WITH reported AS (
 		SELECT url AS siteUrl, CASE WHEN json_valid(raw_json)
-			THEN json_extract(raw_json, '$.dimensionValues[2].stringValue') END AS reportSite
+			THEN ` + dbSQL("json_extract(raw_json, '$.dimensionValues[2].stringValue')", "JSON_UNQUOTE(JSON_EXTRACT(raw_json,'$.dimensionValues[2].stringValue'))") + ` END AS reportSite
 		FROM revenue_facts WHERE source_file>=? AND source_file<? AND url<>''
 	) SELECT DISTINCT siteUrl, reportSite FROM reported
 	  WHERE reportSite IS NOT NULL ORDER BY siteUrl`

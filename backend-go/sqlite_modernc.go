@@ -1,4 +1,4 @@
-//go:build !sqlite_native
+//go:build !sqlite_native && !adxmysql
 
 package main
 

@@ -83,9 +83,9 @@ func (a *app) configureGam(ctx context.Context, account map[string]any, channelI
 		return nil, err
 	}
 	if oldChannel == 0 {
-		_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,'1900-01-01',?)", id, channelID, actor)
+		_, err = tx.ExecContext(ctx, insertOnce("INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,'1900-01-01',?)", "soap_account_id"), id, channelID, actor)
 	} else if oldChannel != channelID {
-		_, err = tx.ExecContext(ctx, "INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,?,?) ON CONFLICT(soap_account_id,effective_from) DO UPDATE SET channel_id=excluded.channel_id,created_by=excluded.created_by", id, channelID, today, actor)
+		_, err = tx.ExecContext(ctx, "INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(?,?,?,?)"+onConflictUpdate("soap_account_id,effective_from", "channel_id=excluded.channel_id,created_by=excluded.created_by"), id, channelID, today, actor)
 	}
 	if err != nil {
 		return nil, err
@@ -208,6 +208,9 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			return nil, err
 		}
 		defer tx.Rollback()
+		if err = lockUnitDays(ctx, tx); err != nil {
+			return nil, err
+		}
 		previous, previousErr := tx.QueryContext(ctx, "SELECT DISTINCT channel_id FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
 		if previousErr != nil {
 			return nil, previousErr
@@ -231,7 +234,7 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if err != nil {
 			return nil, err
 		}
-		statement, err := tx.PrepareContext(ctx, "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country) DO UPDATE SET requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP")
+		statement, err := tx.PrepareContext(ctx, "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"+onConflictUpdate("channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country", "requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP"))
 		if err != nil {
 			return nil, err
 		}
@@ -250,6 +253,9 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			if err != nil {
 				return nil, err
 			}
+		}
+		if err = refreshUnitDays(ctx, tx, start, end); err != nil {
+			return nil, err
 		}
 		if err = tx.Commit(); err != nil {
 			return nil, err

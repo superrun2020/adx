@@ -98,7 +98,7 @@ func (a *app) prepareDiagnosticReport(ctx context.Context, account map[string]an
 		return "", err
 	}
 	name = importString(report["name"])
-	_, err = a.db.ExecContext(ctx, "INSERT INTO gam_diagnostic_reports(account_id,kind,network_code,report_name) VALUES(?,?,?,?) ON CONFLICT(account_id,kind) DO UPDATE SET network_code=excluded.network_code,report_name=excluded.report_name,last_synced_at=NULL,last_error=''", intMap(account, "id"), kind, network, name)
+	_, err = a.db.ExecContext(ctx, "INSERT INTO gam_diagnostic_reports(account_id,kind,network_code,report_name) VALUES(?,?,?,?)"+onConflictUpdate("account_id,kind", "network_code=excluded.network_code,report_name=excluded.report_name,last_synced_at=NULL,last_error=''"), intMap(account, "id"), kind, network, name)
 	return name, err
 }
 
@@ -258,7 +258,7 @@ func (a *app) runScheduledDiagnostics() {
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
 			if err = a.syncDiagnosticKind(ctx, account, kind, start, end); err != nil {
 				log.Printf("gam_diagnostics_failed account=%d kind=%s: %v", intMap(account, "id"), kind, err)
-				_, _ = a.db.Exec("INSERT INTO gam_diagnostic_reports(account_id,kind,network_code,last_error,last_attempt_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(account_id,kind) DO UPDATE SET last_error=excluded.last_error,last_attempt_at=CURRENT_TIMESTAMP", intMap(account, "id"), kind, importString(account["network_code"]), err.Error())
+				_, _ = a.db.Exec("INSERT INTO gam_diagnostic_reports(account_id,kind,network_code,last_error,last_attempt_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)"+onConflictUpdate("account_id,kind", "last_error=excluded.last_error,last_attempt_at=CURRENT_TIMESTAMP"), intMap(account, "id"), kind, importString(account["network_code"]), err.Error())
 			}
 			cancel()
 		}

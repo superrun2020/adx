@@ -293,7 +293,7 @@ func (a *app) sendChannelContractCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	reservation, err := a.db.ExecContext(r.Context(), "INSERT INTO channel_contract_email_codes(user_id,email,contract_hash,code_hash,expires_at,sent_at,attempts,consumed_at) VALUES(?,?,?,?,?,?,0,NULL) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,contract_hash=excluded.contract_hash,code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0,consumed_at=NULL WHERE julianday(channel_contract_email_codes.sent_at)<=julianday(excluded.sent_at,'-1 minute')", u.ID, u.Email, contractTextHash(renderRegistrationContract(input)), string(hash), now.Add(15*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	reservation, err := a.db.ExecContext(r.Context(), "INSERT INTO channel_contract_email_codes(user_id,email,contract_hash,code_hash,expires_at,sent_at,attempts,consumed_at) VALUES(?,?,?,?,?,?,0,NULL)"+contractCodeConflictSQL(), u.ID, u.Email, contractTextHash(renderRegistrationContract(input)), string(hash), now.Add(15*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err != nil {
 		serverError(w, err)
 		return
@@ -336,4 +336,17 @@ func (a *app) verifyChannelContractCode(u user, input channelRegistrationInput, 
 		return "", errors.New("invalid_contract_code")
 	}
 	return hash, nil
+}
+
+func contractCodeConflictSQL() string {
+	if !mysqlBackend {
+		return " ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,contract_hash=excluded.contract_hash,code_hash=excluded.code_hash,expires_at=excluded.expires_at,sent_at=excluded.sent_at,attempts=0,consumed_at=NULL WHERE julianday(channel_contract_email_codes.sent_at)<=julianday(excluded.sent_at,'-1 minute')"
+	}
+	// Evaluate the previous timestamp before assigning the new sent_at.
+	const due = "REPLACE(LEFT(channel_contract_email_codes.sent_at,19),'T',' ') <= DATE_SUB(REPLACE(LEFT(VALUES(sent_at),19),'T',' '),INTERVAL 1 MINUTE)"
+	var assignments []string
+	for _, column := range []string{"email", "contract_hash", "code_hash", "expires_at", "attempts", "consumed_at", "sent_at"} {
+		assignments = append(assignments, column+"=IF("+due+",VALUES("+column+"),"+column+")")
+	}
+	return " ON DUPLICATE KEY UPDATE " + strings.Join(assignments, ",")
 }
