@@ -161,7 +161,7 @@ func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 	}
 	for _, preset := range []struct{ path, dimensions string }{
 		{"by-domain", "url"}, {"by-date", "date"}, {"by-hour", "date,hour"},
-		{"by-account", "account"}, {"by-country", "country"},
+		{"by-account", "account"}, {"by-country", "country"}, {"by-ad-unit", "ad_unit"},
 	} {
 		path := "/api/public/channel/reports/" + preset.path
 		filter := "&domains=example.test&include_subdomains=true&source=rest"
@@ -175,6 +175,17 @@ func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 		}
 		get(path+dates+"&channel_id=2", "key-one", 403)
 		get(path+dates, "", 401)
+	}
+	byUnit := get("/api/public/channel/reports"+dates+"&dimensions=ad_unit", "key-one", 200)
+	unitRows := byUnit["data"].([]any)
+	if len(unitRows) != 2 {
+		t.Fatalf("ad unit report returned unexpected rows: %+v", byUnit)
+	}
+	for _, item := range unitRows {
+		row := item.(map[string]any)
+		if row["ad_unit"] == nil || row["ad_unit_id"] != nil {
+			t.Fatalf("ad unit report exposed an ID or omitted the unit name: %+v", row)
+		}
 	}
 	detail := get("/api/public/channel/reports"+dates+"&dimensions=date,hour,domain,country,account,ad_unit,ad_unit_id,channel,advertiser,bd&country=US&metrics=revenue,requests&sort_by=requests&sort_order=asc", "key-one", 200)
 	rows := detail["data"].([]any)

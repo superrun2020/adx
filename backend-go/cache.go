@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const maxReportCacheBody = 512 << 10
+
 type responseCache struct {
 	mu      sync.Mutex
 	db      *sql.DB
@@ -94,11 +96,11 @@ func (cache *responseCache) lookup(ctx context.Context, key string) (*cachedResp
 		return nil, version
 	}
 	cache.order.MoveToBack(element)
-	saved := element.Value.(*cachedResponse)
-	return &cachedResponse{body: append([]byte(nil), saved.body...), headers: saved.headers.Clone()}, version
+	// save takes ownership of an immutable copy. Hits only read these bytes and headers.
+	return element.Value.(*cachedResponse), version
 }
 func (cache *responseCache) save(ctx context.Context, startVersion string, key string, body []byte, headers http.Header) {
-	if startVersion == "" {
+	if startVersion == "" || len(body) > maxReportCacheBody {
 		return
 	}
 	version, err := cache.readVersion(ctx)
@@ -181,9 +183,9 @@ func (a *app) cachedReport(next http.HandlerFunc) http.HandlerFunc {
 			timing += ","
 		}
 		w.Header().Set("Server-Timing", timing+"app-cache;desc=\"miss\";dur="+strconv.FormatFloat(float64(time.Since(started).Microseconds())/1000, 'f', 1, 64))
-		if response.StatusCode == 200 {
-			var body map[string]any
-			if json.Unmarshal(data, &body) == nil && body["ok"] == true {
+		if response.StatusCode == 200 && len(data) <= maxReportCacheBody {
+			var body struct{ OK bool }
+			if json.Unmarshal(data, &body) == nil && body.OK {
 				a.reportCache.save(r.Context(), version, key, data, response.Header)
 			}
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -88,5 +89,42 @@ func TestReportMultipleDomains(t *testing.T) {
 		if status != 400 {
 			t.Fatalf("invalid domain %q status=%d", domain, status)
 		}
+	}
+}
+
+func TestChannelReportCanGroupByAdUnitWithoutExposingID(t *testing.T) {
+	a := testApp(t)
+	for _, statement := range []string{
+		"INSERT INTO channels(id,name,email,share_percent) VALUES(1,'Test','channel@example.test',80)",
+		"INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(1,80,'1900-01-01','test')",
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent) VALUES(1,'acct','Account',85)",
+		"INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,ad_unit_id,requests,matched_requests,impressions,clicks,revenue,source_file) VALUES(1,'2026-11-24','news.example.test','news.example.test','acct','banner1','private-id',100,80,70,5,10,'gam-rest:123:today')",
+	} {
+		if _, err := a.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/reports?start=2026-11-24&end=2026-11-24&dimensions=adUnit&page=1&pageSize=50&source=rest", nil)
+	request = request.WithContext(context.WithValue(request.Context(), userKey{}, user{ID: 2, Role: "channel", ChannelID: sql.NullInt64{Int64: 1, Valid: true}}))
+	response := httptest.NewRecorder()
+	a.reports(response, request)
+	var body map[string]any
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil {
+		t.Fatalf("channel ad unit report returned %d: %s", response.Code, response.Body.String())
+	}
+	rows := body["items"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("unexpected channel ad unit rows: %s", response.Body.String())
+	}
+	row := rows[0].(map[string]any)
+	if row["adUnit"] != "banner1" || row["adUnitId"] != nil || row["channelRevenue"] != 6.8 {
+		t.Fatalf("channel received incorrect or excessive ad unit data: %+v", row)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/reports?start=2026-11-24&end=2026-11-24&dimensions=adUnitId&page=1&pageSize=50&source=rest", nil)
+	request = request.WithContext(context.WithValue(request.Context(), userKey{}, user{ID: 2, Role: "channel", ChannelID: sql.NullInt64{Int64: 1, Valid: true}}))
+	response = httptest.NewRecorder()
+	a.reports(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status for restricted ID: %d", response.Code)
 	}
 }

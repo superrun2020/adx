@@ -13,6 +13,7 @@ const reportPresets = [
   { key: 'by-hour', field: 'hour', value: 10, zh: '按小时查询', en: 'Report by hour', descriptionZh: '按日期和小时分组。小时按 GAM 账号时区记录，可传 account 查看单个账号。', descriptionEn: 'Groups by date and hour in the GAM account time zone. Use account to query a single account.' },
   { key: 'by-account', field: 'account', value: 'example', zh: '按账号查询', en: 'Report by account', descriptionZh: '每个 GAM 账号一行，只统计本渠道有权查看的流量。', descriptionEn: 'One row per GAM account, limited to traffic available to this channel.' },
   { key: 'by-country', field: 'country', value: 'US', zh: '按国家或地区查询', en: 'Report by country or region', descriptionZh: '按国家或地区代码汇总。来源未提供地区时，country 为空。', descriptionEn: 'Groups by country or region code. country is empty if the source does not provide it.' },
+  { key: 'by-ad-unit', field: 'ad_unit', value: 'news.example.com-banner1', zh: '按广告单元查询', en: 'Report by ad unit', descriptionZh: '每个广告单元一行，返回本渠道有权查看的请求、展示、点击和分成后收入。', descriptionEn: 'One row per ad unit with requests, impressions, clicks, and channel-settled revenue within this channel’s scope.' },
 ];
 
 const endpoints = [

@@ -41,7 +41,7 @@ func (a *app) warmDefaultReports() {
 		for _, view := range views {
 			path := view.path
 			if u.Role == "channel" {
-				path = strings.Replace(path, "url%2CadUnit%2CadUnitId", "url", 1)
+				path = strings.Replace(path, "url%2CadUnit%2CadUnitId", "url%2CadUnit", 1)
 			}
 			request := httptest.NewRequest(http.MethodGet, path, nil)
 			request = request.WithContext(context.WithValue(request.Context(), userKey{}, u))

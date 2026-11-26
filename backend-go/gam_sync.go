@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -195,9 +197,15 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		return nil, err
 	}
 	affected := map[int64]bool{channelID: true}
+	type assignmentKey struct{ date, domain string }
+	resolved := make(map[assignmentKey]int64)
 	for _, fact := range facts {
-		date := importString(fact["reportDate"])
-		assigned := channelForGamDomainDate(domainAssignments, date, importString(fact["domain"]), channelForGamDate(assignments, date))
+		key := assignmentKey{importString(fact["reportDate"]), importString(fact["domain"])}
+		assigned, known := resolved[key]
+		if !known {
+			assigned = channelForGamDomainDate(domainAssignments, key.date, key.domain, channelForGamDate(assignments, key.date))
+			resolved[key] = assigned
+		}
 		fact["channelId"] = assigned
 		affected[assigned] = true
 	}
@@ -234,18 +242,7 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if err != nil {
 			return nil, err
 		}
-		statement, err := tx.PrepareContext(ctx, "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"+onConflictUpdate("channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country", "requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP"))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range facts {
-			_, err = statement.ExecContext(ctx, f["channelId"], f["reportDate"], f["hour"], f["url"], f["domain"], f["account"], f["adUnit"], f["adUnitId"], f["country"], f["requests"], f["matched"], f["impressions"], f["clicks"], f["revenue"], f["sourceFile"], f["rawJson"])
-			if err != nil {
-				break
-			}
-		}
-		statement.Close()
-		if err != nil {
+		if err = writeGamFacts(ctx, tx, facts); err != nil {
 			return nil, err
 		}
 		if result.reportName != importString(account["rest_report_name"]) {
@@ -302,6 +299,27 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		output["sample"] = sample
 	}
 	return output, nil
+}
+
+// Preserve row order and the enclosing replacement transaction while amortizing SQL calls.
+func writeGamFacts(ctx context.Context, tx *sql.Tx, facts []map[string]any) error {
+	const batchSize = 50
+	const insert = "INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file,raw_json) VALUES"
+	const row = "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	conflict := onConflictUpdate("channel_id,report_date,hour,url,account,ad_unit,ad_unit_id,country", "requests=excluded.requests,matched_requests=excluded.matched_requests,impressions=excluded.impressions,clicks=excluded.clicks,revenue=excluded.revenue,domain=excluded.domain,source_file=excluded.source_file,raw_json=excluded.raw_json,imported_at=CURRENT_TIMESTAMP")
+	for len(facts) > 0 {
+		count := min(len(facts), batchSize)
+		args := make([]any, 0, count*16)
+		for _, f := range facts[:count] {
+			args = append(args, f["channelId"], f["reportDate"], f["hour"], f["url"], f["domain"], f["account"], f["adUnit"], f["adUnitId"], f["country"], f["requests"], f["matched"], f["impressions"], f["clicks"], f["revenue"], f["sourceFile"], f["rawJson"])
+		}
+		query := insert + row + strings.Repeat(","+row, count-1) + conflict
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return err
+		}
+		facts = facts[count:]
+	}
+	return nil
 }
 
 type gamNormalized struct {

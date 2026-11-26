@@ -39,7 +39,7 @@ const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advert
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
   minRevenue:'', minMatchRate:'', minEcpm:'' };
 const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(Boolean);
-const defaultDimensions = admin => admin ? ['url','adUnit','adUnitId'] : ['url'];
+const defaultDimensions = admin => admin ? ['url','adUnit','adUnitId'] : ['url','adUnit'];
 const width = { date:115, hour:75, account:170, channel:140, advertiser:150, bd:130,
   url:240, country:90, adUnit:240, adUnitId:150 };
 const defaultReportPath = (range, admin) => '/api/reports?' + new URLSearchParams({
@@ -82,7 +82,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   const [selectedDate, setSelectedDate] = useState(null);
   const [loading, setLoading] = useState(false), [error, setError] = useState('');
   const [filterOpen, setFilterOpen] = useState(false), [exporting, setExporting] = useState(false);
-  const shownDimensions = dimensions.filter(([key]) => admin || !['channel','advertiser','bd','adUnit','adUnitId'].includes(key));
+  const shownDimensions = dimensions.filter(([key]) => admin || !['channel','advertiser','bd','adUnitId'].includes(key));
   const dailyBreakdownOptions = [{value:'',label:'仅按日期'},
     ...shownDimensions.filter(([key]) => !['date','hour'].includes(key))
       .map(([value,label]) => ({value,label:'日期 + ' + label}))];
@@ -248,7 +248,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       <Space direction="vertical" style={{width:'100%'}} size={14}>
         <label>数据来源<Select value={filters.source} onChange={value => setFilter('source',value)}
           options={[{value:'rest',label:'Google REST 实际同步'},{value:'all',label:'全部来源'}]} style={{width:'100%'}}/></label>
-        {admin && <label>广告单元名称<Input value={filters.adUnit} onChange={event => setFilter('adUnit',event.target.value)}/></label>}
+        <label>广告单元名称<Input value={filters.adUnit} onChange={event => setFilter('adUnit',event.target.value)}/></label>
         {admin && <label>BD<Input value={filters.bd} onChange={event => setFilter('bd',event.target.value)}/></label>}
         {admin && <label>广告单元 ID<Input value={filters.adUnitId} onChange={event => setFilter('adUnitId',event.target.value)}/></label>}
         <label>国家代码<Input value={filters.country} onChange={event => setFilter('country',event.target.value)}/></label>

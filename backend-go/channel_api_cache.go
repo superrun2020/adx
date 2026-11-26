@@ -59,8 +59,8 @@ func (a *app) serveChannelAPI(w http.ResponseWriter, r *http.Request, kind strin
 	defer result.Body.Close()
 	body := recorder.Body.Bytes()
 	if result.StatusCode == http.StatusOK {
-		var payload map[string]any
-		if len(body) <= 512<<10 && json.Unmarshal(body, &payload) == nil && payload["code"] == float64(0) {
+		var payload struct{ Code *int }
+		if len(body) <= maxReportCacheBody && json.Unmarshal(body, &payload) == nil && payload.Code != nil && *payload.Code == 0 {
 			a.reportCache.save(r.Context(), version, key, body, result.Header)
 		}
 	}

@@ -332,9 +332,11 @@ test('reports keep distinct ad unit IDs, page safely, and drill into exact rows'
     headers:{ 'X-Forwarded-Host':'adxpub.geekforest.ai' },
     body:JSON.stringify({ email:'publisher@example.test', password:'PublisherPass123!' }) });
   cookie = channelLogin.response.headers.get('set-cookie').split(';')[0];
-  const channelReport = await request('/api/reports?start=2026-10-12&end=2026-10-12&dimensions=adUnitId',
+  const channelReport = await request('/api/reports?start=2026-10-12&end=2026-10-12&dimensions=adUnit',
     { headers:{ 'X-Forwarded-Host':'adxpub.geekforest.ai' } });
-  assert.equal(channelReport.body.items.length, 2);
+  assert.equal(channelReport.body.items.length, 1);
+  assert.equal(channelReport.body.items[0].adUnit, 'Same name');
+  assert.equal(channelReport.body.items[0].adUnitId, undefined);
   assert.equal(channelReport.body.items[0].upstreamRevenue, undefined);
   assert.equal((await request('/api/reports?dimensions=adUnitId&sortBy=upstreamRevenue&sortDir=asc',
     { headers:{ 'X-Forwarded-Host':'adxpub.geekforest.ai' } })).response.status, 403);
