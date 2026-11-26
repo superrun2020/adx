@@ -10,7 +10,7 @@ const { Title, Text, Paragraph } = Typography;
 export default function ChannelApiKeyPage({ user, onOpenDocs }) {
   const [locale, setLocale] = useState(getLocale());
   const [secret, setSecret] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!user?.readOnlyPreview);
   const [rotating, setRotating] = useState(false);
   const [error, setError] = useState('');
   const en = locale === 'en';
@@ -57,10 +57,10 @@ export default function ChannelApiKeyPage({ user, onOpenDocs }) {
           <Paragraph type="secondary">{en ? 'The key belongs to your channel. Store it in your server configuration and send it only in the Authorization header.' : '密钥只关联本渠道。请保存到你的服务端配置，通过 Authorization 请求头发送。'}</Paragraph>
           <Space.Compact block><Input.Password readOnly value={secret} loading={loading} placeholder={en ? 'Loading key…' : '正在读取密钥…'}/><Button icon={<CopyOutlined/>} disabled={!secret} onClick={() => copy(secret)}>{en ? 'Copy' : '复制'}</Button></Space.Compact>
           <Space wrap style={{marginTop:18}}>
-            <Button type="primary" icon={<ApiOutlined/>} onClick={onOpenDocs}>{en ? 'Open API docs' : '查看接口文档'}</Button>
-            <Popconfirm title={en ? 'Rotate this key?' : '确认重新生成密钥？'} description={en ? 'The old key stops working immediately. Update your integrations with the new key.' : '旧密钥会立即失效，请及时更新已接入的程序。'} onConfirm={rotate} okText={en ? 'Rotate' : '确认生成'} cancelText={en ? 'Cancel' : '取消'}>
-              <Button icon={<ReloadOutlined/>} loading={rotating}>{en ? 'Rotate key' : '重新生成密钥'}</Button>
+            <Popconfirm title={en ? 'Change API Key?' : '确认更换 API 密钥？'} description={en ? 'A new key will be generated and shared by users of this channel. The old key expires immediately. Update your integrations with the new key.' : '系统会生成本渠道的新密钥，旧密钥立即失效。请把接入程序中的密钥换成新的。'} onConfirm={rotate} okText={en ? 'Change key' : '确认更换'} cancelText={en ? 'Cancel' : '取消'} disabled={loading || rotating}>
+              <Button type="primary" icon={<ReloadOutlined/>} disabled={loading} loading={rotating}>{en ? 'Change API Key' : '更换 API 密钥'}</Button>
             </Popconfirm>
+            <Button icon={<ApiOutlined/>} onClick={onOpenDocs}>{en ? 'Open API docs' : '查看接口文档'}</Button>
           </Space>
         </>}
       </Card></Col>
@@ -68,7 +68,7 @@ export default function ChannelApiKeyPage({ user, onOpenDocs }) {
     </Row>
     <Card title={en ? 'First request' : '首次调用'}>
       <pre className="api-docs-code">{'curl -H "Authorization: Bearer YOUR_CHANNEL_API_KEY" "https://adxpub.geekforest.ai/api/public/channel/reports?start_date=2026-11-24&end_date=2026-11-24&dimensions=date,url&source=rest&page=1&page_size=100"'}</pre>
-      <Text type="secondary">{en ? 'Replace the placeholder with the key above. Full dimensions, filters, pagination, examples and test tools are in Channel API.' : '把示例中的占位符替换为上方密钥。完整维度、筛选、分页、示例和测试工具都在「渠道 API」。'}</Text>
+      <Text type="secondary">{en ? 'Replace the placeholder with the key above. See Channel API for endpoint details and more examples.' : '把示例中的占位符替换为上方密钥。各接口的参数和示例见「渠道 API」。'}</Text>
     </Card>
   </div>;
 }
