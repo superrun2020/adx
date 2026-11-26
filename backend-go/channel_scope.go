@@ -31,7 +31,10 @@ func channelDomainScopeSQL(alias string, channelID int64) string {
 }
 
 func channelRuleShareForSQL(alias string, channelID int64) string {
-	id := strconv.FormatInt(channelID, 10)
+	return channelRuleShareAtSQL(alias, strconv.FormatInt(channelID, 10))
+}
+
+func channelRuleShareAtSQL(alias, id string) string {
 	domain := mappedDomainSQL(alias)
 	return "COALESCE(" +
 		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id " +

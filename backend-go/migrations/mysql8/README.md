@@ -16,6 +16,8 @@ Build the production backend from `backend-go` with `CGO_ENABLED=0 GOOS=linux GO
 
 `adx_report_daily` also retains ad unit ID, country and original fact counts. Non-hourly reports aggregate these rows before evaluating settlement rules. Weighted share averages preserve the original fact weighting; hourly reports continue to read original facts. Both daily tables and the revision are updated in the same fact-write transaction. The migration verifies revenue, counters and fact counts before committing its initial rebuild. During upgrade from an older binary, stop its writers and run the rebuild again immediately before switching executables.
 
+Apply `monthly_billing.sql` once before starting the monthly billing worker. It adds the locked rate date, allows one site to have multiple channels in a month and stores each network's dedicated GAM report name. Existing bills are retained.
+
 `report_cache_revision.py` installs invalidation triggers on ownership, domain and share configuration. Fact imports and dashboard refreshes increment the same counter from the application. Keep this coverage updated when adding a new source of report data. Concurrent identical cold requests share one computation; expensive report and public API requests share a six-query limit. Warm responses bypass that limit. Client cancellation cancels report SQL, while pooled MySQL version reads recover for subsequent requests.
 
 The report revision uses storage-state row 2, separate from the fact-writer serialization lock in row 1. This prevents configuration triggers from reversing the lock order used by fact imports and their channel foreign keys. The MySQL runtime tests verify this lock isolation and roll back their configuration changes.

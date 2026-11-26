@@ -20,7 +20,7 @@ const endpoints = [
   ...reportPresets.map(item => ({ ...item, path: '/api/public/channel/reports/' + item.key })),
   { key: 'reports', path: '/api/public/channel/reports', zh: '多维报表', en: 'Grouped report', descriptionZh: '按所选维度分组，返回分页结果和整个筛选区间的汇总。', descriptionEn: 'Groups by the selected dimensions and returns paged rows plus totals for the full filtered interval.' },
   { key: 'summary', path: '/api/public/channel/summary', zh: '区间汇总', en: 'Period summary', descriptionZh: '查询日期区间的请求、展示、点击、匹配率及渠道结算收入。', descriptionEn: 'Returns requests, impressions, clicks, rates, and channel settlement for a date range.' },
-  { key: 'bills', path: '/api/public/channel/bills', zh: '月结账单', en: 'Monthly bills', descriptionZh: '查询运营后台账单中心已保存的本渠道月结金额，按网站列出。', descriptionEn: 'Lists the saved monthly settlement amounts for this channel, by website.' },
+  { key: 'bills', path: '/api/public/channel/bills', zh: '月结账单', en: 'Monthly bills', descriptionZh: '按网站查询本渠道的月结金额。自动账单使用 GAM 整月收入和生成时锁定的参考汇率。', descriptionEn: 'Lists monthly amounts by site. Automatic bills use full-month GAM revenue and the reference rate captured at generation.' },
   { key: 'domains', path: '/api/public/channel/domains', zh: '域名列表', en: 'Domain list', descriptionZh: '返回已分配域名，以及日期区间内有数据且属于本渠道的域名。', descriptionEn: 'Returns assigned domains and domains with channel-owned traffic in the date range.' },
   { key: 'revenue', path: '/api/public/channel/revenue', zh: '原明细接口', en: 'Legacy detail', descriptionZh: '用于兼容已有接入，可逐条查询带渠道结算收入的明细。', descriptionEn: 'For existing integrations that need individual records with channel-settled revenue.' },
 ];
@@ -47,7 +47,7 @@ const metrics = [
 const examples = {
   reports: { params: 'dimensions=date,url,ad_unit&metrics=revenue,match_rate', row: { date: '2026-11-24', url: 'news.example.com', ad_unit: 'news.example.com-banner1', revenue: 76.5, match_rate: 75 } },
   summary: { params: 'metrics=revenue,requests', row: { revenue: 76.5, requests: 1000 } },
-  bills: { params: 'month=2026-10', row: { bill_id: 1, month: '2026-10', network_code: '123456', account_name: 'Example', currency: 'USD', settlement_date: '2026-11-20', domain: 'news.example.com', share_percent: '90', payout: '76.5', payout_usd: '76.5' } },
+  bills: { params: 'month=2026-10', row: { bill_id: 1, month: '2026-10', network_code: '123456', account_name: 'Example', currency: 'IDR', settlement_date: '2026-10-31', fx_date: '2026-10-30', fx_rate: '18148', domain: 'news.example.com', share_percent: '90', payout: '1388322', payout_usd: '76.5' } },
   domains: { params: 'page=1&page_size=50', row: { domain: 'news.example.com' } },
   revenue: { params: 'metrics=revenue&page_size=50', row: { date: '2026-11-24', hour: 10, url: 'news.example.com', country: 'US', account: 'example', ad_unit: 'banner1', ad_unit_id: '100', revenue: 76.5 } },
 };
@@ -83,7 +83,7 @@ export default function ChannelApiDocs() {
   const resultText = {
     reports: tr('data 每行是一个分组。summary 汇总所有符合条件的分组，跨全部分页。', 'Each data row is a group. summary totals all matching groups across pages.'),
     summary: tr('读取 summary.revenue 获取整个区间的预估收入。data 第一行提供所选指标。', 'Read summary.revenue for estimated earnings over the full interval. The first data row contains the selected metrics.'),
-    bills: tr('data 每行是一条网站账单明细。payout 是账单币种的应结金额，payout_usd 是折算美元金额。summary.by_currency 按币种合计，summary.payout_usd 是美元合计。金额和分成比例以字符串返回，没有账单时 data 为空数组。', 'Each data row is a website bill line. payout is the amount due in the bill currency, and payout_usd is its USD equivalent. summary.by_currency gives totals by currency, and summary.payout_usd gives the USD total. Amounts and share percentages are returned as strings. data is an empty array if there is no bill.'),
+    bills: tr('payout 是账单币种的应结金额，payout_usd 是对应的美元金额。自动账单的 fx_rate 是 1 美元兑多少印尼盾，fx_date 是 ECB 参考价日期，settlement_date 是账单基准日。summary.by_currency 按币种合计，summary.payout_usd 是美元合计。金额和比例以字符串返回。', 'payout is the amount due in the bill currency and payout_usd is its USD equivalent. For automatic bills, fx_rate is IDR per USD, fx_date is the ECB quote date, and settlement_date is the bill reference date. summary.by_currency gives currency totals and summary.payout_usd gives the USD total. Amounts and rates are strings.'),
     domains: tr('读取 data[].domain。结果按域名排序并去重，已明确分配的网站即使区间内没有流量也会列出。', 'Read data[].domain. Results are distinct and sorted by domain. Explicitly assigned sites appear even with no traffic in the interval.'),
     revenue: tr('省略 dimensions 时逐条返回明细，收入仍按渠道分成计算。指定 dimensions 后按所选字段分组。', 'Omit dimensions to return individual records with channel-settled revenue. Supply dimensions to group by the selected fields.'),
   };
@@ -147,7 +147,7 @@ export default function ChannelApiDocs() {
         <strong>{tr('返回数据', 'Response')}</strong><p>{groupFields ? resultText.reports : resultText[kind]}</p>
         <details><summary>{tr('查看 JSON 示例', 'Example JSON response')}</summary><pre className="api-docs-code">{JSON.stringify({
           code: 0, msg: 'ok', data: [sample.row],
-          ...(kind === 'domains' ? {} : { summary: billing ? { by_currency: { USD: '76.5' }, payout_usd: '76.5' } : sampleMetrics }),
+          ...(kind === 'domains' ? {} : { summary: billing ? { by_currency: { IDR: '1388322' }, payout_usd: '76.5' } : sampleMetrics }),
           meta: billing ? { month: '2026-10', total: 1, revenue_basis: 'monthly_bill' }
             : { total: 1, page: 1, page_size: sample.params.includes('page_size=50') ? 50 : 500, has_more: false,
                 ...(kind === 'domains' ? {} : { currency: 'USD', revenue_basis: 'channel_settlement' }) },

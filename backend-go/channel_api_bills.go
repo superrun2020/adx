@@ -47,16 +47,18 @@ func (a *app) publicChannelBills(w http.ResponseWriter, r *http.Request) {
 }
 
 type channelBillPayout struct {
-	BillID         int64           `json:"bill_id"`
-	Month          string          `json:"month"`
-	NetworkCode    string          `json:"network_code"`
-	GAMAccountName string          `json:"account_name"`
-	Currency       string          `json:"currency"`
-	SettlementDate string          `json:"settlement_date"`
-	Domain         string          `json:"domain"`
-	SharePercent   decimal.Decimal `json:"share_percent"`
-	Payout         decimal.Decimal `json:"payout"`
-	PayoutUSD      decimal.Decimal `json:"payout_usd"`
+	BillID         int64            `json:"bill_id"`
+	Month          string           `json:"month"`
+	NetworkCode    string           `json:"network_code"`
+	GAMAccountName string           `json:"account_name"`
+	Currency       string           `json:"currency"`
+	SettlementDate string           `json:"settlement_date"`
+	FXDate         string           `json:"fx_date,omitempty"`
+	FXRate         *decimal.Decimal `json:"fx_rate,omitempty"`
+	Domain         string           `json:"domain"`
+	SharePercent   decimal.Decimal  `json:"share_percent"`
+	Payout         decimal.Decimal  `json:"payout"`
+	PayoutUSD      decimal.Decimal  `json:"payout_usd"`
 }
 
 type channelBillPayoutTotals struct {
@@ -68,7 +70,7 @@ func (a *app) channelBillPayouts(ctx context.Context, channelID int64, month str
 	items := []channelBillPayout{}
 	totals := channelBillPayoutTotals{ByCurrency: map[string]decimal.Decimal{}, PayoutUSD: decimal.Zero}
 	const query = `SELECT b.id,b.bill_month,b.network_code,b.gam_account_name,b.currency,
-		b.settlement_date,l.domain,l.share_percent,l.payout,l.payout_usd
+		b.settlement_date,b.fx_date,b.fx_rate,l.domain,l.share_percent,l.payout,l.payout_usd
 		FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id
 		WHERE l.channel_id=? AND b.bill_month=? ORDER BY b.network_code,l.domain,b.id`
 	rows, err := a.db.QueryContext(ctx, query, channelID, month)
@@ -78,9 +80,13 @@ func (a *app) channelBillPayouts(ctx context.Context, channelID int64, month str
 	defer rows.Close()
 	for rows.Next() {
 		var item channelBillPayout
+		var fxRate decimal.Decimal
 		if err := rows.Scan(&item.BillID, &item.Month, &item.NetworkCode, &item.GAMAccountName, &item.Currency,
-			&item.SettlementDate, &item.Domain, &item.SharePercent, &item.Payout, &item.PayoutUSD); err != nil {
+			&item.SettlementDate, &item.FXDate, &fxRate, &item.Domain, &item.SharePercent, &item.Payout, &item.PayoutUSD); err != nil {
 			return nil, totals, err
+		}
+		if item.FXDate != "" {
+			item.FXRate = &fxRate
 		}
 		items = append(items, item)
 		totals.ByCurrency[item.Currency] = totals.ByCurrency[item.Currency].Add(item.Payout)

@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS adx_monthly_bills (
     currency TEXT NOT NULL,
     settlement_date TEXT NOT NULL,
     fx_rate TEXT NOT NULL,
+    fx_date TEXT NOT NULL DEFAULT '',
     gross TEXT NOT NULL,
     upstream TEXT NOT NULL,
     upstream_percent TEXT NOT NULL,
@@ -304,8 +305,13 @@ CREATE TABLE IF NOT EXISTS adx_monthly_bill_links (
     upstream TEXT NOT NULL,
     payout TEXT NOT NULL,
     payout_usd TEXT NOT NULL,
-    PRIMARY KEY (bill_id, domain),
+    PRIMARY KEY (bill_id, domain, channel_id),
     CONSTRAINT adx_billing_bill_fk FOREIGN KEY (bill_id) REFERENCES adx_monthly_bills (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS adx_billing_channel ON adx_monthly_bill_links(channel_id,bill_id);
+
+CREATE TABLE IF NOT EXISTS adx_monthly_bill_reports (
+    network_code TEXT PRIMARY KEY,
+    report_name TEXT NOT NULL
+);

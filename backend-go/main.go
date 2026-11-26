@@ -262,6 +262,17 @@ func main() {
 	log.Printf("adx-go listening on %s", srv.Addr)
 	if os.Getenv("ADX_GAM_WORKER_DISABLED") != "true" {
 		go func() {
+			for {
+				ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
+				err := a.runMonthlyBilling(ctx, time.Now(), fetchMonthlyFX)
+				cancel()
+				if err != nil {
+					log.Printf("monthly_billing_failed: %v", err)
+				}
+				time.Sleep(time.Hour)
+			}
+		}()
+		go func() {
 			run := func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,7 @@ type monthlyBill struct {
 	Currency          string          `json:"currency"`
 	SettlementDate    string          `json:"settlementDate"`
 	FXRate            decimal.Decimal `json:"fxRate"`
+	FXDate            string          `json:"fxDate,omitempty"`
 	Gross             decimal.Decimal `json:"gross"`
 	Upstream          decimal.Decimal `json:"upstream"`
 	UpstreamPercent   decimal.Decimal `json:"upstreamPercent"`
@@ -178,7 +180,40 @@ func (b *monthlyBill) convertTotals() {
 	}
 }
 
-const billSelect = "id,bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,CAST(settlement_date AS CHAR),fx_rate,gross,upstream,upstream_percent,revision"
+const billSelect = "id,bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,CAST(settlement_date AS CHAR),fx_rate,fx_date,gross,upstream,upstream_percent,revision"
+
+func insertMonthlyBill(ctx context.Context, tx *sql.Tx, bill monthlyBill, actor string) (int64, error) {
+	result, err := tx.ExecContext(ctx, insertOnce(`INSERT INTO adx_monthly_bills
+		(bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,settlement_date,fx_rate,fx_date,gross,upstream,upstream_percent,updated_by)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, "bill_month"), bill.Month, bill.GAMAccountID, bill.NetworkCode, bill.GAMAccountName, bill.SettlementAccount, bill.Currency,
+		bill.SettlementDate, bill.FXRate, bill.FXDate, bill.Gross, bill.Upstream, bill.UpstreamPercent, actor)
+	if err != nil {
+		return 0, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+func insertMonthlyBillLinks(ctx context.Context, tx *sql.Tx, id int64, links []billLink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	statement, err := tx.PrepareContext(ctx, `INSERT INTO adx_monthly_bill_links
+		(bill_id,domain,channel_id,channel_name,share_percent,gross,upstream,payout,payout_usd) VALUES(?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer statement.Close()
+	for _, link := range links {
+		if _, err := statement.ExecContext(ctx, id, link.Domain, link.ChannelID, link.ChannelName, link.SharePercent, link.Gross, link.Upstream, link.Payout, link.PayoutUSD); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	month := r.URL.Query().Get("month")
@@ -195,7 +230,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if u.Role == "channel" {
 		query := `SELECT b.id,b.bill_month,b.network_code,b.gam_account_name,b.currency,
-			b.settlement_date,b.fx_rate,l.domain,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
+			b.settlement_date,b.fx_rate,b.fx_date,l.domain,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
 			FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id
 			WHERE l.channel_id=? AND b.bill_month=? ORDER BY b.network_code,l.domain`
 		rows, err := a.db.QueryContext(ctx, query, u.ChannelID.Int64, month)
@@ -212,6 +247,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 			Currency       string          `json:"currency"`
 			SettlementDate string          `json:"settlementDate"`
 			FXRate         decimal.Decimal `json:"fxRate"`
+			FXDate         string          `json:"fxDate,omitempty"`
 			Domain         string          `json:"domain"`
 			SharePercent   decimal.Decimal `json:"sharePercent"`
 			SiteGross      decimal.Decimal `json:"siteGross"`
@@ -224,7 +260,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		usdTotal := decimal.Zero
 		for rows.Next() {
 			var item channelBillLine
-			if err = rows.Scan(&item.ID, &item.Month, &item.NetworkCode, &item.GAMAccountName, &item.Currency, &item.SettlementDate, &item.FXRate,
+			if err = rows.Scan(&item.ID, &item.Month, &item.NetworkCode, &item.GAMAccountName, &item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate,
 				&item.Domain, &item.SharePercent, &item.SiteGross, &item.SiteUpstream, &item.Payout, &item.PayoutUSD); err != nil {
 				a.billingError(w, err)
 				return
@@ -255,7 +291,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item monthlyBill
 		if err = rows.Scan(&item.ID, &item.Month, &item.GAMAccountID, &item.NetworkCode, &item.GAMAccountName, &item.SettlementAccount,
-			&item.Currency, &item.SettlementDate, &item.FXRate, &item.Gross, &item.Upstream, &item.UpstreamPercent, &item.Revision); err != nil {
+			&item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate, &item.Gross, &item.Upstream, &item.UpstreamPercent, &item.Revision); err != nil {
 			rows.Close()
 			a.billingError(w, err)
 			return
@@ -371,32 +407,19 @@ func (a *app) saveMonthlyBill(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if r.Method == http.MethodPost {
-		result, err := tx.ExecContext(ctx, insertOnce(`INSERT INTO adx_monthly_bills
-			(bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,settlement_date,fx_rate,gross,upstream,upstream_percent,updated_by)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, "bill_month"), bill.Month, bill.GAMAccountID, bill.NetworkCode, bill.GAMAccountName, bill.SettlementAccount, bill.Currency,
-			bill.SettlementDate, bill.FXRate, bill.Gross, bill.Upstream, bill.UpstreamPercent, actor)
+		id, err = insertMonthlyBill(ctx, tx, bill, actor)
 		if err != nil {
 			a.billingError(w, err)
 			return
 		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			a.billingError(w, err)
-			return
-		}
-		if count == 0 {
+		if id == 0 {
 			writeError(w, 409, "bill_already_exists")
-			return
-		}
-		id, err = result.LastInsertId()
-		if err != nil {
-			a.billingError(w, err)
 			return
 		}
 		bill.Revision = 1
 	} else {
 		result, err := tx.ExecContext(ctx, `UPDATE adx_monthly_bills SET settlement_account=?,currency=?,settlement_date=?,fx_rate=?,gross=?,upstream=?,
-			upstream_percent=?,updated_by=?,updated_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=? AND bill_month=? AND gam_account_id=? AND revision=?`,
+			upstream_percent=?,updated_by=?,updated_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=? AND bill_month=? AND gam_account_id=? AND revision=? AND fx_date=''`,
 			bill.SettlementAccount, bill.Currency, bill.SettlementDate, bill.FXRate, bill.Gross, bill.Upstream, bill.UpstreamPercent, actor,
 			id, bill.Month, bill.GAMAccountID, bill.Revision)
 		if err != nil {
@@ -418,20 +441,9 @@ func (a *app) saveMonthlyBill(w http.ResponseWriter, r *http.Request) {
 		}
 		bill.Revision++
 	}
-	if len(bill.Links) > 0 {
-		statement, err := tx.PrepareContext(ctx, `INSERT INTO adx_monthly_bill_links
-			(bill_id,domain,channel_id,channel_name,share_percent,gross,upstream,payout,payout_usd) VALUES(?,?,?,?,?,?,?,?,?)`)
-		if err != nil {
-			a.billingError(w, err)
-			return
-		}
-		defer statement.Close()
-		for _, link := range bill.Links {
-			if _, err := statement.ExecContext(ctx, id, link.Domain, link.ChannelID, link.ChannelName, link.SharePercent, link.Gross, link.Upstream, link.Payout, link.PayoutUSD); err != nil {
-				a.billingError(w, err)
-				return
-			}
-		}
+	if err = insertMonthlyBillLinks(ctx, tx, id, bill.Links); err != nil {
+		a.billingError(w, err)
+		return
 	}
 	if err = tx.Commit(); err != nil {
 		a.billingError(w, err)

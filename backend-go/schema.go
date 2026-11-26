@@ -45,6 +45,32 @@ func (a *app) migrateAdUnitID() error {
 	}
 	return tx.Commit()
 }
+
+func (a *app) migrateMonthlyBillLinks() error {
+	var primaryKey int
+	if err := a.db.QueryRow("SELECT pk FROM pragma_table_info('adx_monthly_bill_links') WHERE name='channel_id'").Scan(&primaryKey); err != nil || primaryKey != 0 {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, query := range []string{
+		`CREATE TABLE adx_monthly_bill_links_v2 (bill_id INTEGER NOT NULL, domain TEXT COLLATE NOCASE NOT NULL,
+			channel_id INTEGER NOT NULL, channel_name TEXT NOT NULL, share_percent TEXT NOT NULL, gross TEXT NOT NULL,
+			upstream TEXT NOT NULL, payout TEXT NOT NULL, payout_usd TEXT NOT NULL,
+			PRIMARY KEY (bill_id,domain,channel_id), FOREIGN KEY (bill_id) REFERENCES adx_monthly_bills(id) ON DELETE CASCADE)`,
+		"INSERT INTO adx_monthly_bill_links_v2 SELECT bill_id,domain,channel_id,channel_name,share_percent,gross,upstream,payout,payout_usd FROM adx_monthly_bill_links",
+		"DROP TABLE adx_monthly_bill_links",
+		"ALTER TABLE adx_monthly_bill_links_v2 RENAME TO adx_monthly_bill_links",
+	} {
+		if _, err := tx.Exec(query); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 func (a *app) ensureSchema() error {
 	script, err := schemaFS.ReadFile("schema.sql")
 	if err != nil {
@@ -78,6 +104,7 @@ func (a *app) ensureSchema() error {
 		{"users", "is_super_admin", "INTEGER NOT NULL DEFAULT 0"}, {"users", "sidebar_permissions", "TEXT"},
 		{"users", "company_name", "TEXT NOT NULL DEFAULT ''"},
 		{"link_metadata", "channel_assigned", "INTEGER NOT NULL DEFAULT 0"}, {"link_metadata", "adx_txt", "TEXT NOT NULL DEFAULT ''"},
+		{"adx_monthly_bills", "fx_date", "TEXT NOT NULL DEFAULT ''"},
 		{"channel_domains", "gam_account_id", "INTEGER"}, {"channel_domains", "adx_txt", "TEXT NOT NULL DEFAULT ''"},
 		{"channel_registrations", "updated_at", "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"},
 		{"channel_registration_contracts", "counter_signer_title", "TEXT NOT NULL DEFAULT ''"},
@@ -99,6 +126,9 @@ func (a *app) ensureSchema() error {
 	}
 	if err = a.migrateAdUnitID(); err != nil {
 		return fmt.Errorf("schema_revenue: %w", err)
+	}
+	if err = a.migrateMonthlyBillLinks(); err != nil {
+		return fmt.Errorf("schema_billing: %w", err)
 	}
 	for _, statement := range indexes {
 		if _, err = a.db.Exec(statement); err != nil {
