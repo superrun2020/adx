@@ -4,12 +4,62 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestUnifiedUpstreamSettlementPreservesEarlierRates(t *testing.T) {
+	a := testApp(t)
+	today := upstreamShareDate()
+	day, _ := time.Parse(time.DateOnly, today)
+	yesterday := day.AddDate(0, 0, -1).Format(time.DateOnly)
+	tomorrow := day.AddDate(0, 0, 1).Format(time.DateOnly)
+	for _, s := range []string{
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent) VALUES(1,'first','First',85),(2,'second','Second',75)",
+		"INSERT INTO upstream_share_versions(upstream_account_id,share_percent,effective_from,created_by) VALUES(1,85,'1900-01-01','test')",
+	} {
+		if _, err := a.db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := user{Role: "admin", Email: "test@example.test"}
+	request := func(method, payload string, handler http.HandlerFunc, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/admin/upstream-share", strings.NewReader(payload))
+		res := httptest.NewRecorder()
+		handler(res, req.WithContext(context.WithValue(req.Context(), userKey{}, admin)))
+		if res.Code != status {
+			t.Fatalf("got %d: %s", res.Code, res.Body.String())
+		}
+		return res.Body.String()
+	}
+	request("PUT", fmt.Sprintf(`{"sharePercent":90,"effectiveFrom":%q}`, yesterday), a.updateUpstreamShare, 400)
+	request("PUT", fmt.Sprintf(`{"sharePercent":90,"effectiveFrom":%q}`, today), a.updateUpstreamShare, 200)
+	request("PUT", fmt.Sprintf(`{"sharePercent":95,"effectiveFrom":%q}`, tomorrow), a.updateUpstreamShare, 200)
+	if body := request("GET", "", a.upstreamShare, 200); !strings.Contains(body, `"sharePercent":90`) {
+		t.Fatal(body)
+	}
+	request("POST", `{"accountKey":"third","name":"Third"}`, a.createUpstreamAccount, 201)
+	for _, item := range []struct {
+		reportDate, account string
+		want                float64
+	}{
+		{yesterday, "first", 85}, {yesterday, "second", 75},
+		{today, "first", 90}, {today, "second", 90}, {today, "third", 90},
+		{tomorrow, "first", 95}, {tomorrow, "second", 95}, {tomorrow, "third", 95},
+	} {
+		var share float64
+		query := "SELECT " + upstreamShareSQL("rf") + " FROM (SELECT ? report_date,? account) rf"
+		if err := a.db.QueryRow(query, item.reportDate, item.account).Scan(&share); err != nil || share != item.want {
+			t.Fatalf("%s %s: got %.2f, want %.2f (%v)", item.account, item.reportDate, share, item.want, err)
+		}
+	}
+}
 
 func TestChannelShareChangeAppliesFromEffectiveDay(t *testing.T) {
 	a := testApp(t)

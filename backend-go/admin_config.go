@@ -1,13 +1,92 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
+func upstreamShareDate() string {
+	return time.Now().UTC().Add(8 * time.Hour).Format(time.DateOnly)
+}
+
+const upstreamShareAt = "COALESCE((SELECT v.share_percent FROM upstream_share_versions v WHERE v.upstream_account_id=u.id AND v.effective_from<=? ORDER BY v.effective_from DESC,v.id DESC LIMIT 1),u.share_percent)"
+
 func (a *app) upstreamAccounts(w http.ResponseWriter, r *http.Request) {
-	a.sendItems(w, "SELECT u.id,u.account_key accountKey,u.name,u.advertiser,u.bd,u.soap_account_id gamAccountId,s.name gamAccountName,s.network_code networkCode,u.share_percent sharePercent,u.status,u.created_at createdAt,u.updated_at updatedAt FROM upstream_accounts u LEFT JOIN soap_accounts s ON s.id=u.soap_account_id ORDER BY u.account_key")
+	a.sendItems(w, "SELECT u.id,u.account_key accountKey,u.name,u.advertiser,u.bd,u.soap_account_id gamAccountId,s.name gamAccountName,s.network_code networkCode,"+upstreamShareAt+" sharePercent,u.status,u.created_at createdAt,u.updated_at updatedAt FROM upstream_accounts u LEFT JOIN soap_accounts s ON s.id=u.soap_account_id ORDER BY u.account_key", upstreamShareDate())
+}
+
+func (a *app) upstreamShare(w http.ResponseWriter, r *http.Request) {
+	today := upstreamShareDate()
+	summary, err := firstMap(a.db, "SELECT COUNT(*) accountCount,CASE WHEN MIN(e.share_percent)=MAX(e.share_percent) THEN MIN(e.share_percent) END sharePercent FROM (SELECT "+upstreamShareAt+" share_percent FROM upstream_accounts u) e", today)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	var scheduled sql.NullString
+	if err := a.db.QueryRowContext(r.Context(), "SELECT MAX(effective_from) FROM upstream_share_versions WHERE effective_from>?", today).Scan(&scheduled); err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sharePercent": summary["sharePercent"],
+		"accountCount": summary["accountCount"], "scheduledThrough": scheduled.String})
+}
+
+func (a *app) updateUpstreamShare(w http.ResponseWriter, r *http.Request) {
+	input, ok := bodyMap(w, r)
+	if !ok {
+		return
+	}
+	share, valid := validShare(input, "sharePercent")
+	effective := fieldString(input, "effectiveFrom")
+	if !valid || !validDate(effective) || effective < upstreamShareDate() {
+		writeError(w, http.StatusBadRequest, "invalid_upstream_share")
+		return
+	}
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = lockUnitDays(ctx, tx); err != nil {
+		serverError(w, err)
+		return
+	}
+	var count int
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM upstream_accounts").Scan(&count); err != nil {
+		serverError(w, err)
+		return
+	}
+	if count == 0 {
+		writeError(w, http.StatusConflict, "upstream_accounts_required")
+		return
+	}
+	actor := currentUser(r).Email
+	// Snapshot the legacy fallback only for accounts that have no earlier
+	// effective version. Never rewrite the rates of earlier report dates.
+	previous := "INSERT INTO upstream_share_versions(upstream_account_id,share_percent,effective_from,created_by) " +
+		"SELECT u.id,u.share_percent,'1900-01-01',? FROM upstream_accounts u WHERE NOT EXISTS " +
+		"(SELECT 1 FROM upstream_share_versions v WHERE v.upstream_account_id=u.id AND v.effective_from<?)"
+	if _, err := tx.ExecContext(ctx, previous, actor, effective); err != nil {
+		serverError(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO upstream_share_versions(upstream_account_id,share_percent,effective_from,created_by) SELECT id,?,?,? FROM upstream_accounts WHERE 1=1"+
+		onConflictUpdate("upstream_account_id,effective_from", "share_percent=excluded.share_percent,created_by=excluded.created_by"), share, effective, actor); err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
+		return
+	}
+	a.audit(actor, "upstream_share.update", "upstream_share", 0, marshalText(input), clientIP(r))
+	a.refreshDailySafely(0, "", "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "accountCount": count, "sharePercent": share, "effectiveFrom": effective})
 }
 
 func (a *app) createUpstreamAccount(w http.ResponseWriter, r *http.Request) {
@@ -20,9 +99,10 @@ func (a *app) createUpstreamAccount(w http.ResponseWriter, r *http.Request) {
 		name = key
 	}
 	share, valid := validShare(input, "sharePercent")
+	_, explicitShare := input["sharePercent"]
 	gamID := fieldID(input, "gamAccountId")
 	advertiser, bd := fieldString(input, "advertiser"), fieldString(input, "bd")
-	if key == "" || name == "" || !valid || len(advertiser) > 200 || len(bd) > 200 ||
+	if key == "" || name == "" || (explicitShare && !valid) || len(advertiser) > 200 || len(bd) > 200 ||
 		(gamID > 0 && !a.exists("SELECT id FROM soap_accounts WHERE id=?", gamID)) {
 		writeError(w, 400, "invalid_upstream_account")
 		return
@@ -31,12 +111,54 @@ func (a *app) createUpstreamAccount(w http.ResponseWriter, r *http.Request) {
 	if gamID > 0 {
 		gam = gamID
 	}
-	id, err := execID(a.db, "INSERT INTO upstream_accounts(account_key,name,soap_account_id,share_percent,advertiser,bd,status) VALUES(?,?,?,?,?,?,'active')", key, name, gam, share, advertiser, bd)
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = lockUnitDays(ctx, tx); err != nil {
+		serverError(w, err)
+		return
+	}
+	today := upstreamShareDate()
+	var referenceID int64
+	if !explicitShare {
+		share = 85
+		err = tx.QueryRowContext(ctx, "SELECT u.id,"+upstreamShareAt+" FROM upstream_accounts u ORDER BY CASE WHEN u.status='active' THEN 0 ELSE 1 END,u.id LIMIT 1", today).Scan(&referenceID, &share)
+		if err != nil && err != sql.ErrNoRows {
+			serverError(w, err)
+			return
+		}
+	}
+	result, err := tx.ExecContext(ctx, "INSERT INTO upstream_accounts(account_key,name,soap_account_id,share_percent,advertiser,bd,status) VALUES(?,?,?,?,?,?,'active')", key, name, gam, share, advertiser, bd)
 	if err != nil {
 		writeError(w, 409, "account_exists")
 		return
 	}
-	a.audit(currentUser(r).Email, "upstream_account.create", "upstream_account", id, marshalText(map[string]any{"accountKey": key, "name": name, "gamAccountId": gamID, "share": share, "advertiser": advertiser, "bd": bd}), clientIP(r))
+	id, err := result.LastInsertId()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	actor := currentUser(r).Email
+	if _, err = tx.ExecContext(ctx, "INSERT INTO upstream_share_versions(upstream_account_id,share_percent,effective_from,created_by) VALUES(?,?,'1900-01-01',?)", id, share, actor); err != nil {
+		serverError(w, err)
+		return
+	}
+	if referenceID > 0 {
+		_, err = tx.ExecContext(ctx, "INSERT INTO upstream_share_versions(upstream_account_id,share_percent,effective_from,created_by) SELECT ?,share_percent,effective_from,? FROM upstream_share_versions WHERE upstream_account_id=? AND effective_from>?", id, actor, referenceID, today)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		serverError(w, err)
+		return
+	}
+	a.audit(actor, "upstream_account.create", "upstream_account", id, marshalText(map[string]any{"accountKey": key, "name": name, "gamAccountId": gamID, "share": share, "advertiser": advertiser, "bd": bd}), clientIP(r))
 	a.refreshDailySafely(0, "", "")
 	item, _ := a.one("SELECT id,account_key accountKey,name,advertiser,bd,soap_account_id gamAccountId,share_percent sharePercent,status FROM upstream_accounts WHERE id=?", id)
 	writeJSON(w, 201, map[string]any{"ok": true, "item": item})
@@ -55,6 +177,9 @@ func (a *app) updateUpstreamAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name := fieldString(input, "name")
 	share, valid := validShare(input, "sharePercent")
+	if _, provided := input["sharePercent"]; !provided {
+		share, valid = validShare(before, "share_percent")
+	}
 	status := "active"
 	if fieldString(input, "status") == "disabled" {
 		status = "disabled"

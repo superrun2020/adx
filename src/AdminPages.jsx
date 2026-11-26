@@ -12,7 +12,7 @@ import {
 import dayjs from 'dayjs';
 import GamAdUnitCreator from './GamAdUnitCreator.jsx';
 import NumericSortableTable from './NumericSortableTable.jsx';
-import { adminPermissionOptions } from './navigation.js';
+import { adminPermissionOptions, canVisit } from './navigation.js';
 import { reportPresetRange } from './reportDatePresets.js';
 import { catalogLinksWithManual, hostname } from './link-catalog.mjs';
 import { previewPagePath } from './channelPreview.js';
@@ -612,8 +612,17 @@ function Channels({ user }) {
     <ChannelDomainModal channel={items.find(item=>item.id===domainModalChannel?.id)||domainModalChannel} domains={domainsByChannel} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
     <Drawer title={editing?'编辑渠道':'新建渠道'} open={open} onClose={()=>setOpen(false)} width={520} destroyOnClose>
       {editing ? <Tabs key={editing.id} items={[
-        { key:'details', label:'渠道资料', children:channelForm },
-        { key:'shares', label:'分成规则', children:<ChannelShareEditor key={editing.id} channel={editing} assignedDomains={domainsByChannel.get(editing.id) || []}/> },
+        { key:'details', label:'渠道资料', children:<Space direction="vertical" size={16} className="page-stack">
+          {channelForm}
+          <Collapse items={[{ key:'shares', label:'账号与域名分成例外', children:
+            <ChannelShareEditor key={editing.id} channel={editing} assignedDomains={domainsByChannel.get(editing.id) || []}/>
+          }]}/>
+        </Space> },
+        { key:'upstream', label:'上游结算', children:
+          canVisit(user, 'gam') || canVisit(user, 'settlement')
+            ? <UpstreamAccountEditor gamAccounts={gamAccounts}/>
+            : <Alert showIcon type="info" message="上游配置需要账号管理或账单中心权限。"/>
+        },
       ]}/> : channelForm}
     </Drawer>
   </Space>;
@@ -731,7 +740,6 @@ function GamAccounts() {
       {title:'配置',width:230,render:(_,item)=><Space size={[4,4]} wrap><Tag className="account-status-tag" icon={<KeyOutlined/>} color={item.credentialConfigured?'blue':'red'}>{item.credentialConfigured?'密钥已配':'缺少密钥'}</Tag><Tag className="account-status-tag" icon={<LinkOutlined/>} color={item.status==='active'?'green':item.status==='error'?'red':'orange'}>{item.status==='active'?'连接可用':item.status==='error'?'连接失败':'待测试'}</Tag><Tag className="account-status-tag" icon={<SyncOutlined/>} color={item.syncEnabled?'green':'default'}>{item.syncEnabled?'同步启用':'同步暂停'}</Tag></Space>},
       {title:'操作',width:150,render:(_,item)=><Space size={4}><Button type="link" onClick={()=>openEdit(item)}>编辑</Button><Dropdown menu={{items:accountActions(item),onClick:({key})=>accountAction(item,key)}} trigger={['click']}><Button size="small">更多</Button></Dropdown></Space>}
     ]}/></Card>
-    <Collapse items={[{ key:'upstream', label:'上游结算配置', children:<UpstreamAccountEditor gamAccounts={items}/> }]}/>
     <Alert type="warning" showIcon message="先核对新旧报表的财务口径" description="REST 的 AD_EXCHANGE_REVENUE 与旧报表的行项目级收入不可直接视为相同。请先选择渠道、上游账户和金额单位，预览核对后再启用自动入库。"/>
     <Card title="日期范围（预览或手动同步）"><Space wrap><DatePicker.RangePicker value={dates} onChange={setDates} presets={[{label:'今天',value:() => reportPresetRange('today')},{label:'昨天',value:() => reportPresetRange('yesterday')}]} placeholder={['账号时区：昨日','账号时区：今日']}/><Text type="secondary">留空时按每个 Ad Manager 账号自身时区读取昨日到今日；快捷或手选日期则按指定日期。</Text></Space></Card>
     {preview&&<Card title={'预览：'+preview.account?.name+' / '+preview.start+' 至 '+preview.end}><Descriptions items={[
@@ -830,11 +838,47 @@ function ApiDocs({ user }) {
 
 function UpstreamAccountEditor({ gamAccounts }) {
   const [accounts, setAccounts] = useState([]);
+  const [policy, setPolicy] = useState(null);
+  const [savingShare, setSavingShare] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
   const [editingUp, setEditingUp] = useState(null);
+  const [shareForm] = Form.useForm();
   const [upForm] = Form.useForm();
-  const load = async () => setAccounts((await api('/api/admin/upstream-accounts')).items || []);
+  const load = async () => {
+    const [accountData, current] = await Promise.all([
+      api('/api/admin/upstream-accounts'),
+      api('/api/admin/upstream-share'),
+    ]);
+    setAccounts(accountData.items || []);
+    setPolicy(current);
+    shareForm.setFieldsValue({
+      sharePercent: current.sharePercent == null ? undefined : Number(current.sharePercent),
+      effectiveFrom: dayjs(applicationTimeFormatter.format(new Date()).slice(0, 10)),
+    });
+  };
   useEffect(() => { load().catch(error => message.error(error.message)); }, []);
+  const saveShare = values => {
+    const effectiveFrom = values.effectiveFrom.format('YYYY-MM-DD');
+    Modal.confirm({
+      title:'更新所有上游账户的结算比例？',
+      content:<Space direction="vertical"><span>{policy.accountCount} <span>个上游账户</span> · {values.sharePercent}%</span><span><span>报表生效日期</span> · {effectiveFrom}</span></Space>,
+      onOk:async () => {
+        setSavingShare(true);
+        try {
+          await api('/api/admin/upstream-share', { method:'PUT', body:JSON.stringify({ sharePercent:values.sharePercent, effectiveFrom }) });
+        } catch (error) {
+          message.error(error.message === 'invalid_upstream_share' ? '请输入有效比例，生效日期请选择今天或之后。' : error.message);
+          throw error;
+        } finally {
+          setSavingShare(false);
+        }
+        message.success('统一结算比例已保存');
+        void load().catch(error => message.error(error.message));
+      },
+    });
+  };
   const saveUp = async values => {
+    setSavingAccount(true);
     try {
       const path = '/api/admin/upstream-accounts' + (editingUp ? '/' + editingUp.id : '');
       await api(path, { method: editingUp ? 'PUT' : 'POST', body: JSON.stringify(values) });
@@ -844,22 +888,37 @@ function UpstreamAccountEditor({ gamAccounts }) {
       await load();
     } catch (error) {
       message.error(error.message);
+    } finally {
+      setSavingAccount(false);
     }
   };
-  return <Card title={editingUp?'编辑上游账户':'新增上游账户'}><Form form={upForm} layout="vertical" onFinish={saveUp}>
+  return <Space direction="vertical" size={16} className="page-stack">
+    <Card size="small" title="统一上游结算比例">
+      <p><Text type="secondary">适用于所有上游账户。按报表日期生效，包含当天，历史日期沿用原比例。</Text></p>
+      {policy && <p><Text strong>当前比例</Text> · {policy.sharePercent != null ? policy.sharePercent + '%' : policy.accountCount ? '各账号比例不同' : '暂无上游账户'}</p>}
+      {policy?.scheduledThrough && <p><Text type="secondary">已排期至</Text> {policy.scheduledThrough}</p>}
+      <Form form={shareForm} layout="vertical" onFinish={saveShare} disabled={!policy?.accountCount || savingShare}>
+        <Row gutter={12}>
+          <Col xs={24} sm={12}><Form.Item name="sharePercent" label="上游结算比例（%）" rules={[{required:true}]}><InputNumber min={0} max={100} precision={2} style={{width:'100%'}}/></Form.Item></Col>
+          <Col xs={24} sm={12}><Form.Item name="effectiveFrom" label="报表生效日期" rules={[{required:true}]}><DatePicker style={{width:'100%'}} disabledDate={date => date.format('YYYY-MM-DD') < applicationTimeFormatter.format(new Date()).slice(0, 10)}/></Form.Item></Col>
+        </Row>
+        <Button type="primary" htmlType="submit" loading={savingShare}>保存统一比例</Button>
+      </Form>
+    </Card>
+    <Card size="small" title={editingUp?'编辑上游账户':'新增上游账户'}><Form form={upForm} layout="vertical" onFinish={saveUp} disabled={savingAccount}>
         <Form.Item name="gamAccountId" label="Google Ad Manager REST 账户" rules={[{required:true}]}><Select options={gamAccounts.map(x=>({value:x.id,label:x.name+'（'+x.networkCode+'）'}))}/></Form.Item>
         <Form.Item name="accountKey" label="上游账户标识" rules={[{required:true}]}><Input disabled={Boolean(editingUp)}/></Form.Item>
         <Form.Item name="name" label="账户名称" rules={[{required:true}]}><Input/></Form.Item>
         <Form.Item name="advertiser" label="广告主"><Input maxLength={200}/></Form.Item>
         <Form.Item name="bd" label="BD"><Input maxLength={200}/></Form.Item>
-        <Form.Item name="sharePercent" label="上游结算比例（%）" rules={[{required:true}]}><InputNumber min={0} max={100} precision={2} style={{width:'100%'}}/></Form.Item>
-        <Space><Button type="primary" htmlType="submit">保存上游配置</Button>{editingUp&&<Button onClick={()=>{setEditingUp(null);upForm.resetFields()}}>取消编辑</Button>}</Space>
+        <Space><Button type="primary" htmlType="submit" loading={savingAccount}>保存上游配置</Button>{editingUp&&<Button onClick={()=>{setEditingUp(null);upForm.resetFields()}}>取消编辑</Button>}</Space>
       </Form><Table size="small" rowKey="id" dataSource={accounts} numericKeys={['sharePercent']} columns={[
         {title:'账户',dataIndex:'name'},{title:'REST 账户',dataIndex:'gamAccountName'},
         {title:'广告主',dataIndex:'advertiser'},{title:'BD',dataIndex:'bd'},
         {title:'比例',dataIndex:'sharePercent',render:v=>v+'%'},
-        {title:'操作',render:(_,r)=><Button type="link" onClick={()=>{setEditingUp(r);upForm.setFieldsValue(r)}}>编辑</Button>}
-      ]}/></Card>;
+        {title:'操作',render:(_,r)=><Button type="link" disabled={savingAccount} onClick={()=>{setEditingUp(r);upForm.setFieldsValue(r)}}>编辑</Button>}
+      ]}/></Card>
+  </Space>;
 }
 
 function ChannelShareEditor({ channel, assignedDomains }) {

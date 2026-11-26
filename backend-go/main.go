@@ -121,6 +121,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/upstream-accounts", a.auth("admin", a.upstreamAccounts))
 	mux.HandleFunc("POST /api/admin/upstream-accounts", a.auth("admin", a.createUpstreamAccount))
 	mux.HandleFunc("PUT /api/admin/upstream-accounts/{id}", a.auth("admin", a.updateUpstreamAccount))
+	mux.HandleFunc("GET /api/admin/upstream-share", a.auth("admin", a.upstreamShare))
+	mux.HandleFunc("PUT /api/admin/upstream-share", a.auth("admin", a.updateUpstreamShare))
 	mux.HandleFunc("GET /api/admin/ad-unit-domains", a.auth("admin", a.adUnitDomains))
 	mux.HandleFunc("POST /api/admin/ad-unit-domains", a.auth("admin", a.createAdUnitDomain))
 	mux.HandleFunc("PUT /api/admin/ad-unit-domains/{id}", a.auth("admin", a.updateAdUnitDomain))

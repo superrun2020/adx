@@ -114,7 +114,7 @@ func (u user) allowedRequest(r *http.Request) bool {
 		views = []string{"settlement", "gam", "reports", "channels"}
 	case path == "/api/admin/billing" || strings.HasPrefix(path, "/api/admin/billing/"):
 		views = []string{"settlement"}
-	case strings.HasPrefix(path, "/api/admin/upstream-accounts"):
+	case path == "/api/admin/upstream-share" || strings.HasPrefix(path, "/api/admin/upstream-accounts"):
 		views = []string{"settlement", "gam"}
 	case strings.HasPrefix(path, "/api/admin/domain-share-rules"):
 		views = []string{"settlement", "channels"}
