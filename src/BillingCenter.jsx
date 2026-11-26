@@ -8,8 +8,7 @@ import { sessionFetch } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
 const previousMonth = () => dayjs().subtract(1, 'month').format('YYYY-MM');
-const usd = value => '$' + Number(value || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
-const amount = value => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
+import { money as usd, amount } from './formatAmounts.js';
 
 async function request(path, options = {}) {
   const response = await sessionFetch(path, { credentials:'include', cache:'no-store', ...options,

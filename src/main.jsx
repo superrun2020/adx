@@ -18,6 +18,7 @@ import LanguageSwitcher from './LanguageSwitcher.jsx';
 import { getLocale } from './i18n.js';
 import { clearCachedUser, readCached, rememberRead } from './readCache.js';
 import { sessionFetch } from './sessionFetch.js';
+import { loadReports, loadAdmin, loadLinks, loadMonitor, loadBot, loadPortal, loadBilling, loadKey, preloadView } from './viewModules.js';
 import { previewPagePath } from './channelPreview.js';
 import { canVisit, shouldNavigateInPlace, viewForPath, viewPaths } from './navigation.js';
 import ReportDateFilter from './ReportDateFilter.jsx';
@@ -30,15 +31,15 @@ import { enterpriseTheme } from './enterpriseTheme.js';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text } = Typography;
-const Reports = React.lazy(() => import('./ReportExplorer.jsx'));
-const AdminPages = React.lazy(() => import('./AdminPages.jsx'));
-const LinkManager = React.lazy(() => import('./LinkManager.jsx'));
-const RegressionMonitor = React.lazy(() => import('./RegressionMonitor.jsx'));
-const BotReport = React.lazy(() => import('./BotReport.jsx'));
+const Reports = React.lazy(loadReports);
+const AdminPages = React.lazy(loadAdmin);
+const LinkManager = React.lazy(loadLinks);
+const RegressionMonitor = React.lazy(loadMonitor);
+const BotReport = React.lazy(loadBot);
 const ChannelRegistration = React.lazy(() => import('./ChannelRegistration.jsx'));
-const ChannelPortalPage = React.lazy(() => import('./ChannelPortalPage.jsx'));
-const ChannelBilling = React.lazy(() => import('./BillingCenter.jsx'));
-const ChannelApiKeyPage = React.lazy(() => import('./ChannelApiKeyPage.jsx'));
+const ChannelPortalPage = React.lazy(loadPortal);
+const ChannelBilling = React.lazy(loadBilling);
+const ChannelApiKeyPage = React.lazy(loadKey);
 async function api(path, options = {}) {
   const response = await sessionFetch(path, {
     credentials: 'include',
@@ -50,8 +51,7 @@ async function api(path, options = {}) {
   return payload;
 }
 
-const money = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const number = value => Number(value || 0).toLocaleString('zh-CN');
+import { money, number } from './formatAmounts.js';
 
 function retryAssetLoad(error) {
   const detail = String(error?.message || error);
@@ -233,7 +233,7 @@ function Dashboard({ range, setRange, admin, user, initialDashboard }) {
   const end = range[1].format('YYYY-MM-DD');
   const rangeKey = start + ':' + end;
   const path = '/api/dashboard?start=' + start + '&end=' + end + '&source=rest';
-  const saved = readCached(user, path);
+  const saved = useMemo(() => readCached(user, path), [user, path]);
   const [loaded, setLoaded] = useState(null);
   const currentResult = loaded?.key === rangeKey ? loaded : null;
   const currentData = currentResult?.data ?? saved?.data ?? null;
@@ -301,7 +301,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
   };
   const sidebarItem = (key, icon, title) => ({ key, title,
     icon: <a className="sidebar-icon-link" href={previewPagePath(viewPaths[key])} tabIndex={-1} aria-hidden="true">{icon}</a>,
-    label: <a className="sidebar-route-link" href={previewPagePath(viewPaths[key])}>{title}</a> });
+    label: <a className="sidebar-route-link" href={previewPagePath(viewPaths[key])} onFocus={()=>preloadView(key)} onPointerEnter={()=>preloadView(key)}>{title}</a> });
   const menu=useMemo(()=>[
     {type:'group',label:'业务管理',children:[
       sidebarItem('dashboard',<DashboardOutlined/>,'经营总览'),
@@ -317,7 +317,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     ...(admin?[{type:'group',label:'平台管理',children:[sidebarItem('channels',<TeamOutlined/>,'渠道管理'),sidebarItem('settlement',<DollarOutlined/>,'账单中心'),sidebarItem('admins',<UserSwitchOutlined/>,'管理员账户'),sidebarItem('report-keys',<KeyOutlined/>,'账户日报 API Key')]}]:[]),
     {type:'group',label:'开发能力',children:[...(!admin?[sidebarItem('channel-api-key',<KeyOutlined/>,'我的 API Key')]:[]),sidebarItem('api',<ApiOutlined/>,'渠道 API')]}
   ].map(group=>({...group,children:group.children.filter(item=>canVisit(user,item.key))})).filter(group=>group.children.length),[user]);
-  const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'?<ChannelBilling publisher/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='channel-api-key'?<ChannelApiKeyPage user={user} onOpenDocs={()=>navigate('api')}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
+  const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'||view==='settlement'?<ChannelBilling publisher={!admin}/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='channel-api-key'?<ChannelApiKeyPage user={user} onOpenDocs={()=>navigate('api')}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
   return <Layout className="app-shell"><Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={248}><div className="side-brand"><img src="/google-g.png" alt="Google" />{!collapsed&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(collapsed?' sidebar-profile-collapsed':'')} title={user.name||user.email}>
       <Avatar size={36} className="sidebar-avatar">{Array.from(user.name||user.email||'?')[0].toUpperCase()}</Avatar>
       {!collapsed&&<div className="sidebar-profile-text"><strong>{user.name||user.email}</strong><span>{user.isSuperAdmin?'最高管理员':admin?'平台管理员':user.status==='pending'?'待完成签约':'渠道账号'}</span></div>}

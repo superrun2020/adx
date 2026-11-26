@@ -1,6 +1,5 @@
 const storageKey = 'adx_ui_language';
 const chinese = /[\u3400-\u9fff]/;
-let started = false;
 let dictionary = null;
 let fragments = null;
 let observer;
@@ -143,26 +142,26 @@ export async function startI18n() {
     fragments = new RegExp(Object.keys(dictionary).filter(key => chinese.test(key))
       .sort((a,b) => b.length - a.length).map(escapeRegex).join('|'), 'g');
   }
+  const previousLocale = activeLocale;
   activeLocale = getLocale();
   document.documentElement.lang = activeLocale === 'en' ? 'en' : 'zh-CN';
-  if (observer) {
-    for (const record of observer.takeRecords()) {
-      if (record.type === 'childList') for (const node of record.addedNodes) translateNode(node);
-      else translateNode(record.target);
-    }
-  }
-  translateNode(document.body);
+  observer?.disconnect();
+  if (activeLocale === 'en' || previousLocale === 'en') translateNode(document.body);
   document.getElementById('boot-language-label')?.replaceChildren(activeLocale === 'en' ? 'EN' : '中文');
   const menu = document.getElementById('boot-language-menu');
   if (menu) menu.hidden = true;
   document.title = activeLocale === 'en' ? 'AdX Channel Management' : 'AdX 渠道管理';
-  if (started) return;
-  started = true;
+  if (activeLocale !== 'en') return;
   const pending = new Set();
   let scheduled = false;
   const flush = () => {
     scheduled = false;
-    for (const node of pending) translateNode(node);
+    if (activeLocale === 'en') {
+      for (const node of pending) {
+        // A newly inserted parent already covers its children.
+        if (node.isConnected && !pending.has(node.parentNode)) translateNode(node);
+      }
+    }
     pending.clear();
   };
   observer = new MutationObserver(records => {

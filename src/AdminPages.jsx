@@ -18,15 +18,13 @@ import { catalogLinksWithManual, hostname } from './link-catalog.mjs';
 import { previewPagePath } from './channelPreview.js';
 import { channelGAMDomains } from './channel-domain-catalog.mjs';
 import { sessionFetch } from './sessionFetch.js';
-import BillingCenter from './BillingCenter.jsx';
 import SignaturePad from './SignaturePad.jsx';
 import ChannelApiDocs from './ChannelApiDocs.jsx';
 import './channel-registration.css';
 
 const { Title, Text } = Typography;
 const Table = NumericSortableTable;
-const money = value => '$' + Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const number = value => Number(value || 0).toLocaleString('zh-CN');
+import { money, number } from './formatAmounts.js';
 const applicationTimeFormatter = new Intl.DateTimeFormat('sv-SE', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
   hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
@@ -306,7 +304,12 @@ function Channels({ user }) {
   const [reviewingRegistration,setReviewingRegistration]=useState(null);
   const domainRequest=useRef(null);
   const registrationRequest=useRef(0);
-  const load=()=>Promise.all([api('/api/admin/channels'),api('/api/admin/gam-accounts')]).then(([r,gam])=>{const rows=r.items || [];setItems(rows);setGamAccounts(gam.items || []);setDomainModalChannel(current=>current&&rows.some(row=>row.id===current.id)?current:null);if(cacheKey)channelRowsCache.set(cacheKey,rows);}).catch(e=>message.error(e.message));
+  const load=()=>api('/api/admin/channels').then(result=>{
+    const rows=result.items || [];
+    setItems(rows);
+    setDomainModalChannel(current=>current&&rows.some(row=>row.id===current.id)?current:null);
+    if(cacheKey)channelRowsCache.set(cacheKey,rows);
+  }).catch(e=>message.error(e.message));
   const loadRegistrations=async()=>{
     const request=++registrationRequest.current;
     setRegistrationLoading(true);
@@ -325,11 +328,13 @@ function Channels({ user }) {
     setDomainBusy(true); setDomainIssues([]);
     try {
       const [gam,links]=await Promise.all([
-        api('/api/admin/gam-accounts',{signal:controller.signal}),
+        api('/api/admin/gam-accounts',{signal:controller.signal}).then(result=>{
+          if(!controller.signal.aborted)setGamAccounts(result.items || []);
+          return result;
+        }),
         api('/api/admin/link-metadata',{signal:controller.signal})
       ]);
       const accounts=gam.items || [], metadata=links.items || [], assignments=links.assignments || [], domainAssignments=links.domainAssignments || [];
-      setGamAccounts(accounts);
       const previous=cacheKey ? channelDomainCache.get(cacheKey) : null;
       const previousAccounts=new Map((previous?.accounts || []).map(account=>[account.id,account]));
       const sites={},reported={},issues=[];
@@ -373,7 +378,10 @@ function Channels({ user }) {
     }catch(error){if(!controller.signal.aborted)setDomainIssues([error.message]);}
     finally{if(!controller.signal.aborted)setDomainBusy(false);}
   };
-  useEffect(()=>{let active=true;const channelLoad=load();void loadRegistrations();if(cacheKey&&channelRowsCache.has(cacheKey))void loadDomains();else void channelLoad.finally(()=>{if(active)void loadDomains();});return()=>{active=false;domainRequest.current?.abort();}},[]);
+  useEffect(()=>{
+    void load(); void loadRegistrations(); void loadDomains();
+    return ()=>{registrationRequest.current++;domainRequest.current?.abort();};
+  },[]);
   const save=async values=>{try{const payload={...values,effectiveFrom:values.effectiveFrom?.format('YYYY-MM-DD')};await api(editing?`/api/admin/channels/${editing.id}`:'/api/admin/channels',{method:editing?'PUT':'POST',body:JSON.stringify(payload)});message.success('渠道和账号归属已更新');setOpen(false);await load();void loadDomains()}catch(e){message.error(e.message)}};
   const show=item=>{const effectiveFrom=dayjs(applicationTimeFormatter.format(new Date()).slice(0,10));setEditing(item||null);form.resetFields();form.setFieldsValue(item?{...item,gamAccountIds:accountIdsFor(item),effectiveFrom}:{sharePercent:80,status:'active',effectiveFrom,gamAccountIds:[]});setOpen(true)};
   const assignmentLimit = 50;
@@ -1053,7 +1061,6 @@ export default function AdminPages({ view, user }) {
   if (view === 'channels') return <Channels key={user?.id || user?.email} user={user}/>;
   if (view === 'imports') return <DataImport/>;
   if (view === 'gam') return <GamAccounts/>;
-  if (view === 'settlement') return <BillingCenter/>;
   if (view === 'ad-units') return <AdUnitBuilder/>;
   if (view === 'admins') return <AdminUsers user={user}/>;
   if (view === 'report-keys') return <ReportApiKeys/>;

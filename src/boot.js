@@ -1,4 +1,5 @@
 import { viewForPath } from './navigation.js';
+import { preloadView } from './viewModules.js';
 import { sessionFetch } from './sessionFetch.js';
 import { previewApiPath, previewUserId } from './channelPreview.js';
 import { getLocale, setLocale, startI18n } from './i18n.js';
@@ -102,6 +103,7 @@ async function openApp(user) {
   const fallback = user.role === 'admin' && !user.isSuperAdmin && user.sidebarPermissions?.length && !user.sidebarPermissions.includes('dashboard')
     ? user.sidebarPermissions[0] : 'dashboard';
   const view = viewForPath(window.location.pathname, fallback, user);
+  preloadView(view);
   let initialDashboard = null;
   try {
     if (view === 'dashboard') {
@@ -111,10 +113,6 @@ async function openApp(user) {
     const app = await prepareApp();
     await app.mountApp(user, view, initialDashboard);
     mounted = true;
-    // Warm secondary views only after the visible workspace is ready.
-    const warmViews = () => { void Promise.allSettled([import('./ReportExplorer.jsx'), import('./AdminPages.jsx')]); };
-    if ('requestIdleCallback' in window) window.requestIdleCallback(warmViews, { timeout: 2000 });
-    else window.setTimeout(warmViews, 500);
     try { sessionStorage.removeItem(retryKey); } catch { /* Storage may be disabled. */ }
   } catch (error) {
     console.error('app_load_failed', error);

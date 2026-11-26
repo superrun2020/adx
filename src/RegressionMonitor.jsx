@@ -9,7 +9,7 @@ import { sessionFetch } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
 const cadenceNames = { day: '单日 · 同日上次快照', three_days: '每 3 天 · 前 3 天', week: '每 7 天 · 前 7 天', month: '近 30 天 · 前 30 天' };
-const money = value => '$' + Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { money } from './formatAmounts.js';
 const signedMoney = value => (Number(value) > 0 ? '+' : Number(value) < 0 ? '-' : '') + money(Math.abs(Number(value || 0)));
 const signed = (value, suffix = '') => (Number(value) > 0 ? '+' : '') + Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: suffix ? 2 : 0 }) + suffix;
 

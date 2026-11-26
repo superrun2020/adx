@@ -6,7 +6,13 @@ export function hostname(value) {
   } catch { return ''; }
 }
 
-const isWithin = (domain, parent) => domain === parent || domain.endsWith('.' + parent);
+function nearestParent(domain, knownDomains) {
+  for (let dot = domain.indexOf('.'); dot !== -1; dot = domain.indexOf('.', dot + 1)) {
+    const parent = domain.slice(dot + 1);
+    if (knownDomains.has(parent)) return parent;
+  }
+  return '';
+}
 const multiPartSuffixes = new Set(['co.uk', 'com.cn', 'com.au', 'co.jp', 'co.kr']);
 
 function mainDomain(domain) {
@@ -21,11 +27,9 @@ export function catalogLinksForAccount(account, sites = []) {
     const domain = hostname(site.url);
     if (domain) byDomain.set(domain, site);
   }
-  const siteDomains = [...byDomain.keys()].sort((a, b) => b.length - a.length);
   const rows = new Map();
-  for (const domain of siteDomains) {
-    const site = byDomain.get(domain);
-    const parent = siteDomains.find(other => other !== domain && isWithin(domain, other)) || '';
+  for (const [domain, site] of byDomain) {
+    const parent = nearestParent(domain, byDomain);
     const inferredType = domain === mainDomain(domain) ? 'main' : 'sub';
     rows.set(domain, {
       key: account.id + ':' + domain, domain, type: parent ? 'sub' : inferredType,
@@ -41,7 +45,7 @@ export function catalogLinksWithManual(account, sites = [], manualDomains = [], 
   const gamDomains = new Set(sites.map(site => hostname(site.url)).filter(Boolean));
   const manual = new Set(manualDomains.map(hostname).filter(Boolean));
   const reported = new Set(reportedDomains.map(hostname).filter(domain =>
-    domain && [...gamDomains].some(parent => domain !== parent && domain.endsWith('.' + parent))));
+    domain && nearestParent(domain, gamDomains)));
   const combined = [...manual].map(domain => ({ url: domain, name: '' }))
     .concat([...reported].map(domain => ({ url: domain, name: '' })), sites);
   return catalogLinksForAccount(account, combined).map(row => ({

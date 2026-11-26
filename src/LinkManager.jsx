@@ -65,7 +65,7 @@ const errors = {
 };
 
 export default function LinkManager({ user }) {
-  const lastSnapshot = readCached(user, snapshotPath)?.data?.snapshot;
+  const lastSnapshot = useMemo(() => readCached(user, snapshotPath)?.data?.snapshot, [user]);
   const [accounts, setAccounts] = useState(lastSnapshot?.accounts || []);
   const [rows, setRows] = useState(lastSnapshot?.rows || []);
   const [channels, setChannels] = useState(lastSnapshot?.channels || []);
@@ -108,17 +108,22 @@ export default function LinkManager({ user }) {
         if (previous?.reported?.[account.id]) reportedByAccount[account.id] = previous.reported[account.id];
       }
       let next = 0, done = 0;
+      let visibleRows;
       const publish = () => {
         if (current.signal.aborted) return;
         setProgress([done, allAccounts.length]);
-        setRows(buildRows(allAccounts, sitesByAccount, reportedByAccount, metadata, assignments, channelOptions, domainAssignments));
+        visibleRows = buildRows(allAccounts, sitesByAccount, reportedByAccount, metadata, assignments, channelOptions, domainAssignments);
+        setRows(visibleRows);
         setIssues([...failures]);
       };
       publish();
       const worker = async () => {
         while (next < allAccounts.length && !current.signal.aborted) {
           const account = allAccounts[next++];
-          if (account.status !== 'active') failures.push(account.name + '：账号未连接，无法读取 GAM Sites');
+          if (account.status !== 'active') {
+            failures.push(account.name + '：账号未连接，无法读取 GAM Sites');
+            setIssues([...failures]);
+          }
           else {
             await Promise.all([
               allSites(account.id, current.signal, force)
@@ -130,13 +135,13 @@ export default function LinkManager({ user }) {
             ]);
           }
           done += 1;
-          publish();
+          if (!current.signal.aborted) setProgress([done, allAccounts.length]);
         }
       };
       await Promise.all(Array.from({ length: Math.min(3, allAccounts.length) }, worker));
       if (!current.signal.aborted) {
         const stamp = new Date().toLocaleString('zh-CN');
-        const snapshot = { sites: sitesByAccount, reported: reportedByAccount, accounts: allAccounts, rows: buildRows(allAccounts, sitesByAccount, reportedByAccount, metadata, assignments, channelOptions, domainAssignments),
+        const snapshot = { sites: sitesByAccount, reported: reportedByAccount, accounts: allAccounts, rows: visibleRows,
           channels: channelOptions, issues: [...failures], lastLoaded: stamp };
         rememberRead(user, snapshotPath, {ok:true, snapshot});
         setLastLoaded(stamp);

@@ -7,6 +7,7 @@ import vm from 'node:vm';
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const boot = (await readFile(new URL('../src/boot.js', import.meta.url), 'utf8'))
   .replace("import { viewForPath } from './navigation.js';", '')
+  .replace("import { preloadView } from './viewModules.js';", 'const preloadView = () => {};')
   .replace("import { sessionFetch } from './sessionFetch.js';", '')
   .replace("import { previewApiPath, previewUserId } from './channelPreview.js';", '')
   .replace("import { getLocale, setLocale, startI18n } from './i18n.js';", '')

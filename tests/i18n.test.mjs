@@ -20,7 +20,7 @@ function environment() {
     document:{body,documentElement:{},getElementById:() => null},
     window:{dispatchEvent:event => events.push(event.type),location:{reload:() => {throw Error('must not reload');}}},
     Event:class {constructor(type) {this.type=type;}},
-    MutationObserver:class {observe() {} takeRecords() {return [];}},
+    MutationObserver:class {observe() {} disconnect() {}},
     queueMicrotask
   });
   const source = readFileSync(new URL('../src/i18n.js',import.meta.url),'utf8').replace(/export /g,'');

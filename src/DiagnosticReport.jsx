@@ -10,8 +10,7 @@ const kinds = [
   { value:'browser', label:'浏览器' },
   { value:'demand', label:'需求渠道' }
 ];
-const money = value => '$' + Number(value || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
-const number = value => Number(value || 0).toLocaleString('zh-CN');
+import { money, number } from './formatAmounts.js';
 
 export default function DiagnosticReport({ range, accounts = [] }) {
   const [kind, setKind] = useState('device');

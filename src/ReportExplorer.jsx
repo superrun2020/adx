@@ -32,8 +32,7 @@ const defaultMetrics = admin => admin
   ? ['revenue','upstreamRevenue','grossProfit','channelRevenue',
       'requests','impressions','clicks','ecpm']
   : coreMetrics.map(([key]) => key);
-const money = value => '$' + Number(value || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
-const number = value => Number(value || 0).toLocaleString('zh-CN');
+import { money, number } from './formatAmounts.js';
 const pct = value => Number(value || 0).toFixed(2) + '%';
 const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advertiser:'', bd:'',
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',

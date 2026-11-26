@@ -1,6 +1,8 @@
 import { catalogLinksWithManual } from './link-catalog.mjs';
 
-export function matchingDomainAssignment(domain, assignments, date = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date())) {
+const beijingDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'});
+
+export function matchingDomainAssignment(domain, assignments, date = beijingDate.format(new Date())) {
   const host = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
   return assignments.filter(item => {
     const root = String(item.rootDomain || '').toLowerCase();
