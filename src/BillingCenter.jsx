@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, DatePicker, Empty, Row, Col, Space, Statistic, Typography, message } from 'antd';
+import { Alert, Button, Card, DatePicker, Empty, Space, Statistic, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -49,7 +49,7 @@ function BillDetailTable({ items, loading, publisher = false, month }) {
     ...(!publisher ? [
       { title:'渠道', dataIndex:'channelName', width:165 },
       { title:'GAM 账户', width:155, render:(_, row) => <><Text>{row.gamAccountName}</Text><br/><Text type="secondary">{row.networkCode}</Text></> },
-      sortable('域名原始金额', 'siteGross', (value,row) => moneyCell(value,row)),
+      sortable('域名流水', 'siteGross', (value,row) => moneyCell(value,row)),
       sortable('上游分摊', 'siteUpstream', (value,row) => moneyCell(value,row)),
       sortable('渠道比例', 'sharePercent', value => `${Number(value)}%`, 110),
     ] : []),
@@ -114,7 +114,7 @@ function AdminBillView() {
   const columns = [
     { title:'GAM 账户', render:(_, row)=><Space direction="vertical" size={0}><Text strong>{row.gamAccountName}</Text><Text type="secondary">{row.networkCode}</Text></Space> },
     { title:'账单来源', render:(_, row)=>row.fxDate ? 'GAM 自动生成' : '历史账单' },
-    { title:'原始金额', dataIndex:'gross', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.grossUsd)}</> },
+    { title:'账户流水', dataIndex:'gross', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.grossUsd)}</> },
     { title:'上游应结算', dataIndex:'upstream', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.upstreamUsd)}</> },
     { title:'上游结算比例', dataIndex:'upstreamPercent', align:'right', render:v=>`${Number(v||0)}%` },
     { title:'渠道应付', dataIndex:'links', align:'right', render:links=>usd((links||[]).reduce((total,row)=>total+Number(row.payoutUsd||0),0)) },
@@ -123,6 +123,7 @@ function AdminBillView() {
     { title:'域名数', dataIndex:'links', align:'right', render:links=>new Set((links||[]).map(link=>link.domain)).size },
   ];
   const channelPayoutTotal = bills.reduce((sum,bill)=>sum+(bill.links||[]).reduce((part,link)=>part+Number(link.payoutUsd||0),0),0);
+  const grossTotal = bills.reduce((sum,bill)=>sum+Number(bill.grossUsd||0),0);
   const upstreamTotal = bills.reduce((sum,bill)=>sum+Number(bill.upstreamUsd||0),0);
   const platformProfitTotal = bills.reduce((sum,bill)=>sum+Number(bill.retainedUsd||0),0);
   const details = bills.flatMap(bill => (bill.links || []).map(link => ({
@@ -133,12 +134,13 @@ function AdminBillView() {
   })));
   return <Space direction="vertical" size={16} className="page-stack">
     <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></Space></div>
-    <Row gutter={[16,16]}>
-      <Col xs={24} md={12} xl={6}><Card><Statistic title="上游应结算合计（USD）" prefix="$" value={upstreamTotal} precision={2}/></Card></Col>
-      <Col xs={24} md={12} xl={6}><Card><Statistic title="渠道应付合计（USD）" prefix="$" value={channelPayoutTotal} precision={2}/></Card></Col>
-      <Col xs={24} md={12} xl={6}><Card><Statistic title="平台利润合计（USD）" prefix="$" value={platformProfitTotal} precision={2}/></Card></Col>
-      <Col xs={24} md={12} xl={6}><Card><Statistic title="GAM 账户账单数" value={bills.length}/></Card></Col>
-    </Row>
+    <div className="billing-summary">
+      <Card><Statistic title="流水合计（USD）" prefix="$" value={grossTotal} precision={2}/></Card>
+      <Card><Statistic title="上游应结算合计（USD）" prefix="$" value={upstreamTotal} precision={2}/></Card>
+      <Card><Statistic title="渠道应付合计（USD）" prefix="$" value={channelPayoutTotal} precision={2}/></Card>
+      <Card><Statistic title="平台利润合计（USD）" prefix="$" value={platformProfitTotal} precision={2}/></Card>
+      <Card><Statistic title="GAM 账户账单数" value={bills.length}/></Card>
+    </div>
     <Alert showIcon type="info" message="月末满两天后自动读取 GAM 整月收入，按每个数据日生效的规则分成。印尼盾按月末最新 ECB 参考汇率折算。实际到账以付款记录为准。"/>
     <BillDetailTable items={details} loading={loading} month={month}/>
     <Card title="GAM 账户结算汇总"><Table className="bill-table" rowKey="id" loading={loading} dataSource={bills} columns={columns} pagination={{pageSize:20,showSizeChanger:true}} locale={{emptyText:<Empty description="该月份暂无已生成账单"/>}}/></Card>

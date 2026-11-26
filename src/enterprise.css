@@ -703,6 +703,11 @@ body {
 .app-shell .report-explorer .report-detail-table .report-metric-value {
   text-align: center;
 }
+.billing-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 16px;
+}
 .bill-table .ant-table-cell {
   font-variant-numeric: tabular-nums;
 }
