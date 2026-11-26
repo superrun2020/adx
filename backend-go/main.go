@@ -254,7 +254,7 @@ func main() {
 	if os.Getenv("ADX_GAM_WORKER_DISABLED") != "true" {
 		go func() {
 			run := func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				if err := a.runBotReportAt(ctx, time.Now(), postFeishu); err != nil {
 					log.Printf("bot_report_delivery_failed: %v", err)

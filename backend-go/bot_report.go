@@ -51,19 +51,22 @@ func (a *app) botReportLast() any {
 	return rows[0]
 }
 
+// Preserve every settlement key while combining hourly/country rows before
+// evaluating effective share rules.
+const botReportGroupedFacts = "(SELECT account,report_date,channel_id,ad_unit,domain,SUM(revenue) revenue,COUNT(*) factRows,MAX(imported_at) lastImport FROM revenue_facts WHERE report_date=? AND source_file LIKE ? GROUP BY account,report_date,channel_id,ad_unit,domain) rf"
+
 func (a *app) botReportAccountTotals(date, source string) (map[string]any, error) {
-	return firstMap(a.db, "SELECT COUNT(*) rows,COALESCE(SUM(rf.revenue),0) grossRevenue,"+
+	return firstMap(a.db, "SELECT COALESCE(SUM(rf.factRows),0) AS rowCount,COALESCE(SUM(rf.revenue),0) grossRevenue,"+
 		"COALESCE(SUM(rf.revenue*("+upstreamShareSQL("rf")+")/100.0),0) upstreamRevenue,"+
 		"COALESCE(SUM("+settledRevenueSQL("rf")+"),0) channelRevenue,"+
-		"MAX(rf.imported_at) lastImport FROM revenue_facts rf "+
-		"WHERE rf.report_date=? AND rf.source_file LIKE ?", date, source)
+		"MAX(rf.lastImport) lastImport FROM "+botReportGroupedFacts, date, source)
 }
 
 func (a *app) botReportAccountChannelTotals(date, source string) ([]map[string]any, error) {
-	return queryMaps(a.db, "SELECT rf.channel_id channelId,COUNT(*) rows,COALESCE(SUM(rf.revenue),0) grossRevenue,"+
+	return queryMaps(a.db, "SELECT rf.channel_id channelId,COALESCE(SUM(rf.factRows),0) AS rowCount,COALESCE(SUM(rf.revenue),0) grossRevenue,"+
 		"COALESCE(SUM(rf.revenue*("+upstreamShareSQL("rf")+")/100.0),0) upstreamRevenue,"+
-		"COALESCE(SUM("+settledRevenueSQL("rf")+"),0) channelRevenue FROM revenue_facts rf "+
-		"WHERE rf.report_date=? AND rf.source_file LIKE ? GROUP BY rf.channel_id ORDER BY rf.channel_id", date, source)
+		"COALESCE(SUM("+settledRevenueSQL("rf")+"),0) channelRevenue FROM "+botReportGroupedFacts+
+		" GROUP BY rf.channel_id ORDER BY rf.channel_id", date, source)
 }
 
 func (a *app) botReportTotalsAt(now time.Time) (map[string]any, error) {
@@ -93,7 +96,8 @@ func (a *app) botReportTotalsAt(now time.Time) (map[string]any, error) {
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		for _, key := range []string{"rows", "grossRevenue", "upstreamRevenue", "channelRevenue"} {
+		result["rows"] = numberValue(result["rows"]) + numberValue(row["rowCount"])
+		for _, key := range []string{"grossRevenue", "upstreamRevenue", "channelRevenue"} {
 			result[key] = numberValue(result[key]) + numberValue(row[key])
 		}
 		if last := importString(row["lastImport"]); last > importString(result["lastImport"]) {
@@ -113,7 +117,7 @@ func (a *app) botReportTotalsAt(now time.Time) (map[string]any, error) {
 				return nil, err
 			}
 			items = append(items, map[string]any{"name": account["name"], "networkCode": code, "channelName": channelName,
-				"timeZone": zone, "date": date, "rows": numberValue(channelRow["rows"]),
+				"timeZone": zone, "date": date, "rows": numberValue(channelRow["rowCount"]),
 				"revenue":            numberValue(channelRow["grossRevenue"]),
 				"upstreamSettlement": numberValue(channelRow["upstreamRevenue"]),
 				"channelRevenue":     numberValue(channelRow["channelRevenue"]),
@@ -271,7 +275,18 @@ func (a *app) testBotReport(w http.ResponseWriter, r *http.Request) {
 func (a *app) runBotReportAt(ctx context.Context, now time.Time, send botReportSender) error {
 	date, due := botReportDate(now)
 	if !due {
-		return nil
+		zone, err := time.LoadLocation("Asia/Shanghai")
+		if err != nil {
+			return err
+		}
+		// Retry a recorded missed report after the overnight recovery window.
+		err = a.db.QueryRowContext(ctx, "SELECT report_date FROM bot_report_deliveries WHERE status<>'sent' AND report_date<? ORDER BY report_date LIMIT 1", now.In(zone).Format("2006-01-02")).Scan(&date)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 	enabled, ciphertext, err := a.botReportConfig()
 	if err != nil {

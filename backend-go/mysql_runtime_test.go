@@ -4,10 +4,50 @@ package main
 
 import (
 	"context"
+	"math"
 	"os"
 	"testing"
 	"time"
 )
+
+func TestMySQLBotReportTotals(t *testing.T) {
+	if os.Getenv("ADX_MYSQL_VERIFY") != "true" {
+		t.Skip("requires isolated migration database")
+	}
+	db, err := openPlatformDatabase("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := &app{db: db}
+	totals, err := a.botReportTotalsAt(botReportScheduledInstant("2026-11-25"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var count int64
+	var revenue float64
+	for _, account := range totals["accounts"].([]map[string]any) {
+		date := importString(account["date"])
+		network := importString(account["networkCode"])
+		key := date + ":" + network
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		var rows int64
+		var amount float64
+		if err := db.QueryRow("SELECT COUNT(*),COALESCE(SUM(revenue),0) FROM revenue_facts WHERE report_date=? AND source_file LIKE ?", date, "gam-rest:"+network+":%").Scan(&rows, &amount); err != nil {
+			t.Fatal(err)
+		}
+		count += rows
+		revenue += amount
+	}
+	if numberValue(totals["rows"]) != float64(count) || math.Abs(numberValue(totals["grossRevenue"])-revenue) > 0.000001 {
+		t.Fatalf("report differs from raw GAM facts")
+	}
+	t.Logf("verified accounts=%d fact_rows=%d", len(seen), count)
+}
 
 // Run against an isolated imported database with both worker types disabled.
 func TestMySQLRuntime(t *testing.T) {

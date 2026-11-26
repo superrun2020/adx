@@ -100,3 +100,38 @@ func TestBotReportNamesEachActualDomainChannel(t *testing.T) {
 		t.Fatalf("channel split=%+v", accounts)
 	}
 }
+
+func TestBotReportRetriesRecordedFailureAfterMorningWindow(t *testing.T) {
+	a := testApp(t)
+	cipher, err := a.encryptCredential(map[string]any{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.db.Exec("UPDATE bot_report_settings SET enabled=1,webhook_ciphertext=? WHERE id=1", cipher); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.db.Exec("INSERT INTO bot_report_deliveries(report_date,status,attempts,last_attempt_at,error) VALUES('2026-11-25','failed',25,'2026-11-25 21:45:00','database error')"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
+	sends := 0
+	send := func(_ context.Context, _, _, message string) error {
+		sends++
+		if !strings.Contains(message, "汇报批次：2026-11-25") {
+			t.Fatalf("catch-up used the wrong reporting date: %s", message)
+		}
+		return nil
+	}
+	for i := 0; i < 2; i++ {
+		if err := a.runBotReportAt(context.Background(), now, send); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sends != 1 {
+		t.Fatalf("catch-up sent %d messages, expected one", sends)
+	}
+	var status string
+	if err := a.db.QueryRow("SELECT status FROM bot_report_deliveries WHERE report_date='2026-11-25'").Scan(&status); err != nil || status != "sent" {
+		t.Fatalf("catch-up status %s, error %v", status, err)
+	}
+}
