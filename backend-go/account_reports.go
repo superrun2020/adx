@@ -52,15 +52,29 @@ func (a *app) accountReport(w http.ResponseWriter, r *http.Request) {
 		args = append(args, channel)
 	}
 	upstream := upstreamShareSQL("rf")
+	source := "revenue_facts rf"
+	upstreamAverage := "AVG(" + upstream + ")"
+	channelAverage := "AVG(" + channelRuleShareSQL("rf") + ")"
+	if mysqlBackend {
+		var sourceArgs []any
+		source, sourceArgs = groupedReportSource(nil, []string{"account"}, start, end)
+		args = append(sourceArgs, args...)
+		upstreamAverage = weightedShareSQL(upstream)
+		channelAverage = weightedShareSQL(channelRuleShareSQL("rf"))
+	}
 	query := "SELECT rf.account account,COALESCE(NULLIF(MAX(ua.name),''),rf.account) accountName," +
 		"COUNT(DISTINCT rf.channel_id) channelCount,COUNT(DISTINCT rf.ad_unit) adUnitCount,COUNT(DISTINCT " + mappedDomainSQL("rf") + ") domainCount," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
 		"ROUND(SUM(rf.revenue),6) revenue,ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
-		"ROUND(SUM(" + settledRevenueSQL("rf") + "),6) channelRevenue,ROUND(AVG(" + upstream + "),2) upstreamSharePercent," +
-		"ROUND(AVG(" + channelRuleShareSQL("rf") + "),2) channelSharePercent FROM revenue_facts rf " +
+		"ROUND(SUM(" + settledRevenueSQL("rf") + "),6) channelRevenue,ROUND(" + upstreamAverage + ",2) upstreamSharePercent," +
+		"ROUND(" + channelAverage + ",2) channelSharePercent FROM " + source + " " +
 		"LEFT JOIN upstream_accounts ua ON lower(ua.account_key)=lower(rf.account) AND ua.status='active' " +
 		"LEFT JOIN channels c ON c.id=rf.channel_id WHERE " + strings.Join(filters, " AND ") + " GROUP BY rf.account ORDER BY revenue DESC,rf.account LIMIT 5000"
-	rows, err := queryMaps(a.db, query, args...)
+	resultRows, err := a.db.QueryContext(r.Context(), query, args...)
+	var rows []map[string]any
+	if err == nil {
+		rows, err = scanMaps(resultRows)
+	}
 	if err != nil {
 		log.Printf("account_report_failed: %v", err)
 		writeError(w, 500, "internal_error")

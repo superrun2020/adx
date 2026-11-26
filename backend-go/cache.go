@@ -3,8 +3,10 @@ package main
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 
 type responseCache struct {
 	mu      sync.Mutex
+	db      *sql.DB
 	conn    *sql.Conn
 	version string
 	entries map[string]*list.Element
@@ -26,16 +29,33 @@ type cachedResponse struct {
 }
 
 func newResponseCache(db *sql.DB) (*responseCache, error) {
+	cache := &responseCache{db: db, entries: make(map[string]*list.Element), order: list.New()}
+	if mysqlBackend {
+		err := db.QueryRowContext(context.Background(), cacheVersionQuery).Scan(&cache.version)
+		return cache, err
+	}
 	conn, err := db.Conn(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	cache := &responseCache{conn: conn, entries: make(map[string]*list.Element), order: list.New()}
+	cache.conn = conn
 	if err = conn.QueryRowContext(context.Background(), cacheVersionQuery).Scan(&cache.version); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	return cache, nil
+}
+
+func (cache *responseCache) readVersion(ctx context.Context) (string, error) {
+	var version string
+	queryer := interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}(cache.db)
+	if !mysqlBackend {
+		queryer = cache.conn
+	}
+	err := queryer.QueryRowContext(ctx, cacheVersionQuery).Scan(&version)
+	return version, err
 }
 func (cache *responseCache) close() {
 	if cache != nil && cache.conn != nil {
@@ -43,6 +63,11 @@ func (cache *responseCache) close() {
 	}
 }
 func (a *app) invalidateReportCache() {
+	if mysqlBackend {
+		if _, err := a.db.Exec("UPDATE adx_storage_state SET revision=revision+1 WHERE id=1"); err != nil {
+			log.Printf("report_cache_revision_failed: %v", err)
+		}
+	}
 	cache := a.reportCache
 	if cache == nil {
 		return
@@ -53,8 +78,8 @@ func (a *app) invalidateReportCache() {
 	cache.mu.Unlock()
 }
 func (cache *responseCache) lookup(ctx context.Context, key string) (*cachedResponse, string) {
-	var version string
-	if err := cache.conn.QueryRowContext(ctx, cacheVersionQuery).Scan(&version); err != nil {
+	version, err := cache.readVersion(ctx)
+	if err != nil {
 		return nil, ""
 	}
 	cache.mu.Lock()
@@ -76,8 +101,8 @@ func (cache *responseCache) save(ctx context.Context, startVersion string, key s
 	if startVersion == "" {
 		return
 	}
-	var version string
-	if err := cache.conn.QueryRowContext(ctx, cacheVersionQuery).Scan(&version); err != nil {
+	version, err := cache.readVersion(ctx)
+	if err != nil {
 		return
 	}
 	cache.mu.Lock()
@@ -116,11 +141,32 @@ func (a *app) cachedReport(next http.HandlerFunc) http.HandlerFunc {
 		}
 		key := strconv.FormatInt(u.ID, 10) + ":" + u.Role + ":" + strconv.FormatInt(u.ChannelID.Int64, 10) + ":" + uri
 		hit, version := a.reportCache.lookup(r.Context(), key)
-		if hit != nil {
+		serveHit := func(hit *cachedResponse) {
 			copyHeaders(w.Header(), hit.headers)
 			w.Header().Set("Server-Timing", "app-cache;desc=\"hit\";dur=0")
 			w.WriteHeader(200)
 			_, _ = w.Write(hit.body)
+		}
+		if hit != nil {
+			serveHit(hit)
+			return
+		}
+		digest := sha256.Sum256([]byte(key))
+		lock := &a.apiQueryLocks[int(digest[0])%len(a.apiQueryLocks)]
+		lock.Lock()
+		defer lock.Unlock()
+		if r.Context().Err() != nil {
+			return
+		}
+		hit, version = a.reportCache.lookup(r.Context(), key)
+		if hit != nil {
+			serveHit(hit)
+			return
+		}
+		select {
+		case a.apiQuerySlots <- struct{}{}:
+			defer func() { <-a.apiQuerySlots }()
+		case <-r.Context().Done():
 			return
 		}
 		started := time.Now()

@@ -326,15 +326,26 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 	}
 	adminAggregates := ""
+	source := "revenue_facts rf"
+	var sourceArgs []any
+	if mysqlBackend {
+		source, sourceArgs = groupedReportSource(q, dimensions, start, end)
+	}
 	if isAdmin {
 		upstream := upstreamShareSQL("rf")
+		upstreamAverage := "AVG(" + upstream + ")"
+		channelAverage := "AVG(" + channelRuleShareSQL("rf") + ")"
+		if mysqlBackend {
+			upstreamAverage = weightedShareSQL(upstream)
+			channelAverage = weightedShareSQL(channelRuleShareSQL("rf"))
+		}
 		adminAggregates = ",ROUND(SUM(rf.revenue),6) grossRevenue,ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
-			"ROUND(AVG(" + upstream + "),2) upstreamSharePercent,ROUND(AVG(" + channelRuleShareSQL("rf") + "),2) channelSharePercent"
+			"ROUND(" + upstreamAverage + ",2) upstreamSharePercent,ROUND(" + channelAverage + ",2) channelSharePercent"
 	}
 	grouped := "WITH grouped AS (SELECT " + strings.Join(selects, ",") + ",MAX(rf.report_date) sortDate," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
 		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + " " +
-		"FROM revenue_facts rf JOIN channels c ON c.id=rf.channel_id LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
+		"FROM " + source + " JOIN channels c ON c.id=rf.channel_id LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
 	if len(metricWhere) > 0 {
 		grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows FROM grouped WHERE " + strings.Join(metricWhere, " AND ")
@@ -355,7 +366,12 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		offset = 0
 	}
 	args = append(args, pageSize, offset)
-	rows, err := queryMaps(a.db, grouped, args...)
+	args = append(sourceArgs, args...)
+	resultRows, err := a.db.QueryContext(r.Context(), grouped, args...)
+	var rows []map[string]any
+	if err == nil {
+		rows, err = scanMaps(resultRows)
+	}
 	if err != nil {
 		log.Printf("reports_query_failed: %v", err)
 		writeError(w, 500, "internal_error")

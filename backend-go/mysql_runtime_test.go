@@ -49,6 +49,34 @@ func TestMySQLBotReportTotals(t *testing.T) {
 	t.Logf("verified accounts=%d fact_rows=%d", len(seen), count)
 }
 
+func TestMySQLReportCacheCancellation(t *testing.T) {
+	if os.Getenv("ADX_MYSQL_VERIFY") != "true" {
+		t.Skip("requires isolated migration database")
+	}
+	db, err := openPlatformDatabase("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cache, err := newResponseCache(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cache.lookup(ctx, "canceled")
+	_, version := cache.lookup(context.Background(), "live")
+	if version == "" {
+		t.Fatal("canceled request broke cache version reads")
+	}
+	cache.save(context.Background(), version, "live", []byte("verified"), nil)
+	entry, _ := cache.lookup(context.Background(), "live")
+	if entry == nil || string(entry.body) != "verified" {
+		t.Fatal("cache failed to recover after canceled request")
+	}
+}
+
 // Run against an isolated imported database with both worker types disabled.
 func TestMySQLRuntime(t *testing.T) {
 	if os.Getenv("ADX_MYSQL_VERIFY") != "true" {
@@ -124,5 +152,15 @@ func TestMySQLRuntime(t *testing.T) {
 	}
 	if difference := base - rollup; difference > 0.000001 || difference < -0.000001 {
 		t.Fatalf("rollup differs by %f", difference)
+	}
+	var rawCount, factCount int64
+	if err = tx.QueryRow("SELECT COUNT(*) FROM revenue_facts WHERE report_date='2026-11-22'").Scan(&rawCount); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.QueryRow("SELECT COALESCE(SUM(revenue),0),COALESCE(SUM(factRows),0) FROM adx_report_daily WHERE report_date='2026-11-22'").Scan(&rollup, &factCount); err != nil {
+		t.Fatal(err)
+	}
+	if rawCount != factCount || math.Abs(base-rollup) > 0.000001 {
+		t.Fatal("report summary changed raw money or fact count")
 	}
 }

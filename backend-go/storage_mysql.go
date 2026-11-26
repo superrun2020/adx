@@ -12,7 +12,7 @@ import (
 
 const mysqlBackend = true
 const noCaseSQL = " COLLATE utf8mb4_0900_as_ci"
-const cacheVersionQuery = "SELECT @@GLOBAL.gtid_executed"
+const cacheVersionQuery = "SELECT revision FROM adx_storage_state WHERE id=1"
 
 func openPlatformDatabase(root string) (*sql.DB, error) {
 	password := os.Getenv("ADX_MYSQL_PASSWORD")
@@ -43,18 +43,15 @@ func openPlatformDatabase(root string) (*sql.DB, error) {
 	return db, nil
 }
 func (a *app) checkPlatformSchema() error {
-	var mode string
-	if err := a.db.QueryRow("SELECT @@GLOBAL.gtid_mode").Scan(&mode); err != nil {
-		return err
-	}
-	if mode != "ON" {
-		return fmt.Errorf("MySQL GTID must be enabled for report cache invalidation")
+	var revision uint64
+	if err := a.db.QueryRow(cacheVersionQuery).Scan(&revision); err != nil {
+		return fmt.Errorf("AdX report cache schema is incomplete: %w", err)
 	}
 	var tables int
-	if err := a.db.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('revenue_facts','adx_monthly_bills','adx_unit_daily','adx_storage_state')").Scan(&tables); err != nil {
+	if err := a.db.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('revenue_facts','adx_monthly_bills','adx_unit_daily','adx_report_daily','adx_storage_state')").Scan(&tables); err != nil {
 		return err
 	}
-	if tables != 4 {
+	if tables != 5 {
 		return fmt.Errorf("AdX MySQL schema migration is incomplete")
 	}
 	return a.ensureAdmin()

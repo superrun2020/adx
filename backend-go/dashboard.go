@@ -363,6 +363,7 @@ func (a *app) refreshDashboardTable(table string, channelID int64, start, end st
 
 func (a *app) refreshDailySafely(channelID int64, start, end string) {
 	a.invalidateReportCache()
+	defer a.invalidateReportCache()
 	if err := a.refreshDashboardDaily(channelID, start, end); err != nil {
 		a.dailyReady.Store(false)
 		log.Printf("dashboard_daily_refresh_failed: %v", err)
