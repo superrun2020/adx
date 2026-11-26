@@ -29,6 +29,7 @@ const overrides = {
   '签署表单仅供渠道本人填写。':'The signing form is available to the channel account holder.',
   '每日收入趋势':'Daily revenue trend',
   '每日指标对比':'Daily metric comparison',
+  '图表统计区间':'Chart date range',
   '柱状图指标':'Bar chart metric',
   '广告覆盖率':'Ad coverage',
   '已覆盖请求':'Covered requests',

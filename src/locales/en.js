@@ -3,6 +3,8 @@ export default {
   "账单中心": "Billing center",
   "金额按美元等值排序": "Amounts sorted by USD equivalent",
   "GAM 账户结算汇总": "GAM account settlement summary",
+  "月度结算收入（USD）": "Monthly earnings (USD)",
+  "域名结算收入": "Domain earnings",
   "账单来源": "Bill source",
   "GAM 自动生成": "Generated from GAM",
   "历史账单": "Historical bill",

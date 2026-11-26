@@ -229,52 +229,29 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if u.Role == "channel" {
-		query := `SELECT b.id,b.bill_month,b.network_code,b.gam_account_name,b.currency,
-			b.settlement_date,b.fx_rate,b.fx_date,l.domain,l.channel_name,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
-			FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id
-			WHERE l.channel_id=? AND b.bill_month=? ORDER BY b.network_code,l.domain`
-		rows, err := a.db.QueryContext(ctx, query, u.ChannelID.Int64, month)
+		w.Header().Set("Cache-Control", "no-store")
+		payouts, totals, err := a.channelBillPayouts(ctx, u.ChannelID.Int64, month)
 		if err != nil {
 			a.billingError(w, err)
 			return
 		}
-		defer rows.Close()
 		type channelBillLine struct {
-			ID             int64           `json:"billId"`
-			Month          string          `json:"month"`
-			NetworkCode    string          `json:"networkCode"`
-			GAMAccountName string          `json:"gamAccountName"`
-			Currency       string          `json:"currency"`
-			SettlementDate string          `json:"settlementDate"`
-			FXRate         decimal.Decimal `json:"fxRate"`
-			FXDate         string          `json:"fxDate,omitempty"`
-			Domain         string          `json:"domain"`
-			ChannelName    string          `json:"channelName"`
-			SharePercent   decimal.Decimal `json:"sharePercent"`
-			SiteGross      decimal.Decimal `json:"siteGross"`
-			SiteUpstream   decimal.Decimal `json:"siteUpstream"`
-			Payout         decimal.Decimal `json:"payout"`
-			PayoutUSD      decimal.Decimal `json:"payoutUsd"`
+			BillID    int64           `json:"billId"`
+			Domain    string          `json:"domain"`
+			Currency  string          `json:"currency"`
+			FXRate    decimal.Decimal `json:"fxRate"`
+			FXDate    string          `json:"fxDate,omitempty"`
+			Payout    decimal.Decimal `json:"payout"`
+			PayoutUSD decimal.Decimal `json:"payoutUsd"`
 		}
-		items := []channelBillLine{}
-		currencyTotals := map[string]decimal.Decimal{}
-		usdTotal := decimal.Zero
-		for rows.Next() {
-			var item channelBillLine
-			if err = rows.Scan(&item.ID, &item.Month, &item.NetworkCode, &item.GAMAccountName, &item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate,
-				&item.Domain, &item.ChannelName, &item.SharePercent, &item.SiteGross, &item.SiteUpstream, &item.Payout, &item.PayoutUSD); err != nil {
-				a.billingError(w, err)
-				return
-			}
-			currencyTotals[item.Currency] = currencyTotals[item.Currency].Add(item.Payout)
-			usdTotal = usdTotal.Add(item.PayoutUSD)
-			items = append(items, item)
+		items := make([]channelBillLine, 0, len(payouts))
+		for _, row := range payouts {
+			items = append(items, channelBillLine{
+				BillID: row.BillID, Domain: row.Domain, Currency: row.Currency, FXRate: row.FXRate, FXDate: row.FXDate,
+				Payout: row.Payout, PayoutUSD: row.PayoutUSD,
+			})
 		}
-		if err = rows.Err(); err != nil {
-			a.billingError(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "items": items, "totals": map[string]any{"byCurrency": currencyTotals, "usd": usdTotal.Round(2)}})
+		writeJSON(w, 200, map[string]any{"ok": true, "items": items, "totals": map[string]any{"byCurrency": totals.ByCurrency, "usd": totals.PayoutUSD.Round(2)}})
 		return
 	}
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

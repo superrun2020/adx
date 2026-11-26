@@ -57,8 +57,22 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	}
 	call("POST", admin, 200)
 	call("POST", admin, 409)
-	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"30.6"`) || !strings.Contains(body, "two.example.com") || strings.Contains(body, "one.example.com") || strings.Contains(body, `"upstream"`) || !strings.Contains(body, `"byCurrency":{"USD":"30.6"}`) || !strings.Contains(body, `"siteUpstream":"34"`) || !strings.Contains(body, `"channelName":"B"`) || strings.Contains(body, `"channelName":"A"`) {
-		t.Fatal(body)
+	checkLine := func(body, list, rateKey, usdKey string, fields int) {
+		t.Helper()
+		var result map[string]json.RawMessage
+		var rows []map[string]any
+		if json.Unmarshal([]byte(body), &result) != nil || json.Unmarshal(result[list], &rows) != nil || len(rows) != 1 {
+			t.Fatal(body)
+		}
+		row := rows[0]
+		if len(row) != fields || row["domain"] != "two.example.com" || row["currency"] != "USD" || row[rateKey] != "1" || row["payout"] != "30.6" || row[usdKey] != "30.6" {
+			t.Fatal(body)
+		}
+	}
+	channelBody := call("GET", channel, 200)
+	checkLine(channelBody, "items", "fxRate", "payoutUsd", 6)
+	if !strings.Contains(channelBody, `"byCurrency":{"USD":"30.6"}`) {
+		t.Fatal(channelBody)
 	}
 	public := func(query, key string, status int) string {
 		t.Helper()
@@ -72,10 +86,10 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if body := public("month=2026-10", "bill-key", 200); !strings.Contains(body, `"payout":"30.6"`) ||
-		!strings.Contains(body, `"by_currency":{"USD":"30.6"}`) || strings.Contains(body, "one.example.com") ||
-		strings.Contains(body, `"gross"`) || strings.Contains(body, `"upstream"`) {
-		t.Fatal(body)
+	publicBody := public("month=2026-10", "bill-key", 200)
+	checkLine(publicBody, "data", "fx_rate", "payout_usd", 5)
+	if !strings.Contains(publicBody, `"by_currency":{"USD":"30.6"}`) {
+		t.Fatal(publicBody)
 	}
 	if body := public("month=2026-09", "bill-key", 200); !strings.Contains(body, `"data":[]`) {
 		t.Fatal(body)

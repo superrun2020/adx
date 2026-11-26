@@ -189,7 +189,7 @@ function CoverageBreakdown({ summary, formatCount, formatPercent }) {
   </div>;
 }
 
-function DashboardCharts({ data, admin }) {
+function DashboardCharts({ data, admin, start, end }) {
   const [barMetric, setBarMetric] = useState('matchRate');
   const locale = useLocale();
   const countFormatter = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'zh-CN', {maximumFractionDigits:0});
@@ -207,13 +207,14 @@ function DashboardCharts({ data, admin }) {
   ];
   const selectedMetric = barOptions.find(option => option.value === barMetric) || barOptions[0];
   return <Space direction="vertical" size={16} className="dashboard-charts">
+    <Text type="secondary"><span>图表统计区间</span> {start} — {end}</Text>
     <Card title="每日收入趋势" extra={<Text type="secondary">{revenueLabel}</Text>}>
-      <div className="chart"><RevenueChart data={data?.trend} formatMoney={money} label={revenueLabel} color="#3159b8"/></div>
+      <div className="chart"><RevenueChart data={data?.trend} start={start} end={end} formatMoney={money} label={revenueLabel} color="#3159b8"/></div>
     </Card>
     <Row gutter={[16,16]}>
       <Col xs={24} xl={13}><Card title="每日指标对比" extra={<Select aria-label="柱状图指标" value={barMetric}
         onChange={setBarMetric} options={barOptions} style={{minWidth:115}}/>}>
-        <div className="chart"><RevenueChart data={data?.trend} type="bar" metric={selectedMetric.value} formatMoney={selectedMetric.format}
+        <div className="chart"><RevenueChart data={data?.trend} start={start} end={end} type="bar" metric={selectedMetric.value} formatMoney={selectedMetric.format}
           label={selectedMetric.value === 'revenue' ? revenueLabel : selectedMetric.label} color="#358c9d"/></div>
       </Card></Col>
       <Col xs={24} xl={11}><Card title="广告覆盖率">
@@ -228,13 +229,15 @@ function DashboardCharts({ data, admin }) {
 }
 
 function Dashboard({ range, setRange, admin, user, initialDashboard }) {
-  const rangeKey = range[0].format('YYYY-MM-DD') + ':' + range[1].format('YYYY-MM-DD');
-  const path = '/api/dashboard?start=' + range[0].format('YYYY-MM-DD') + '&end=' + range[1].format('YYYY-MM-DD') + '&source=rest';
+  const start = range[0].format('YYYY-MM-DD');
+  const end = range[1].format('YYYY-MM-DD');
+  const rangeKey = start + ':' + end;
+  const path = '/api/dashboard?start=' + start + '&end=' + end + '&source=rest';
   const saved = readCached(user, path);
-  const [data, setData] = useState(saved?.data || null);
-  const [dataKey, setDataKey] = useState(rangeKey);
-  const currentData = dataKey === rangeKey ? data : saved?.data || null;
-  const [showingCached, setShowingCached] = useState(Boolean(saved));
+  const [loaded, setLoaded] = useState(null);
+  const currentResult = loaded?.key === rangeKey ? loaded : null;
+  const currentData = currentResult?.data ?? saved?.data ?? null;
+  const showingCached = !currentResult && Boolean(saved);
   const [loading, setLoading] = useState(false);
   const [highlightRefresh, setHighlightRefresh] = useState(0);
   const request = useRef(null);
@@ -253,28 +256,24 @@ function Dashboard({ range, setRange, admin, user, initialDashboard }) {
       } else {
         result = await api(path, {signal:controller.signal});
       }
-      if (!controller.signal.aborted) { rememberRead(user, path, result); setData(result); setDataKey(rangeKey); setShowingCached(false); }
+      if (!controller.signal.aborted) { rememberRead(user, path, result); setLoaded({key:rangeKey,data:result}); }
     } catch (e) { if (!controller.signal.aborted) message.error(e.message); }
     finally { if (!controller.signal.aborted) setLoading(false); }
   };
   useEffect(() => {
-    const latest = readCached(user, path);
-    setData(latest?.data || null);
-    setDataKey(rangeKey);
-    setShowingCached(Boolean(latest));
     load();
     const timer = admin || user.readOnlyPreview ? null : window.setInterval(() => {
       if (!document.hidden) void load();
     }, 15 * 60 * 1000);
     return () => { request.current?.abort(); window.clearInterval(timer); };
-  }, [range[0].valueOf(), range[1].valueOf()]);
+  }, [rangeKey]);
   return <Space direction="vertical" size={16} className="page-stack report-dashboard">
     <div className="page-heading"><div><Title level={2}>经营总览</Title><Text type="secondary">收入、流量质量与渠道结算一屏掌握</Text>{showingCached && <Tag color="gold" style={{marginLeft:10}}>{loading ? '已显示缓存，正在更新' : '已显示缓存数据'}</Tag>}</div><Space wrap><ReportDateFilter value={range} onChange={setRange}/><Button icon={<ReloadOutlined />} loading={loading} onClick={() => { load(true); setHighlightRefresh(value => value + 1); }}>刷新</Button></Space></div>
     <Text type="secondary">所选区间：{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')}</Text>
     <MetricCards summary={currentData?.summary} admin={admin} />
     {admin && <Text type="secondary">对账链路：原始流水 → 上游应结算 → 平台留存（上游应结算减渠道结算）→ 渠道结算。结算金额按配置计算，不代表实际到账。</Text>}
     <DashboardTopLinks user={user} refreshKey={highlightRefresh}/>
-    <PageErrorBoundary><DashboardCharts data={currentData} admin={admin}/></PageErrorBoundary>
+    <PageErrorBoundary><DashboardCharts data={currentData} admin={admin} start={start} end={end}/></PageErrorBoundary>
   </Space>;
 }
 

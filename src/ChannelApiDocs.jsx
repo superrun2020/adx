@@ -47,7 +47,7 @@ const metrics = [
 const examples = {
   reports: { params: 'dimensions=date,url,ad_unit&metrics=revenue,match_rate', row: { date: '2026-11-24', url: 'news.example.com', ad_unit: 'news.example.com-banner1', revenue: 76.5, match_rate: 75 } },
   summary: { params: 'metrics=revenue,requests', row: { revenue: 76.5, requests: 1000 } },
-  bills: { params: 'month=2026-10', row: { bill_id: 1, month: '2026-10', network_code: '123456', account_name: 'Example', currency: 'IDR', settlement_date: '2026-10-31', fx_date: '2026-10-30', fx_rate: '18148', domain: 'news.example.com', share_percent: '90', payout: '1388322', payout_usd: '76.5' } },
+  bills: { params: 'month=2026-10', row: { currency: 'IDR', fx_date: '2026-10-30', fx_rate: '18148', domain: 'news.example.com', payout: '1388322', payout_usd: '76.5' } },
   domains: { params: 'page=1&page_size=50', row: { domain: 'news.example.com' } },
   revenue: { params: 'metrics=revenue&page_size=50', row: { date: '2026-11-24', hour: 10, url: 'news.example.com', country: 'US', account: 'example', ad_unit: 'banner1', ad_unit_id: '100', revenue: 76.5 } },
 };
@@ -83,7 +83,7 @@ export default function ChannelApiDocs() {
   const resultText = {
     reports: tr('data 每行是一个分组。summary 汇总所有符合条件的分组，跨全部分页。', 'Each data row is a group. summary totals all matching groups across pages.'),
     summary: tr('读取 summary.revenue 获取整个区间的预估收入。data 第一行提供所选指标。', 'Read summary.revenue for estimated earnings over the full interval. The first data row contains the selected metrics.'),
-    bills: tr('payout 是账单币种的应结金额，payout_usd 是对应的美元金额。自动账单的 fx_rate 是 1 美元兑多少印尼盾，fx_date 是 ECB 参考价日期，settlement_date 是账单基准日。summary.by_currency 按币种合计，summary.payout_usd 是美元合计。金额和比例以字符串返回。', 'payout is the amount due in the bill currency and payout_usd is its USD equivalent. For automatic bills, fx_rate is IDR per USD, fx_date is the ECB quote date, and settlement_date is the bill reference date. summary.by_currency gives currency totals and summary.payout_usd gives the USD total. Amounts and rates are strings.'),
+    bills: tr('payout 是账单币种的域名结算收入，payout_usd 是美元等值。fx_rate 是 1 美元兑多少账单币种，fx_date 是自动账单的 ECB 汇率日期。summary.by_currency 按币种合计，summary.payout_usd 是美元合计。金额和汇率以字符串返回。', 'payout is domain earnings in the bill currency and payout_usd is its USD equivalent. fx_rate is the bill currency per USD. fx_date is the ECB quote date for automatic bills. summary.by_currency gives currency totals and summary.payout_usd gives the USD total. Amounts and exchange rates are strings.'),
     domains: tr('读取 data[].domain。结果按域名排序并去重，已明确分配的网站即使区间内没有流量也会列出。', 'Read data[].domain. Results are distinct and sorted by domain. Explicitly assigned sites appear even with no traffic in the interval.'),
     revenue: tr('省略 dimensions 时逐条返回明细，收入仍按渠道分成计算。指定 dimensions 后按所选字段分组。', 'Omit dimensions to return individual records with channel-settled revenue. Supply dimensions to group by the selected fields.'),
   };
