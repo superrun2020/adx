@@ -53,7 +53,10 @@
 .report-filter-date>.ant-space{width:100%;flex-wrap:nowrap}
 .report-filter-date>.ant-space>.ant-space-item:last-child{flex:1;min-width:0}
 .report-filter-date .ant-picker{width:100%}
-.report-choice-row{display:grid;grid-template-columns:42px minmax(0,1fr);gap:14px;padding:16px 0;border-top:1px solid #e9eaec;align-items:start}
+.report-date-preset{width:145px}
+:lang(en) .report-date-preset{width:160px}
+:lang(en) .report-query-card{--report-choice-label-width:76px}
+.report-choice-row{display:grid;grid-template-columns:var(--report-choice-label-width,42px) minmax(0,1fr);gap:14px;padding:16px 0;border-top:1px solid #e9eaec;align-items:start}
 .report-query-grid+.report-choice-row{margin-top:18px}
 .report-choice-label{color:#4b5563;font-size:12px;font-weight:600;line-height:22px}
 .report-choice-row .ant-checkbox-group{display:flex;flex-wrap:wrap;gap:9px 18px}

@@ -5,7 +5,7 @@ import { reportDateOptions, reportPresetRange, selectedReportPreset } from './re
 export default function ReportDateFilter({ value, onChange, allowAll = false }) {
   const options = allowAll ? [{ value: 'all', label: '全部日期' }, ...reportDateOptions] : reportDateOptions;
   return <Space wrap size={8}>
-    <Select aria-label="快捷日期" style={{ width: 145 }} value={selectedReportPreset(value)} options={options}
+    <Select aria-label="快捷日期" className="report-date-preset" value={selectedReportPreset(value)} options={options}
       onChange={preset => {
         if (preset === 'all') onChange(null);
         else if (preset !== 'custom') onChange(reportPresetRange(preset));
