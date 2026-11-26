@@ -12,7 +12,7 @@ import (
 
 const mysqlBackend = true
 const noCaseSQL = " COLLATE utf8mb4_0900_as_ci"
-const cacheVersionQuery = "SELECT revision FROM adx_storage_state WHERE id=1"
+const cacheVersionQuery = "SELECT revision FROM adx_storage_state WHERE id=2"
 
 func openPlatformDatabase(root string) (*sql.DB, error) {
 	password := os.Getenv("ADX_MYSQL_PASSWORD")

@@ -77,6 +77,45 @@ func TestMySQLReportCacheCancellation(t *testing.T) {
 	}
 }
 
+func TestMySQLReportCacheLockIsolation(t *testing.T) {
+	if os.Getenv("ADX_MYSQL_VERIFY") != "true" {
+		t.Skip("requires isolated migration database")
+	}
+	db, err := openPlatformDatabase("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	writer, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if err = lockUnitDays(context.Background(), writer); err != nil {
+		t.Fatal(err)
+	}
+	config, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Rollback()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var before, after int64
+	if err = config.QueryRowContext(ctx, cacheVersionQuery).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = config.ExecContext(ctx, "UPDATE channels SET name=name WHERE id=(SELECT id FROM (SELECT MIN(id) id FROM channels) chosen)"); err != nil {
+		t.Fatalf("configuration trigger blocked on fact-write lock: %v", err)
+	}
+	if err = config.QueryRowContext(ctx, cacheVersionQuery).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatal("configuration change did not invalidate report cache")
+	}
+}
+
 // Run against an isolated imported database with both worker types disabled.
 func TestMySQLRuntime(t *testing.T) {
 	if os.Getenv("ADX_MYSQL_VERIFY") != "true" {

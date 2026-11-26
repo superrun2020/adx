@@ -33,7 +33,7 @@ func refreshUnitDays(ctx context.Context, tx *sql.Tx, start, end string) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE adx_storage_state SET revision=revision+1 WHERE id=1")
+	_, err = tx.ExecContext(ctx, "UPDATE adx_storage_state SET revision=revision+1 WHERE id=2")
 	return err
 }
 

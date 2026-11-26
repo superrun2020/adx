@@ -64,7 +64,7 @@ func (cache *responseCache) close() {
 }
 func (a *app) invalidateReportCache() {
 	if mysqlBackend {
-		if _, err := a.db.Exec("UPDATE adx_storage_state SET revision=revision+1 WHERE id=1"); err != nil {
+		if _, err := a.db.Exec("UPDATE adx_storage_state SET revision=revision+1 WHERE id=2"); err != nil {
 			log.Printf("report_cache_revision_failed: %v", err)
 		}
 	}

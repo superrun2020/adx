@@ -11,6 +11,8 @@ cursor.execute("SHOW COLUMNS FROM adx_storage_state LIKE 'revision'")
 if cursor.fetchone() is None:
     cursor.execute("ALTER TABLE adx_storage_state ADD COLUMN revision BIGINT UNSIGNED NOT NULL DEFAULT 0")
 
+cursor.execute("INSERT IGNORE INTO adx_storage_state(id,revision) VALUES(2,0)")
+
 tables = (
     "channels", "upstream_accounts", "upstream_share_versions",
     "channel_share_versions", "channel_share_rules", "channel_domain_share_rules",
@@ -21,11 +23,12 @@ for table in tables:
     for event in ("INSERT", "UPDATE", "DELETE"):
         trigger = f"adx_report_cache_{table}_{event.lower()}"
         cursor.execute(f"SELECT 1 FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND trigger_name=%s", (trigger,))
-        if cursor.fetchone():
-            continue
+        exists = cursor.fetchone()
+        if exists:
+            cursor.execute(f"DROP TRIGGER {trigger}")
         cursor.execute(
             f"CREATE TRIGGER {trigger} AFTER {event} ON {table} FOR EACH ROW "
-            "UPDATE adx_storage_state SET revision=revision+1 WHERE id=1"
+            "UPDATE adx_storage_state SET revision=revision+1 WHERE id=2"
         )
 
 for table, event, condition in (
@@ -34,10 +37,11 @@ for table, event, condition in (
 ):
     trigger = f"adx_report_cache_{table}_{event.lower()}"
     cursor.execute("SELECT 1 FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND trigger_name=%s", (trigger,))
-    if cursor.fetchone():
-        continue
+    exists = cursor.fetchone()
+    if exists:
+        cursor.execute(f"DROP TRIGGER {trigger}")
     cursor.execute(
         f"CREATE TRIGGER {trigger} AFTER {event} ON {table} FOR EACH ROW BEGIN "
-        f"IF {condition} THEN UPDATE adx_storage_state SET revision=revision+1 WHERE id=1; END IF; END"
+        f"IF {condition} THEN UPDATE adx_storage_state SET revision=revision+1 WHERE id=2; END IF; END"
     )
 print("ADX_REPORT_CACHE_REVISION_READY")

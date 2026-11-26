@@ -43,7 +43,7 @@ try:
     assert expected[0] == actual[0]
     assert abs(float(expected[1])-float(actual[1])) < .000001
     assert expected[2:] == actual[2:]
-    cursor.execute("UPDATE adx_storage_state SET revision=revision+1 WHERE id=1")
+    cursor.execute("UPDATE adx_storage_state SET revision=revision+1 WHERE id=2")
     db.commit()
     print("ADX_REPORT_DAILY_READY", "facts", expected[0], "groups", grouped, "seconds", round(time.monotonic()-started,2), flush=True)
 except BaseException:
