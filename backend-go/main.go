@@ -177,6 +177,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/public/channel/reports/by-country", a.channelReportBy("country"))
 	mux.HandleFunc("GET /api/public/channel/summary", a.publicChannelSummary)
 	mux.HandleFunc("GET /api/public/channel/domains", a.publicChannelDomains)
+	mux.HandleFunc("GET /api/public/channel/bills", a.publicChannelBills)
 	mux.HandleFunc("GET /api/admin/gam-accounts", a.auth("admin", a.gamAccounts))
 	mux.HandleFunc("POST /api/admin/gam-accounts", a.auth("admin", gamRoute(a.createGamAccount)))
 	mux.HandleFunc("PUT /api/admin/gam-accounts/{id}", a.auth("admin", gamRoute(a.updateGamAccount)))

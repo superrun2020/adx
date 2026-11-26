@@ -27,7 +27,7 @@ func TestMonthlyBillFigures(t *testing.T) {
 func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	a := testApp(t)
 	for _, stmt := range []string{
-		"INSERT INTO channels(id,name,email,share_percent) VALUES(7,'A','a@example.test',70),(8,'B','b@example.test',90)",
+		"INSERT INTO channels(id,name,email,share_percent,api_secret_hash) VALUES(7,'A','a@example.test',70,NULL),(8,'B','b@example.test',90,'" + sha256Hex("bill-key") + "')",
 		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,status,created_by) VALUES(1,'One','123456','cipher','active','test')",
 		"INSERT INTO link_metadata(network_code,domain,updated_by) VALUES('123456','one.example.com','test'),('123456','two.example.com','test')",
 	} {
@@ -57,9 +57,32 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	}
 	call("POST", admin, 200)
 	call("POST", admin, 409)
-	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"30.6"`) || !strings.Contains(body, "two.example.com") || strings.Contains(body, "one.example.com") || strings.Contains(body, `"upstream"`) || !strings.Contains(body,`"byCurrency":{"USD":"30.6"}`) || !strings.Contains(body,`"siteUpstream":"34"`) {
+	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"30.6"`) || !strings.Contains(body, "two.example.com") || strings.Contains(body, "one.example.com") || strings.Contains(body, `"upstream"`) || !strings.Contains(body, `"byCurrency":{"USD":"30.6"}`) || !strings.Contains(body, `"siteUpstream":"34"`) {
 		t.Fatal(body)
 	}
+	public := func(query, key string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/public/channel/bills?"+query, nil)
+		req.Host = "adxpub.geekforest.ai"
+		req.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		a.routes().ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("bill API got %d: %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if body := public("month=2026-10", "bill-key", 200); !strings.Contains(body, `"payout":"30.6"`) ||
+		!strings.Contains(body, `"by_currency":{"USD":"30.6"}`) || strings.Contains(body, "one.example.com") ||
+		strings.Contains(body, `"gross"`) || strings.Contains(body, `"upstream"`) {
+		t.Fatal(body)
+	}
+	if body := public("month=2026-09", "bill-key", 200); !strings.Contains(body, `"data":[]`) {
+		t.Fatal(body)
+	}
+	public("month=2026-10&channel_id=7", "bill-key", 403)
+	public("month=2026-10", "missing", 401)
+	public("month=2026-99", "bill-key", 400)
 	if body := call("GET", admin, 200); !strings.Contains(body, `"retainedUsd":"18.7"`) || !strings.Contains(body, `"settlementDate":"2026-11-20"`) {
 		t.Fatal(body)
 	}
@@ -71,6 +94,9 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	call("PUT", admin, 200)
 	call("PUT", admin, 409)
 	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"25.5"`) {
+		t.Fatal(body)
+	}
+	if body := public("month=2026-10", "bill-key", 200); !strings.Contains(body, `"payout_usd":"25.5"`) {
 		t.Fatal(body)
 	}
 }

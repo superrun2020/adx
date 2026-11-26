@@ -40,8 +40,14 @@
   .api-docs-code-header>.ant-space{width:100%;justify-content:flex-start;flex-wrap:wrap}
 }
 .channel-doc{max-width:1120px;color:#283b51}
-.channel-doc header p,.channel-doc section p{line-height:1.7;margin:8px 0}
-.channel-doc nav{display:flex;flex-wrap:wrap;gap:10px 24px;margin:14px 0}
+.channel-doc p{line-height:1.7;margin:8px 0}
+.channel-doc-base{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;background:#f0f5fc;border-radius:8px;padding:12px 16px}
+.channel-doc-base>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+.channel-doc-base code{color:#184a83;overflow-wrap:anywhere}
+.channel-doc-index{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 20px}
+.channel-doc-index a{display:grid;gap:3px;align-content:start;padding:9px 10px;border-radius:6px}
+.channel-doc-index a:hover,.channel-doc-index a:focus-visible{background:#f0f5fc}
+.channel-doc-index span{color:#53657c;font-size:13px}
 .channel-doc section{scroll-margin-top:70px;margin-bottom:16px}
 .channel-doc .channel-doc-path{overflow-wrap:anywhere;color:#214d79}
 .channel-doc-path b{margin-right:6px;color:#13654e}
