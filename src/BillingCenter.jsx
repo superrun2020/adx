@@ -28,6 +28,7 @@ function BillDetailTable({ items, loading, publisher = false, month }) {
     siteUpstream: row => usdEquivalent(row.siteUpstream, row),
     sharePercent: row => Number(row.sharePercent),
     payout: row => Number(row.payoutUsd),
+    platformProfit: row => usdEquivalent(row.platformProfit, row),
     fxRate: row => Number(row.fxRate),
   };
   const sorted = [...items].sort((a, b) => {
@@ -53,7 +54,10 @@ function BillDetailTable({ items, loading, publisher = false, month }) {
       sortable('渠道比例', 'sharePercent', value => `${Number(value)}%`, 110),
     ] : []),
     sortable(publisher ? '域名结算收入' : '渠道应付', 'payout', (value,row) => moneyCell(value,row,row.payoutUsd)),
-    ...(!publisher ? [{ title:'账单基准日', dataIndex:'settlementDate', width:110 }] : []),
+    ...(!publisher ? [
+      sortable('平台利润', 'platformProfit', (value,row) => moneyCell(value,row)),
+      { title:'账单基准日', dataIndex:'settlementDate', width:110 },
+    ] : []),
     sortable('折算汇率', 'fxRate', (value,row) => <>{publisher ? `1 USD = ${value} ${row.currency}` : value}{row.fxDate && <><br/><Text type="secondary">ECB · {row.fxDate}</Text></>}</>, 118),
   ];
   return <Card title="域名结算明细" extra={<Text type="secondary">金额按美元等值排序</Text>}>
@@ -114,20 +118,27 @@ function AdminBillView() {
     { title:'上游应结算', dataIndex:'upstream', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.upstreamUsd)}</> },
     { title:'上游结算比例', dataIndex:'upstreamPercent', align:'right', render:v=>`${Number(v||0)}%` },
     { title:'渠道应付', dataIndex:'links', align:'right', render:links=>usd((links||[]).reduce((total,row)=>total+Number(row.payoutUsd||0),0)) },
-    { title:'平台留存', dataIndex:'retainedUsd', align:'right', render:usd },
+    { title:'平台利润', dataIndex:'retainedUsd', align:'right', render:usd },
     { title:'账单基准日 / 汇率', render:(_,row)=><Space direction="vertical" size={0}><Text>{row.settlementDate}</Text><Text type="secondary">1 USD = {row.fxRate} {row.currency}</Text>{row.fxDate && <Text type="secondary">ECB · {row.fxDate}</Text>}</Space> },
     { title:'域名数', dataIndex:'links', align:'right', render:links=>new Set((links||[]).map(link=>link.domain)).size },
   ];
   const channelPayoutTotal = bills.reduce((sum,bill)=>sum+(bill.links||[]).reduce((part,link)=>part+Number(link.payoutUsd||0),0),0);
   const upstreamTotal = bills.reduce((sum,bill)=>sum+Number(bill.upstreamUsd||0),0);
+  const platformProfitTotal = bills.reduce((sum,bill)=>sum+Number(bill.retainedUsd||0),0);
   const details = bills.flatMap(bill => (bill.links || []).map(link => ({
     ...link, billId:bill.id, currency:bill.currency, fxRate:bill.fxRate, fxDate:bill.fxDate,
     gamAccountName:bill.gamAccountName, networkCode:bill.networkCode, settlementDate:bill.settlementDate,
     siteGross:link.gross, siteUpstream:link.upstream,
+    platformProfit:Number(link.upstream) - Number(link.payout),
   })));
   return <Space direction="vertical" size={16} className="page-stack">
     <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></Space></div>
-    <Row gutter={[16,16]}><Col xs={24} md={8}><Card><Statistic title="上游应结算合计（USD）" prefix="$" value={upstreamTotal} precision={2}/></Card></Col><Col xs={24} md={8}><Card><Statistic title="渠道应付合计（USD）" value={channelPayoutTotal} precision={2} prefix="$"/></Card></Col><Col xs={24} md={8}><Card><Statistic title="GAM 账户账单数" value={bills.length}/></Card></Col></Row>
+    <Row gutter={[16,16]}>
+      <Col xs={24} md={12} xl={6}><Card><Statistic title="上游应结算合计（USD）" prefix="$" value={upstreamTotal} precision={2}/></Card></Col>
+      <Col xs={24} md={12} xl={6}><Card><Statistic title="渠道应付合计（USD）" prefix="$" value={channelPayoutTotal} precision={2}/></Card></Col>
+      <Col xs={24} md={12} xl={6}><Card><Statistic title="平台利润合计（USD）" prefix="$" value={platformProfitTotal} precision={2}/></Card></Col>
+      <Col xs={24} md={12} xl={6}><Card><Statistic title="GAM 账户账单数" value={bills.length}/></Card></Col>
+    </Row>
     <Alert showIcon type="info" message="月末满两天后自动读取 GAM 整月收入，按每个数据日生效的规则分成。印尼盾按月末最新 ECB 参考汇率折算。实际到账以付款记录为准。"/>
     <BillDetailTable items={details} loading={loading} month={month}/>
     <Card title="GAM 账户结算汇总"><Table className="bill-table" rowKey="id" loading={loading} dataSource={bills} columns={columns} pagination={{pageSize:20,showSizeChanger:true}} locale={{emptyText:<Empty description="该月份暂无已生成账单"/>}}/></Card>

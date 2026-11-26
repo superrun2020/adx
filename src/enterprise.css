@@ -706,6 +706,22 @@ body {
 .bill-table .ant-table-cell {
   font-variant-numeric: tabular-nums;
 }
+@media (max-width: 700px) {
+  .bill-table .ant-table-thead > tr > th,
+  .bill-table .ant-table-tbody > tr > td {
+    padding-inline: 2px !important;
+  }
+  .bill-table .numeric-sort-column .numeric-sort-header {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    padding-inline-end: 0;
+  }
+  .bill-table .numeric-sort-column .numeric-sort-actions {
+    position: static;
+    transform: none;
+  }
+}
 @media(max-width:1250px) {
   .report-explorer { --report-cell-end: 2px; }
 }
