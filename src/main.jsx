@@ -169,21 +169,21 @@ function DashboardTopLinks({ user, refreshKey }) {
   </Space>;
 }
 
-function MatchBreakdown({ summary, formatCount, formatPercent }) {
+function CoverageBreakdown({ summary, formatCount, formatPercent }) {
   const requests = Number(summary?.requests);
   const matched = Number(summary?.matched);
   if (!(requests > 0) || !Number.isFinite(matched) || matched < 0 || matched > requests) {
-    return <div className="revenue-empty">所选区间暂无请求构成数据</div>;
+    return <div className="revenue-empty">所选区间暂无覆盖率数据</div>;
   }
 
   const share = matched / requests;
   return <div className="dashboard-breakdown" data-chart-type="donut">
     <div className="dashboard-donut" style={{'--match-share': formatPercent(share)}} aria-hidden="true">
-      <div className="dashboard-donut-center"><strong>{formatPercent(share)}</strong><span>匹配率</span></div>
+      <div className="dashboard-donut-center"><strong>{formatPercent(share)}</strong><span>覆盖率</span></div>
     </div>
     <dl className="dashboard-breakdown-legend">
-      <div><dt><i className="dashboard-dot" aria-hidden="true"/>已匹配请求</dt><dd>{formatCount(matched)} <span>{formatPercent(share)}</span></dd></div>
-      <div><dt><i className="dashboard-dot is-unmatched" aria-hidden="true"/>未匹配请求</dt><dd>{formatCount(requests - matched)} <span>{formatPercent(1 - share)}</span></dd></div>
+      <div><dt><i className="dashboard-dot" aria-hidden="true"/>已覆盖请求</dt><dd>{formatCount(matched)} <span>{formatPercent(share)}</span></dd></div>
+      <div><dt><i className="dashboard-dot is-unmatched" aria-hidden="true"/>未覆盖请求</dt><dd>{formatCount(requests - matched)} <span>{formatPercent(1 - share)}</span></dd></div>
       <div><dt>总请求量</dt><dd>{formatCount(requests)}</dd></div>
     </dl>
   </div>;
@@ -216,8 +216,8 @@ function DashboardCharts({ data, admin }) {
         <div className="chart"><RevenueChart data={data?.trend} type="bar" metric={selectedMetric.value} formatMoney={selectedMetric.format}
           label={selectedMetric.value === 'revenue' ? revenueLabel : selectedMetric.label} color="#358c9d"/></div>
       </Card></Col>
-      <Col xs={24} xl={11}><Card title="请求匹配分布">
-        <div className="chart"><MatchBreakdown summary={data?.summary} formatCount={formatCount} formatPercent={formatPercent}/></div>
+      <Col xs={24} xl={11}><Card title="广告覆盖率">
+        <div className="chart"><CoverageBreakdown summary={data?.summary} formatCount={formatCount} formatPercent={formatPercent}/></div>
       </Card></Col>
     </Row>
     <div className="dashboard-chart-notes">
