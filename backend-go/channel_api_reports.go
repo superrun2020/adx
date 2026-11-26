@@ -279,6 +279,15 @@ func (a *app) publicChannelRevenue(w http.ResponseWriter, r *http.Request) {
 func (a *app) publicChannelReports(w http.ResponseWriter, r *http.Request) {
 	a.serveChannelAPI(w, r, "reports")
 }
+
+func (a *app) channelReportBy(dimensions string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		q.Set("dimensions", dimensions)
+		r.URL.RawQuery = q.Encode()
+		a.publicChannelReports(w, r)
+	}
+}
 func (a *app) publicChannelSummary(w http.ResponseWriter, r *http.Request) {
 	a.serveChannelAPI(w, r, "summary")
 }

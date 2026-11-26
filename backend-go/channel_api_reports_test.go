@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 )
@@ -47,6 +48,23 @@ func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 	row := data[0].(map[string]any)
 	if row["revenue"] != 114.75 || row["match_rate"] != 70.0 || row["click_rate"] != 5.0 {
 		t.Fatalf("incorrect settlement or weighted rates: %+v", row)
+	}
+	for _, preset := range []struct{ path, dimensions string }{
+		{"by-domain", "url"}, {"by-date", "date"}, {"by-hour", "date,hour"},
+		{"by-account", "account"}, {"by-country", "country"},
+	} {
+		path := "/api/public/channel/reports/" + preset.path
+		filter := "&domains=example.test&include_subdomains=true&source=rest"
+		got := get(path+dates+filter, "key-one", 200)
+		want := get("/api/public/channel/reports"+dates+filter+"&dimensions="+preset.dimensions, "key-one", 200)
+		if !reflect.DeepEqual(got["data"], want["data"]) || !reflect.DeepEqual(got["summary"], want["summary"]) {
+			t.Fatalf("%s differs from the grouped report: %+v", path, got)
+		}
+		if got["summary"].(map[string]any)["revenue"] != 114.75 {
+			t.Fatalf("%s returned incorrect settlement or scope: %+v", path, got)
+		}
+		get(path+dates+"&channel_id=2", "key-one", 403)
+		get(path+dates, "", 401)
 	}
 	detail := get("/api/public/channel/reports"+dates+"&dimensions=date,hour,domain,country,account,ad_unit,ad_unit_id,channel,advertiser,bd&country=US&metrics=revenue,requests&sort_by=requests&sort_order=asc", "key-one", 200)
 	rows := detail["data"].([]any)
