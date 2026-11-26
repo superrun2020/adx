@@ -39,3 +39,14 @@
   .api-docs-field-list{grid-template-columns:1fr}
   .api-docs-code-header>.ant-space{width:100%;justify-content:flex-start;flex-wrap:wrap}
 }
+.channel-doc{max-width:1120px;color:#283b51}
+.channel-doc header p,.channel-doc section p{line-height:1.7;margin:8px 0}
+.channel-doc nav{display:flex;flex-wrap:wrap;gap:10px 24px;margin:14px 0}
+.channel-doc section{scroll-margin-top:70px;margin-bottom:16px}
+.channel-doc .channel-doc-path{overflow-wrap:anywhere;color:#214d79}
+.channel-doc-path b{margin-right:6px;color:#13654e}
+.channel-doc details{margin:12px 0}
+.channel-doc summary{cursor:pointer;color:#245488}
+.channel-doc .api-docs-code-header{margin-top:16px}
+.channel-doc-fields{display:grid;grid-template-columns:minmax(100px,0.32fr) 1fr;margin:12px 0}
+.channel-doc-fields dt,.channel-doc-fields dd{padding:7px 4px;margin:0;border-bottom:1px solid #e6ebf1;overflow-wrap:anywhere}
