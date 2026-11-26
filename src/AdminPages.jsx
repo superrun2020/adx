@@ -5,7 +5,7 @@ import {
   Tabs, Tag, Typography, message
 } from 'antd';
 import {
-  ApiOutlined, BarChartOutlined, CopyOutlined, DashboardOutlined, DollarOutlined, FileProtectOutlined, KeyOutlined,
+  ApiOutlined, BarChartOutlined, CopyOutlined, DashboardOutlined, DollarOutlined, EllipsisOutlined, FileProtectOutlined, KeyOutlined,
   LinkOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, SafetyOutlined, SyncOutlined, TeamOutlined,
   UploadOutlined, UserSwitchOutlined
 } from '@ant-design/icons';
@@ -475,18 +475,28 @@ function Channels({ user }) {
     });
   };
   const rotateSecret=async r=>{const {secret}=await api(`/api/admin/channels/${r.id}/api-secret`,{method:'POST'});Modal.info({title:'新的渠道 API 密钥',width:620,content:<><Alert type="warning" showIcon message="密钥已同步至渠道后台「我的 API Key」。请通过安全方式交付，并妥善保存"/><Input.TextArea value={secret} readOnly autoSize style={{marginTop:16}}/></>});load()};
-  const showDomainList=row=>setDomainModalChannel(row);
-  const domainColumn={title:<Space size={4}>真实 GAM 域名<Button type="text" size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains()}/></Space>,width:290,
+  const domainColumn={title:"真实 GAM 域名",width:265,className:'channel-list-sites',
     render:(_,row)=>{const domains=domainsByChannel.get(row.id)||[];
-      if(!domains.length)return <Text type="secondary">{domainBusy?'读取 GAM 域名中…':domainIssues.length?'读取不完整，请刷新':'暂无对应 GAM 域名'}</Text>;
+      if(!domains.length)return <><span className="inventory-cell-label">真实 GAM 域名</span><Text type="secondary">{domainBusy?'读取 GAM 域名中…':domainIssues.length?'读取不完整，请刷新':'暂无对应 GAM 域名'}</Text></>;
       const names=[...new Set(domains.map(item=>item.domain))];
-      return <Space wrap size={4}>{names.slice(0,2).map(name=><Tag key={name}>{name}</Tag>)}<Button type="link" size="small" onClick={()=>showDomainList(row)}>查看全部（{domains.length}）</Button>{domainBusy&&<Text type="secondary">更新中…</Text>}{domainIssues.length>0&&<Text type="warning">部分未更新</Text>}</Space>;
+      return <div className="channel-site-stack">
+        <span className="inventory-cell-label">真实 GAM 域名</span>
+        {names.slice(0,2).map(name=><span className="channel-site-name" key={name}>{name}</span>)}
+        <button className="channel-sites-link" type="button" onClick={()=>setDomainModalChannel(row)}><span>查看域名</span> <span>({domains.length})</span></button>
+      </div>;
     }};
   const accountNames=new Map(gamAccounts.map(account=>[Number(account.id),account.name]));
   const ownerNames=new Map(items.map(row=>[Number(row.id),row.name]));
   const accountOptions=gamAccounts.map(account=>({value:Number(account.id),label:account.name+' · Network '+account.networkCode+(account.channelId?' · 当前 '+(ownerNames.get(Number(account.channelId))||'其他渠道'):''),disabled:account.status!=='active'||!Number(account.enabled)||!Number(account.reportConfigured)||Boolean(editing&&Number(account.channelId)===Number(editing.id))}));
-  const accountColumn={title:'关联 GAM 账号',width:270,render:(_,row)=>{const ids=accountIdsFor(row);return ids.length?<Space wrap size={4}>{ids.map(id=><Tag key={id}>{accountNames.get(id)||('账号 '+id)}</Tag>)}</Space>:<Text type="secondary">未关联</Text>}};
+  const accountColumn={title:'关联 GAM 账号',width:205,className:'channel-list-account',render:(_,row)=>{
+    const ids=accountIdsFor(row);
+    return <div className="channel-site-stack"><span className="inventory-cell-label">关联 GAM 账号</span>
+      {ids.length ? ids.map(id=><span className="channel-site-name" key={id}>{accountNames.get(id)||('账号 '+id)}</span>) : <Text type="secondary">未关联</Text>}
+    </div>;
+  }};
+  const previewAction = (userId, pending = false) => userId > 0 ? [{key:'preview',label:<a href={previewPagePath(pending ? '/my-contract' : '/', userId)} target="_blank" rel="noopener noreferrer">只读预览</a>}] : [];
   const channelMore = row => [
+    ...(row.status==='active' ? previewAction(row.userId) : []),
     ...(!row.internalOnly ? [
       {key:'password',label:'重置密码',onClick:()=>resetPassword(row)},
       {key:'api',label:'轮换 API 密钥',onClick:()=>rotateSecret(row)},
@@ -494,26 +504,42 @@ function Channels({ user }) {
     ] : []),
     {key:'delete',label:'删除渠道',danger:true,onClick:()=>deleteChannel(row)}
   ];
-  const previewButton = (userId, pending = false) => userId > 0 &&
-    <Button size="small" type="text" href={previewPagePath(pending ? '/my-contract' : '/', userId)} target="_blank" rel="noopener noreferrer">只读预览</Button>;
+  const moreActions = actions => actions.length > 0 && <Dropdown trigger={['click']} menu={{items:actions}}>
+    <Button size="small" icon={<EllipsisOutlined/>} title="更多操作" aria-label="更多操作"/>
+  </Dropdown>;
   const channelIdentity = row => <div className="table-identity"><strong>{row.name||row.companyName}</strong>
     <span className="table-contact" title={row.email}>{row.email||'仅内部管理'}</span></div>;
   const columns=[
-    {title:'渠道 / 联系方式',key:'identity',width:260,render:(_,row)=>channelIdentity(row)},
-    {...accountColumn,width:210},
-    {...domainColumn,width:240},
-    {title:'分成',dataIndex:'sharePercent',width:90,align:'right',render:value=>value+'%'},
-    {title:'状态',width:120,render:(_,row)=><Space direction="vertical" size={4}>
+    {title:'渠道 / 联系方式',key:'identity',width:250,className:'inventory-identity-cell',render:(_,row)=>channelIdentity(row)},
+    accountColumn,
+    domainColumn,
+    {title:'分成',dataIndex:'sharePercent',width:100,align:'right',render:value=><><span className="inventory-cell-label">分成</span>{value}%</>},
+    {title:'状态',width:130,render:(_,row)=><div className="inventory-status">
       <Tag color={row.status==='active'?'green':'default'}>{row.status==='active'?'启用':'停用'}</Tag>
       {!row.internalOnly&&<Text type="secondary">{row.apiConfigured?'API 已配置':'API 未生成'}</Text>}
-    </Space>},
-    {title:'操作',width:210,render:(_,row)=><Space className="table-actions" size={4} wrap>
-      <Button size="small" type="text" onClick={()=>show(row)}>编辑</Button>
-      <Button size="small" disabled={row.status!=='active'} onClick={()=>openAssignment(row)}>分配链接</Button>
-      {row.status==='active' && previewButton(row.userId)}
-      <Dropdown trigger={['click']} menu={{items:channelMore(row)}}><Button size="small" type="text" aria-label={row.name+' · 更多操作'}>更多</Button></Dropdown>
-    </Space>}
+    </div>},
+    {title:'操作',width:200,className:'inventory-actions-cell',render:(_,row)=><div className="inventory-row-actions">
+      <Button size="small" onClick={()=>show(row)}>编辑</Button>
+      <Button size="small" type="text" disabled={row.status!=='active'} onClick={()=>openAssignment(row)}>分配链接</Button>
+      {moreActions(channelMore(row))}
+    </div>}
   ];
+  const registrationActions = row => {
+    const pending = row.status==='registered' || row.status==='signed';
+    const channel = {id:Number(row.channelId),name:row.channelName||row.companyName,email:row.email};
+    const actions = pending || row.status==='approved' && row.channelId ? previewAction(row.userId, pending) : [];
+    if (pending) actions.push({key:'delete',label:'删除申请',danger:true,onClick:()=>deletePendingRegistration(row)});
+    if (row.status==='approved' && row.channelId) actions.push(
+      {key:'password',label:'重置密码',onClick:()=>resetPassword(channel)},
+      {type:'divider'},
+      {key:'delete',label:'删除渠道',danger:true,onClick:()=>deleteChannel(channel)}
+    );
+    return <div className="inventory-row-actions">
+      {row.status==='registered' ? <Text type="secondary">等待签署</Text> : <Button size="small" onClick={()=>setReviewingRegistration(row)}>{row.status==='signed'?'复核并签署':'查看合同'}</Button>}
+      {row.status==='approved' && row.channelId ? <Button size="small" type="text" onClick={()=>openAssignment(channel)}>分配链接</Button> : null}
+      {moreActions(actions)}
+    </div>;
+  };
   const channelForm = (<Form form={form} layout="vertical" onFinish={save}>
         <Form.Item name="name" label="渠道名称" rules={[{required:true}]}><Input/></Form.Item>
         <Form.Item name="gamAccountIds" label="关联 GAM 账号" extra="选中后，该账号的主域名、子域名、链接、广告单元和报表从生效日期起归当前渠道；原渠道历史数据保留。要转移账号，请在目标渠道选中它。"><Select mode="multiple" showSearch optionFilterProp="label" maxTagCount="responsive" placeholder="选择已接入的 Ad Manager 账号" options={accountOptions}/></Form.Item>
@@ -525,43 +551,39 @@ function Channels({ user }) {
         <Button type="primary" htmlType="submit">保存并读回</Button>
       </Form>);
   return <Space direction="vertical" size={16} className="page-stack channels-workspace">
-    <div className="page-heading"><div><Title level={2}>渠道管理</Title><Text type="secondary">创建渠道时选择 GAM 账号，自动关联该账号的域名、广告单元、报表和飞书汇报</Text></div><Space><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
-    <Card className="channel-review-card" title={<Space><FileProtectOutlined/>渠道注册与合同审核<Tag color="blue">待签约 {registrations.filter(row=>row.status==='registered').length}</Tag><Tag color="gold">待复核 {registrations.filter(row=>row.status==='signed').length}</Tag></Space>} extra={<Button icon={<ReloadOutlined/>} loading={registrationLoading} onClick={()=>void loadRegistrations()}>刷新申请</Button>}>
-      <Alert type="info" showIcon style={{marginBottom:16}} message="注册资料和合同状态与渠道后台同步；审核开通后，点击该行的“分配链接”选择对应网站。"/>
-      <Table rowKey="id" dataSource={registrations} loading={registrationLoading} pagination={{pageSize:8,showSizeChanger:false}} scroll={{x:1050}} columns={[
-        {title:'渠道主体 / 联系方式',key:'identity',width:300,render:(_,row)=><div className="table-identity">
-          <strong>{row.companyName}</strong><span>{row.contactName}</span><span className="table-contact" title={row.email}>{row.email}</span>
+    <div className="page-heading"><div><Title level={2}>渠道管理</Title><Text type="secondary">创建渠道时选择 GAM 账号，自动关联该账号的域名、广告单元、报表和飞书汇报</Text></div><Space wrap><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
+    <Card className="channel-directory-card" title="现有渠道" extra={<Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains()}>刷新 GAM 域名</Button>}>
+      {domainIssues.length > 0 && <Alert type="warning" showIcon message="部分 GAM 账号读取失败，结果可能不完整"/>}
+      <Table className="channel-directory-table inventory-mobile-table" size="small" rowKey="id" dataSource={items}
+        numericKeys={['sharePercent']} columns={columns} pagination={{pageSize:10,hideOnSinglePage:true}}/>
+    </Card>
+    <Card className="channel-review-card" title="渠道注册与合同审核" extra={<Button size="small" icon={<ReloadOutlined/>} loading={registrationLoading} onClick={()=>void loadRegistrations()}>刷新申请</Button>}>
+      <div className="channel-review-counts">
+        <Tag color="blue"><span>待签约</span> {registrations.filter(row=>row.status==='registered').length}</Tag>
+        <Tag color="gold"><span>待复核</span> {registrations.filter(row=>row.status==='signed').length}</Tag>
+      </div>
+      <Table className="channel-review-table inventory-mobile-table" size="small" rowKey="id" dataSource={registrations}
+        loading={registrationLoading} pagination={{pageSize:8,showSizeChanger:false,hideOnSinglePage:true}} columns={[
+        {title:'渠道主体 / 联系方式',key:'identity',width:280,className:'inventory-identity-cell',render:(_,row)=><div className="table-identity">
+          <strong>{row.companyName}</strong>{row.contactName && row.contactName !== row.companyName && <span>{row.contactName}</span>}
+          <span className="table-contact" title={row.email}>{row.email}</span>
+          {row.channelName && row.channelName !== row.companyName && <span>{row.channelName}</span>}
         </div>},
-        {title:'已分配网站',key:'sites',width:260,render:(_,row)=><div className="table-identity">
-          <span>{row.assignedDomains||'—'}</span>
-          <span>{row.channelName||'待开通渠道'}{Number(row.gamAccountCount)>0?' · '+row.gamAccountCount+' 个 GAM 账号':''}</span>
-        </div>},
-        {title:'申请时间（北京时间）',dataIndex:'createdAt',width:155,render:value=><span className="table-timestamp">{formatApplicationTime(value)}</span>},
-        {title:'状态',dataIndex:'status',width:110,render:value=><Tag color={value==='approved'?'green':value==='rejected'?'red':value==='registered'?'blue':'gold'}>{value==='approved'?'已开通':value==='rejected'?'已拒绝':value==='registered'?'待渠道签约':'待平台复核'}</Tag>},
-        {title:'操作',width:245,render:(_,row)=>row.status==='registered'?<Space className="table-actions" size={4} wrap>
-          <Text type="secondary">等待签署</Text>
-          {previewButton(row.userId, true)}
-          <Button size="small" type="text" danger onClick={()=>deletePendingRegistration(row)}>删除申请</Button>
-        </Space>:<Space className="table-actions" size={4} wrap>
-          <Button size="small" type="text" onClick={()=>setReviewingRegistration(row)}>{row.status==='signed'?'复核并签署':'查看合同'}</Button>
-          {row.status==='signed'&&<>
-            {previewButton(row.userId, true)}
-            <Button size="small" type="text" danger onClick={()=>deletePendingRegistration(row)}>删除申请</Button>
-          </>}
-          {row.status==='approved'&&row.channelId&&<>
-            {previewButton(row.userId)}
-            <Button size="small" onClick={()=>openAssignment({id:Number(row.channelId),name:row.channelName||row.companyName})}>分配链接</Button>
-            <Dropdown trigger={['click']} menu={{items:[
-              {key:'password',label:'重置密码',onClick:()=>resetPassword({id:Number(row.channelId),name:row.channelName||row.companyName,email:row.email})},
-              {type:'divider'},
-              {key:'delete',label:'删除渠道',danger:true,onClick:()=>deleteChannel({id:Number(row.channelId),name:row.channelName||row.companyName})}
-            ]}}><Button size="small" type="text">更多</Button></Dropdown>
-          </>}
-        </Space>}
-
+        {title:'已分配网站',key:'sites',width:300,render:(_,row)=>{
+          const domains = [...new Set((row.assignedDomains || '').split(',').map(name=>name.trim()).filter(Boolean))];
+          return <div className="channel-site-stack"><span className="inventory-cell-label">已分配网站</span>
+            {domains.slice(0,2).map(name=><span className="channel-site-name" key={name}>{name}</span>)}
+            {domains.length === 0 && <Text type="secondary">—</Text>}
+            {domains.length > 2 && <details className="channel-sites-details"><summary><span>其余域名</span> ({domains.length - 2})</summary>
+              {domains.slice(2).map(name=><span className="channel-site-name" key={name}>{name}</span>)}
+            </details>}
+          </div>;
+        }},
+        {title:'申请时间（北京时间）',dataIndex:'createdAt',width:168,render:value=><><span className="inventory-cell-label">申请时间（北京时间）</span><span className="table-timestamp">{formatApplicationTime(value)}</span></>},
+        {title:'状态',dataIndex:'status',width:130,render:value=><Tag color={value==='approved'?'green':value==='rejected'?'red':value==='registered'?'blue':'gold'}>{value==='approved'?'已开通':value==='rejected'?'已拒绝':value==='registered'?'待渠道签约':'待平台复核'}</Tag>},
+        {title:'操作',width:205,className:'inventory-actions-cell',render:(_,row)=>registrationActions(row)}
       ]}/>
     </Card>
-    <Card className="channel-directory-card" title="现有渠道"><Table rowKey="id" dataSource={items} numericKeys={['sharePercent']} columns={columns} scroll={{x:1200}}/></Card>
     <ChannelRegistrationReview registration={reviewingRegistration} accounts={gamAccounts} user={user} onClose={()=>setReviewingRegistration(null)} onDone={()=>{setReviewingRegistration(null);void loadRegistrations();void load();void loadDomains()}}/>
     <Modal open={Boolean(assignTo)} title={<Space>分配链接<Tag>{assignTo?.name}</Tag></Space>} okText="保存分配" width={680}
       onOk={saveAssignment} okButtonProps={{disabled:!selectedLinks.length}} cancelButtonProps={{disabled:assignBusy}} confirmLoading={assignBusy} onCancel={()=>{if(!assignBusy)setAssignTo(null)}}>

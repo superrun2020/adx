@@ -452,66 +452,79 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     { title: '操作', width: 80, render: (_, row) => row.status === 'failed' && <Popconfirm title={'重试同步 ' + row.adUnitCode + '？'} onConfirm={() => retry(row)}><Button size="small" loading={retrying === row.id}>重试</Button></Popconfirm> }
   ];
   const remoteColumns = [
-    { title: 'GAM 账号', dataIndex: 'accountName', width: 180 },
-    { title: '广告单元', dataIndex: 'displayName', width: 280 }, { title: '广告单元代码', dataIndex: 'adUnitCode', width: 230 },
-    { title: '主域名', dataIndex: 'mainDomain', width: 190, render: value => value || '—' },
-    { title: '子域名', dataIndex: 'subdomain', width: 210, render: (value, row) => value || (row.domain ? '—' : <Text type="secondary">未确认 · {row.source}</Text>) },
-    { title: '归属依据', dataIndex: 'source', width: 145 },
-    { title: 'GAM 层级', dataIndex: 'parentAdUnit', width: 165, render: value => {
+    { title: '广告单元', dataIndex: 'displayName', width: 330, className:'inventory-identity-cell', render: (value, row) => <div className="table-identity">
+      <strong>{value}</strong><span title={row.adUnitCode} className="gam-inventory-code">{row.adUnitCode || '—'}</span>
+    </div> },
+    { title: 'GAM 账号', dataIndex: 'accountName', width: 190, render: value => <><span className="inventory-cell-label">GAM 账号</span>{value}</> },
+    { title: '网站 / 归属依据', dataIndex: 'mainDomain', width: 240, render: (value, row) => <div className="table-identity">
+      <span className="inventory-cell-label">网站 / 归属依据</span>
+      {value && <strong>{value}</strong>}
+      {row.subdomain && <span className="gam-inventory-subdomain">{row.subdomain}</span>}
+      <Text type="secondary">{row.source || '—'}</Text>
+    </div> },
+    { title: 'GAM 层级', dataIndex: 'parentAdUnit', width: 135, render: value => {
       const parent = unitByName.get(value);
       return parent ? <Tag color={parent.parentAdUnit ? 'default' : 'blue'}>{parent.parentAdUnit ? '子级' : '顶级（父级）'}</Tag> : <Text type="secondary">待确认</Text>;
     } },
-    { title: '尺寸', dataIndex: 'adUnitSizes', render: remoteSizes },
-    { title: '状态', dataIndex: 'status', width: 135, render: value => <Tag color={value === 'ACTIVE' ? 'green' : value === 'ARCHIVED' ? 'red' : 'default'}>
+    { title: '尺寸', dataIndex: 'adUnitSizes', width: 145, render: value => <><span className="inventory-cell-label">尺寸</span>{remoteSizes(value) || '—'}</> },
+    { title: '状态', dataIndex: 'status', width: 106, render: value => <Tag color={value === 'ACTIVE' ? 'green' : 'default'}>
       {value === 'ACTIVE' ? '激活' : value === 'INACTIVE' ? '停用' : value === 'ARCHIVED' ? '已归档' : value || '—'}</Tag> },
-    { title: '操作', width: 180, render: (_, row) => !row.accountEnabled ? '账号已停用' : !row.parentAdUnit ? '—'
+    { title: '操作', width: 172, className:'inventory-actions-cell', render: (_, row) => !row.accountEnabled ? '账号已停用' : !row.parentAdUnit ? '—'
       : ['ARCHIVED', 'INACTIVE'].includes(row.status) ? <Popconfirm title={'重新激活 ' + row.displayName + '？'}
           description="将同步到 GAM 恢复为激活状态；实际投放仍取决于网站标签和 GAM 投放设置。"
           okText="确认激活" cancelText="取消" onConfirm={() => activateUnit(row)}>
           <Button size="small" type="primary" ghost disabled={archiving || (batchActivating && activating !== row.name)} loading={activating === row.name}>重新激活</Button></Popconfirm>
-      : row.status === 'ACTIVE' ? <Space>
+      : row.status === 'ACTIVE' ? <div className="inventory-row-actions">
         <Button size="small" loading={editLoading === row.name} onClick={() => openEdit(row)}>编辑</Button>
         <Popconfirm title={'归档 ' + row.displayName + '？'} description="归档后停止投放，历史报表仍保留。" okText="确认归档" cancelText="取消"
-          onConfirm={() => archiveUnits([row.name])}><Button size="small" danger disabled={batchActivating} loading={archiving}>归档</Button></Popconfirm>
-      </Space> : '—' }
+          onConfirm={() => archiveUnits([row.name])}><Button size="small" type="text" danger disabled={batchActivating} loading={archiving}>归档</Button></Popconfirm>
+      </div> : '—' }
   ];
 
   return <Space direction="vertical" size={16} style={{ width: '100%' }}>
     <div className="page-heading"><div><Title level={2}>广告单元</Title><Text type="secondary">各 GAM 账号的系统根单元（例如 Default）不列入；直接挂在根单元下的广告位显示为“顶级”</Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={openCreator}>新建广告单元</Button></div>
-    <Card><Space wrap>
-      <Select showSearch optionFilterProp="label" style={{ width: 310 }} value={filterAccountId ?? 'all'}
+    <Card className="gam-inventory-toolbar">
+      <div className="gam-inventory-filters">
+      <label><span>GAM 账号</span><Select aria-label="GAM 账号" showSearch optionFilterProp="label" value={filterAccountId ?? 'all'}
         onChange={value => { const id = value === 'all' ? null : value; setFilterAccountId(id);
-          searchUnits({ accountId: id, name: filterName, domain: filterDomain, status: filterStatus }); }} options={listAccountOptions}/>
-      <Input style={{ width: 250 }} placeholder="完整主域名或子域名" value={filterDomain} allowClear
-        onChange={event => setFilterDomain(event.target.value)} onPressEnter={() => searchUnits()}/>
-      <Input style={{ width: 240 }} placeholder="广告单元名称或代码" value={filterName} allowClear
-        onChange={event => setFilterName(event.target.value)} onPressEnter={() => searchUnits()}/>
-      <Select style={{ width: 200 }} value={filterStatus} onChange={value => { setFilterStatus(value);
+          searchUnits({ accountId: id, name: filterName, domain: filterDomain, status: filterStatus }); }} options={listAccountOptions}/></label>
+      <label><span>域名</span><Input placeholder="完整主域名或子域名" value={filterDomain} allowClear
+        onChange={event => setFilterDomain(event.target.value)} onPressEnter={() => searchUnits()}/></label>
+      <label><span>广告单元</span><Input placeholder="广告单元名称或代码" value={filterName} allowClear
+        onChange={event => setFilterName(event.target.value)} onPressEnter={() => searchUnits()}/></label>
+      <label><span>状态</span><Select aria-label="状态" value={filterStatus} onChange={value => { setFilterStatus(value);
         searchUnits({ accountId: filterAccountId, name: filterName, domain: filterDomain, status: value }); }} options={[
         { value: '', label: '全部状态' }, { value: 'ACTIVE', label: '激活' },
         { value: 'INACTIVE', label: '停用' }, { value: 'ARCHIVED', label: '已归档' }
-      ]}/>
-      <Button icon={<SearchOutlined/>} loading={listBusy} onClick={() => searchUnits()}>查询广告单元</Button>
+      ]}/></label>
+      <Button type="primary" icon={<SearchOutlined/>} loading={listBusy} onClick={() => searchUnits()}>查询广告单元</Button>
+      </div>
+      <div className="gam-inventory-batch">
+      <div className="inventory-row-actions">
+      <Text type="secondary"><span>已选</span> {selectedUnits.length}</Text>
       <Popconfirm title={'归档选中的 ' + selectedArchivable.length + ' 个广告单元？'}
         description="这些广告单元将在 GAM 停止投放；历史报表不会删除。" okText="确认归档" cancelText="取消"
         onConfirm={() => archiveUnits(selectedArchivable.map(row => row.name))}><Button danger disabled={!selectedArchivable.length || listBusy || batchActivating} loading={archiving}>归档选中（{selectedArchivable.length}）</Button></Popconfirm>
       <Popconfirm title={'重新激活选中的 ' + selectedActivatable.length + ' 个广告单元？'}
         description="将同步到 GAM 恢复为激活状态；实际投放仍取决于网站标签和 GAM 投放设置。" okText="确认激活" cancelText="取消"
-        onConfirm={() => activateUnits(selectedActivatable.map(row => row.name))}><Button type="primary" ghost disabled={!selectedActivatable.length || listBusy || archiving || batchActivating} loading={batchActivating}>激活选中（{selectedActivatable.length}）</Button></Popconfirm>
+        onConfirm={() => activateUnits(selectedActivatable.map(row => row.name))}><Button disabled={!selectedActivatable.length || listBusy || archiving || batchActivating} loading={batchActivating}>激活选中（{selectedActivatable.length}）</Button></Popconfirm>
+      </div>
+      <div className="inventory-row-actions">
       <Button danger disabled={archiving || batchActivating} onClick={() => openBulk('archive')}>
         按域名批量归档</Button>
-      <Button type="primary" ghost disabled={archiving || batchActivating} onClick={() => openBulk('activate')}>
+      <Button disabled={archiving || batchActivating} onClick={() => openBulk('activate')}>
         按域名批量激活</Button>
-    </Space></Card>
+      </div></div>
+    </Card>
     {lastQuery?.domain && <Alert type="info" showIcon message={'域名：' + lastQuery.domain + ' · 主域名包含其子域名'}
       description="已扫描所选 GAM 账号的全部分页和状态；按 GAM 名称、代码或本站创建记录确认归属。无法确认域名的单元仍可在清空域名筛选后查看。"/>}
     {listError && <Alert type="warning" showIcon message={listError} action={<Button size="small" onClick={() => searchUnits(lastQuery)}>重试</Button>}/>}
-    <Card title="GAM 已存在的广告单元" extra={<Text type="secondary">{listBusy ? '正在加载…' : '匹配 ' + displayedUnits.length + ' 个 · 已扫描 ' + remoteUnits.length + ' 个 GAM 库存项'} · 历史报表保留</Text>} bodyStyle={{ padding: 0 }}>
-      <Table rowKey="name" loading={listBusy && !remoteUnits.length} dataSource={displayedUnits} columns={remoteColumns}
+    <Card className="gam-inventory-card" title="GAM 已存在的广告单元" extra={<Text type="secondary">{listBusy ? '正在加载…' : '匹配 ' + displayedUnits.length + ' 个 · 已扫描 ' + remoteUnits.length + ' 个 GAM 库存项'}</Text>}>
+      <Table className="gam-inventory-table inventory-mobile-table" size="small" rowKey="name" loading={listBusy && !remoteUnits.length} dataSource={displayedUnits} columns={remoteColumns}
         rowSelection={{ selectedRowKeys: selectedUnits, onChange: setSelectedUnits,
           getCheckboxProps: row => ({ disabled: !row.parentAdUnit || !row.accountEnabled ||
             !['ACTIVE', 'INACTIVE', 'ARCHIVED'].includes(row.status) }) }}
-        pagination={{ pageSize: 20 }} scroll={{ x: 1750 }} locale={{ emptyText: <Empty description={queried ? '没有匹配的广告单元' : '正在读取 GAM 广告单元'}/> }}/>
+        pagination={{ pageSize: 20, hideOnSinglePage:true }} locale={{ emptyText: <Empty description={queried ? '没有匹配的广告单元' : '正在读取 GAM 广告单元'}/> }}/>
     </Card>
     {results.length > 0 && <Alert type={results.some(row => row.status === 'failed') ? 'warning' : 'success'} showIcon
       message={'本次同步：成功 ' + results.filter(row => row.status === 'created').length + ' 个，失败 ' + results.filter(row => row.status === 'failed').length + ' 个'}

@@ -1,4 +1,11 @@
 export default {
+  "现有渠道": "Existing channels",
+  "刷新 GAM 域名": "Refresh GAM domains",
+  "查看域名": "View domains",
+  "其余域名": "More domains",
+  "更多操作": "More actions",
+  "网站 / 归属依据": "Website / Source",
+  "已选": "Selected",
   "域名原始金额": "Site gross amount", "本币合计：": "Local currency totals: ", "渠道应结算（美元折算）": "Channel payable (USD equivalent)",
   "账单中心": "Billing center",
   "金额按美元等值排序": "Amounts sorted by USD equivalent",

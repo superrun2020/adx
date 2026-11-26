@@ -339,19 +339,89 @@ body {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.channels-workspace .channel-review-card > .ant-card-body,
-.channels-workspace .channel-directory-card > .ant-card-body {
-  padding: 16px 18px 10px;
+.app-shell .channels-workspace .channel-review-card > .ant-card-body,
+.app-shell .channels-workspace .channel-directory-card > .ant-card-body,
+.app-shell .gam-inventory-card > .ant-card-body {
+  padding: 16px 18px;
 }
-.channels-workspace .table-actions .ant-btn {
-  padding-inline: 7px;
-  font-size: 12px;
+.channel-directory-card .ant-alert { margin-bottom: 14px; }
+.channel-review-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.channel-review-counts .ant-tag, .inventory-status .ant-tag { margin-inline-end: 0; }
+.channel-site-stack, .inventory-status {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 3px;
 }
-.channels-workspace .channel-review-card .ant-alert {
-  margin-bottom: 18px;
+.channel-site-name, .gam-inventory-code, .gam-inventory-subdomain { overflow-wrap: anywhere; }
+.channel-site-name { display: block; color: #34445d; }
+.channel-sites-link, .channel-sites-details summary {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--workspace-accent, #3159b8);
+  cursor: pointer;
+  font: inherit;
 }
-.channels-workspace .ant-table-thead > tr > th {
-  border-bottom: 1px solid #e9edf3;
+.channel-sites-link:hover { text-decoration: underline; }
+.inventory-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inventory-cell-label { display: none; }
+.gam-inventory-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.gam-inventory-filters label { min-width: 0; display: grid; gap: 6px; }
+.gam-inventory-filters label > span:first-child { color: #53647b; font-size: 12px; font-weight: 500; }
+.gam-inventory-filters .ant-select { width: 100%; }
+.gam-inventory-batch {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e9edf3;
+}
+.gam-inventory-table .gam-inventory-code { color: #65748a; }
+.gam-inventory-table .gam-inventory-subdomain { color: #415673; }
+@media (max-width: 1050px) {
+  .gam-inventory-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gam-inventory-filters > button { justify-self: start; }
+  .inventory-mobile-table colgroup { display: none; }
+  .inventory-mobile-table .ant-table-thead > tr { display: flex; }
+  .inventory-mobile-table .ant-table-thead > tr > th { display: none; }
+  .inventory-mobile-table .ant-table-thead > tr > th.numeric-sort-column,
+  .inventory-mobile-table .ant-table-thead > tr > th.ant-table-selection-column { display: block; width: auto; }
+  .inventory-mobile-table .ant-table-thead > tr > th::before { display: none; }
+  .inventory-mobile-table .ant-table-tbody > tr.ant-table-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    align-items: start;
+    padding: 12px 10px;
+    border-bottom: 1px solid #e9edf3;
+  }
+  .inventory-mobile-table .ant-table-tbody > tr.ant-table-row > td.ant-table-cell {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 0 !important;
+    border: 0;
+    text-align: start !important;
+  }
+  .inventory-mobile-table .inventory-identity-cell,
+  .inventory-mobile-table .inventory-actions-cell,
+  .inventory-mobile-table .ant-table-tbody > tr > .ant-table-selection-column { grid-column: 1 / -1; }
+  .inventory-mobile-table .inventory-cell-label { display: block; color: #65748a; font-size: 11px; }
+  .inventory-mobile-table .ant-table-tbody > tr > td { overflow-wrap: anywhere; }
+}
+@media (max-width: 520px) {
+  .gam-inventory-filters { grid-template-columns: minmax(0, 1fr); }
+  .app-shell .channels-workspace .channel-review-card > .ant-card-body,
+  .app-shell .channels-workspace .channel-directory-card > .ant-card-body,
+  .app-shell .gam-inventory-card > .ant-card-body { padding-inline: 10px; }
 }
 .app-shell .link-results > .ant-card-body,
 .app-shell .regression-table > .ant-card-body {
@@ -559,10 +629,6 @@ body {
   }
   .ant-modal-content {
     padding: 20px 16px !important;
-  }
-  .channels-workspace .channel-review-card > .ant-card-body,
-  .channels-workspace .channel-directory-card > .ant-card-body {
-    padding-inline: 8px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
