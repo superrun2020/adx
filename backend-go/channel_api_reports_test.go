@@ -1,13 +1,73 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
+
+func TestChannelShareChangeAppliesFromEffectiveDay(t *testing.T) {
+	a := testApp(t)
+	for _, statement := range []string{
+		"INSERT INTO channels(id,name,email,share_percent,api_secret_hash) VALUES(1,'One','one@test.invalid',80,'" + sha256Hex("share-test-key") + "')",
+		"INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(1,80,'1900-01-01','test')",
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent) VALUES(1,'acc','Account',85)",
+		"INSERT INTO channel_domain_share_rules(id,upstream_account_id,channel_id,domain,share_percent,effective_from,created_by) VALUES(1,1,1,'one.example.test',70,'2026-11-01','test')",
+	} {
+		if _, err := a.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, date := range []string{"2026-11-25", "2026-11-26", "2026-11-27"} {
+		for _, domain := range []string{"one.example.test", "two.example.test"} {
+			if _, err := a.db.Exec("INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,requests,matched_requests,impressions,clicks,revenue,source_file) VALUES(1,?,?,?,'acc',1000,750,600,12,100,'gam-rest:123:test')", date, domain, domain); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	admin := user{Role: "admin", Email: "test@example.test"}
+	base := httptest.NewRequest("PUT", "/api/admin/channels/1", strings.NewReader(`{"name":"One","sharePercent":60,"effectiveFrom":"2026-11-26"}`))
+	base.SetPathValue("id", "1")
+	response := httptest.NewRecorder()
+	a.updateChannel(response, base.WithContext(context.WithValue(base.Context(), userKey{}, admin)))
+	if response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	override := httptest.NewRequest("PUT", "/api/admin/domain-share-rules/1", strings.NewReader(`{"upstreamAccountId":1,"channelId":1,"domain":"one.example.test","sharePercent":90,"effectiveFrom":"2026-11-26"}`))
+	override.SetPathValue("id", "1")
+	response = httptest.NewRecorder()
+	a.updateDomainShareRule(response, override.WithContext(context.WithValue(override.Context(), userKey{}, admin)))
+	if response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	req := httptest.NewRequest("GET", "/api/public/channel/reports?start_date=2026-11-25&end_date=2026-11-27&sort_by=date&sort_order=asc", nil)
+	req.Header.Set("Authorization", "Bearer share-test-key")
+	response = httptest.NewRecorder()
+	a.routes().ServeHTTP(response, req)
+	var got struct {
+		Data []struct {
+			Revenue  float64
+			Requests int64
+		}
+		Summary struct{ Revenue float64 }
+	}
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &got) != nil || len(got.Data) != 6 {
+		t.Fatal(response.Body.String())
+	}
+	for index, want := range []float64{59.5, 68, 76.5, 51, 76.5, 51} {
+		if got.Data[index].Revenue != want || got.Data[index].Requests != 1000 {
+			t.Fatal(response.Body.String())
+		}
+	}
+	if got.Summary.Revenue != 382.5 {
+		t.Fatal(response.Body.String())
+	}
+}
 
 func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 	a := testApp(t)

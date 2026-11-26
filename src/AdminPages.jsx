@@ -375,7 +375,7 @@ function Channels({ user }) {
   };
   useEffect(()=>{let active=true;const channelLoad=load();void loadRegistrations();if(cacheKey&&channelRowsCache.has(cacheKey))void loadDomains();else void channelLoad.finally(()=>{if(active)void loadDomains();});return()=>{active=false;domainRequest.current?.abort();}},[]);
   const save=async values=>{try{const payload={...values,effectiveFrom:values.effectiveFrom?.format('YYYY-MM-DD')};await api(editing?`/api/admin/channels/${editing.id}`:'/api/admin/channels',{method:editing?'PUT':'POST',body:JSON.stringify(payload)});message.success('渠道和账号归属已更新');setOpen(false);await load();void loadDomains()}catch(e){message.error(e.message)}};
-  const show=item=>{setEditing(item||null);form.resetFields();form.setFieldsValue(item?{...item,gamAccountIds:accountIdsFor(item),effectiveFrom:dayjs()}:{sharePercent:80,status:'active',effectiveFrom:dayjs(),gamAccountIds:[]});setOpen(true)};
+  const show=item=>{const effectiveFrom=dayjs(applicationTimeFormatter.format(new Date()).slice(0,10));setEditing(item||null);form.resetFields();form.setFieldsValue(item?{...item,gamAccountIds:accountIdsFor(item),effectiveFrom}:{sharePercent:80,status:'active',effectiveFrom,gamAccountIds:[]});setOpen(true)};
   const assignmentLimit = 50;
   const openAssignment = channel => {
     setAssignTo(channel);
@@ -514,6 +514,16 @@ function Channels({ user }) {
       <Dropdown trigger={['click']} menu={{items:channelMore(row)}}><Button size="small" type="text" aria-label={row.name+' · 更多操作'}>更多</Button></Dropdown>
     </Space>}
   ];
+  const channelForm = (<Form form={form} layout="vertical" onFinish={save}>
+        <Form.Item name="name" label="渠道名称" rules={[{required:true}]}><Input/></Form.Item>
+        <Form.Item name="gamAccountIds" label="关联 GAM 账号" extra="选中后，该账号的主域名、子域名、链接、广告单元和报表从生效日期起归当前渠道；原渠道历史数据保留。要转移账号，请在目标渠道选中它。"><Select mode="multiple" showSearch optionFilterProp="label" maxTagCount="responsive" placeholder="选择已接入的 Ad Manager 账号" options={accountOptions}/></Form.Item>
+        <Form.Item name="email" label="登录邮箱（可选）" rules={[{type:'email'}]} extra="留空则仅用于后台归属，不创建渠道登录账号"><Input disabled={Boolean(editing)}/></Form.Item>
+        {!editing&&<Form.Item noStyle shouldUpdate={(before,after)=>before.email!==after.email}>{({getFieldValue})=>getFieldValue('email')?<Form.Item name="password" label="初始密码" preserve={false} rules={[{required:true,min:10}]}><Input.Password/></Form.Item>:null}</Form.Item>}
+        <Form.Item name="sharePercent" label="渠道默认分成比例（%）" rules={[{required:true}]}><InputNumber min={0} max={100} precision={2} style={{width:'100%'}}/></Form.Item>
+        <Form.Item name="effectiveFrom" label="分成及账号归属生效日期" rules={[{required:true,message:'请选择生效日期'}]} extra="按报表日期生效，包含当天。之前的分成和归属沿用历史记录。"><DatePicker format="YYYY-MM-DD" style={{width:'100%'}}/></Form.Item>
+        <Form.Item name="status" label="状态"><Select options={[{value:'active',label:'启用'},{value:'disabled',label:'停用'}]}/></Form.Item>
+        <Button type="primary" htmlType="submit">保存并读回</Button>
+      </Form>);
   return <Space direction="vertical" size={16} className="page-stack channels-workspace">
     <div className="page-heading"><div><Title level={2}>渠道管理</Title><Text type="secondary">创建渠道时选择 GAM 账号，自动关联该账号的域名、广告单元、报表和飞书汇报</Text></div><Space><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
     <Card className="channel-review-card" title={<Space><FileProtectOutlined/>渠道注册与合同审核<Tag color="blue">待签约 {registrations.filter(row=>row.status==='registered').length}</Tag><Tag color="gold">待复核 {registrations.filter(row=>row.status==='signed').length}</Tag></Space>} extra={<Button icon={<ReloadOutlined/>} loading={registrationLoading} onClick={()=>void loadRegistrations()}>刷新申请</Button>}>
@@ -601,16 +611,10 @@ function Channels({ user }) {
     </Modal>
     <ChannelDomainModal channel={items.find(item=>item.id===domainModalChannel?.id)||domainModalChannel} domains={domainsByChannel} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
     <Drawer title={editing?'编辑渠道':'新建渠道'} open={open} onClose={()=>setOpen(false)} width={520} destroyOnClose>
-      <Form form={form} layout="vertical" onFinish={save}>
-        <Form.Item name="name" label="渠道名称" rules={[{required:true}]}><Input/></Form.Item>
-        <Form.Item name="gamAccountIds" label="关联 GAM 账号" extra="选中后，该账号的主域名、子域名、链接、广告单元和报表从生效日期起归当前渠道；原渠道历史数据保留。要转移账号，请在目标渠道选中它。"><Select mode="multiple" showSearch optionFilterProp="label" maxTagCount="responsive" placeholder="选择已接入的 Ad Manager 账号" options={accountOptions}/></Form.Item>
-        <Form.Item name="email" label="登录邮箱（可选）" rules={[{type:'email'}]} extra="留空则仅用于后台归属，不创建渠道登录账号"><Input disabled={Boolean(editing)}/></Form.Item>
-        {!editing&&<Form.Item noStyle shouldUpdate={(before,after)=>before.email!==after.email}>{({getFieldValue})=>getFieldValue('email')?<Form.Item name="password" label="初始密码" preserve={false} rules={[{required:true,min:10}]}><Input.Password/></Form.Item>:null}</Form.Item>}
-        <Form.Item name="sharePercent" label="渠道分成比例（%）" rules={[{required:true}]}><InputNumber min={0} max={100} precision={2} style={{width:'100%'}}/></Form.Item>
-        <Form.Item name="effectiveFrom" label="分成及账号归属生效日期" rules={[{required:true,message:'请选择生效日期'}]} extra="该日期之前的报表保留原渠道；该日期起的账号数据"><DatePicker format="YYYY-MM-DD" style={{width:'100%'}}/></Form.Item>
-        <Form.Item name="status" label="状态"><Select options={[{value:'active',label:'启用'},{value:'disabled',label:'停用'}]}/></Form.Item>
-        <Button type="primary" htmlType="submit">保存并读回</Button>
-      </Form>
+      {editing ? <Tabs key={editing.id} items={[
+        { key:'details', label:'渠道资料', children:channelForm },
+        { key:'shares', label:'分成规则', children:<ChannelShareEditor key={editing.id} channel={editing} assignedDomains={domainsByChannel.get(editing.id) || []}/> },
+      ]}/> : channelForm}
     </Drawer>
   </Space>;
 }
@@ -727,6 +731,7 @@ function GamAccounts() {
       {title:'配置',width:230,render:(_,item)=><Space size={[4,4]} wrap><Tag className="account-status-tag" icon={<KeyOutlined/>} color={item.credentialConfigured?'blue':'red'}>{item.credentialConfigured?'密钥已配':'缺少密钥'}</Tag><Tag className="account-status-tag" icon={<LinkOutlined/>} color={item.status==='active'?'green':item.status==='error'?'red':'orange'}>{item.status==='active'?'连接可用':item.status==='error'?'连接失败':'待测试'}</Tag><Tag className="account-status-tag" icon={<SyncOutlined/>} color={item.syncEnabled?'green':'default'}>{item.syncEnabled?'同步启用':'同步暂停'}</Tag></Space>},
       {title:'操作',width:150,render:(_,item)=><Space size={4}><Button type="link" onClick={()=>openEdit(item)}>编辑</Button><Dropdown menu={{items:accountActions(item),onClick:({key})=>accountAction(item,key)}} trigger={['click']}><Button size="small">更多</Button></Dropdown></Space>}
     ]}/></Card>
+    <Collapse items={[{ key:'upstream', label:'上游结算配置', children:<UpstreamAccountEditor gamAccounts={items}/> }]}/>
     <Alert type="warning" showIcon message="先核对新旧报表的财务口径" description="REST 的 AD_EXCHANGE_REVENUE 与旧报表的行项目级收入不可直接视为相同。请先选择渠道、上游账户和金额单位，预览核对后再启用自动入库。"/>
     <Card title="日期范围（预览或手动同步）"><Space wrap><DatePicker.RangePicker value={dates} onChange={setDates} presets={[{label:'今天',value:() => reportPresetRange('today')},{label:'昨天',value:() => reportPresetRange('yesterday')}]} placeholder={['账号时区：昨日','账号时区：今日']}/><Text type="secondary">留空时按每个 Ad Manager 账号自身时区读取昨日到今日；快捷或手选日期则按指定日期。</Text></Space></Card>
     {preview&&<Card title={'预览：'+preview.account?.name+' / '+preview.start+' 至 '+preview.end}><Descriptions items={[
@@ -823,26 +828,25 @@ function ApiDocs({ user }) {
   return <ChannelApiDocs user={user}/>;
 }
 
-function SettlementConfigEditor() {
-  const [gamAccounts,setGamAccounts] = useState([]), [accounts,setAccounts] = useState([]), [channels,setChannels] = useState([]), [domains,setDomains] = useState([]), [rules,setRules] = useState([]);
-  const [editingUp,setEditingUp] = useState(null), [editingDown,setEditingDown] = useState(null);
-  const [upForm] = Form.useForm(), [downForm] = Form.useForm();
-  const load = async () => {
-    const [g,a,c,d,r] = await Promise.all([api('/api/admin/gam-accounts'),api('/api/admin/upstream-accounts'),api('/api/admin/channels'),api('/api/admin/ad-unit-domains'),api('/api/admin/domain-share-rules')]);
-    setGamAccounts(g.items); setAccounts(a.items); setChannels(c.items); setDomains([...new Map(d.items.map(x=>[x.domain,x])).values()]); setRules(r.items);
+function UpstreamAccountEditor({ gamAccounts }) {
+  const [accounts, setAccounts] = useState([]);
+  const [editingUp, setEditingUp] = useState(null);
+  const [upForm] = Form.useForm();
+  const load = async () => setAccounts((await api('/api/admin/upstream-accounts')).items || []);
+  useEffect(() => { load().catch(error => message.error(error.message)); }, []);
+  const saveUp = async values => {
+    try {
+      const path = '/api/admin/upstream-accounts' + (editingUp ? '/' + editingUp.id : '');
+      await api(path, { method: editingUp ? 'PUT' : 'POST', body: JSON.stringify(values) });
+      message.success('上游配置已保存');
+      upForm.resetFields();
+      setEditingUp(null);
+      await load();
+    } catch (error) {
+      message.error(error.message);
+    }
   };
-  useEffect(() => { load().catch(e=>message.error(e.message)); }, []);
-  const saveUp = async v => {
-    try { await api(editingUp?'/api/admin/upstream-accounts/'+editingUp.id:'/api/admin/upstream-accounts',{method:editingUp?'PUT':'POST',body:JSON.stringify(v)}); message.success('上游配置已保存'); upForm.resetFields(); setEditingUp(null); await load(); }
-    catch(e) { message.error(e.message); }
-  };
-  const saveDown = async v => {
-    try { await api(editingDown?'/api/admin/domain-share-rules/'+editingDown.id:'/api/admin/domain-share-rules',{method:editingDown?'PUT':'POST',body:JSON.stringify({...v,effectiveFrom:v.effectiveFrom?.format('YYYY-MM-DD')})}); message.success('下游配置已保存'); downForm.resetFields(); setEditingDown(null); await load(); }
-    catch(e) { message.error(e.message); }
-  };
-  return <Space direction="vertical" size={16} className="page-stack">
-    <Row gutter={[16,16]}>
-      <Col xs={24} xl={10}><Card title={editingUp?'编辑上游账户':'新增上游账户'}><Form form={upForm} layout="vertical" onFinish={saveUp}>
+  return <Card title={editingUp?'编辑上游账户':'新增上游账户'}><Form form={upForm} layout="vertical" onFinish={saveUp}>
         <Form.Item name="gamAccountId" label="Google Ad Manager REST 账户" rules={[{required:true}]}><Select options={gamAccounts.map(x=>({value:x.id,label:x.name+'（'+x.networkCode+'）'}))}/></Form.Item>
         <Form.Item name="accountKey" label="上游账户标识" rules={[{required:true}]}><Input disabled={Boolean(editingUp)}/></Form.Item>
         <Form.Item name="name" label="账户名称" rules={[{required:true}]}><Input/></Form.Item>
@@ -855,29 +859,120 @@ function SettlementConfigEditor() {
         {title:'广告主',dataIndex:'advertiser'},{title:'BD',dataIndex:'bd'},
         {title:'比例',dataIndex:'sharePercent',render:v=>v+'%'},
         {title:'操作',render:(_,r)=><Button type="link" onClick={()=>{setEditingUp(r);upForm.setFieldsValue(r)}}>编辑</Button>}
-      ]}/></Card></Col>
-      <Col xs={24} xl={14}><Card title={editingDown?'编辑下游规则':'新增下游规则'}><Form form={downForm} layout="vertical" onFinish={saveDown}>
-        <Row gutter={12}><Col span={12}><Form.Item name="upstreamAccountId" label="上游账户" rules={[{required:true}]}><Select options={accounts.map(x=>({value:x.id,label:x.name}))}/></Form.Item></Col><Col span={12}><Form.Item name="channelId" label="下游渠道" rules={[{required:true}]}><Select options={channels.map(x=>({value:x.id,label:x.name}))}/></Form.Item></Col></Row>
-        <Form.Item name="domain" label="下游域名（可选）"><Select allowClear showSearch options={domains.map(x=>({value:x.domain,label:x.domain}))} placeholder="不选择表示全部域名"/></Form.Item>
-        <Row gutter={12}><Col span={12}><Form.Item name="sharePercent" label="下游结算比例（%）" rules={[{required:true}]}><InputNumber min={0} max={100} precision={2} style={{width:'100%'}}/></Form.Item></Col><Col span={12}><Form.Item name="effectiveFrom" label="生效日期" rules={[{required:true}]}><DatePicker style={{width:'100%'}}/></Form.Item></Col></Row>
-        <Space><Button type="primary" htmlType="submit">保存下游配置</Button>{editingDown&&<Button onClick={()=>{setEditingDown(null);downForm.resetFields()}}>取消编辑</Button>}</Space>
-      </Form><Table size="small" rowKey="id" dataSource={rules} numericKeys={['sharePercent']} columns={[
-        {title:'上游',dataIndex:'upstreamAccountName'},{title:'下游',dataIndex:'channelName'},{title:'域名',dataIndex:'domain',render:v=>v||'全部域名'},
-        {title:'比例',dataIndex:'sharePercent',render:v=>v+'%'},{title:'操作',render:(_,r)=><Button type="link" onClick={()=>{setEditingDown(r);downForm.setFieldsValue({...r,effectiveFrom:dayjs(r.effectiveFrom)})}}>编辑</Button>}
-      ]}/></Card></Col>
-    </Row>
-  </Space>;
+      ]}/></Card>;
 }
 
+function ChannelShareEditor({ channel, assignedDomains }) {
+  const [accounts, setAccounts] = useState([]);
+  const [rules, setRules] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm();
+  const selectedAccount = Form.useWatch('upstreamAccountId', form);
+  const today = () => dayjs(applicationTimeFormatter.format(new Date()).slice(0, 10));
+  const load = async signal => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [accountsResult, rulesResult] = await Promise.all([
+        api('/api/admin/upstream-accounts', { signal }),
+        api('/api/admin/domain-share-rules?channelId=' + channel.id, { signal }),
+      ]);
+      if (signal?.aborted) return;
+      setAccounts(accountsResult.items || []);
+      setRules(rulesResult.items || []);
+    } catch (error) {
+      if (!signal?.aborted) setLoadError(error.message);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [channel.id]);
+  const reset = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldValue('effectiveFrom', today());
+  };
+  const edit = rule => {
+    setEditing(rule);
+    const effectiveDate = dayjs(rule.effectiveFrom);
+    const date = effectiveDate.isAfter(today(), 'day') ? effectiveDate : today();
+    form.setFieldsValue({ ...rule, effectiveFrom: date });
+  };
+  const save = async values => {
+    setSaving(true);
+    try {
+      const path = '/api/admin/domain-share-rules' + (editing ? '/' + editing.id : '');
+      await api(path, {
+        method: editing ? 'PUT' : 'POST',
+        body: JSON.stringify({ ...values, channelId: channel.id, effectiveFrom: values.effectiveFrom.format('YYYY-MM-DD') }),
+      });
+      message.success('分成规则已保存');
+      reset();
+      await load();
+    } catch (error) {
+      const errors = {
+        domain_share_rule_exists: '这个账号和域名在该日期已有规则，请编辑现有规则。',
+        invalid_share_rule_revision: '请选择原规则生效日或之后的日期。',
+      };
+      message.error(errors[error.message] || error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const network = accounts.find(account => account.id === selectedAccount)?.networkCode;
+  const domains = [...new Set([
+    ...assignedDomains.filter(site => !network || site.networkCode === network).map(site => site.domain),
+    ...rules.filter(rule => rule.upstreamAccountId === selectedAccount && rule.domain).map(rule => rule.domain),
+  ])].sort();
+
+  return <Space direction="vertical" size={14} className="page-stack">
+    <Alert showIcon type="info" message="按报表日期计算分成。所选日期（含当天）起使用新比例，之前的数据沿用旧比例。域名规则优先于账号规则，未设置时使用渠道默认比例。"/>
+    {loadError && <Alert showIcon type="error" message={loadError} action={<Button onClick={() => void load()}>重试</Button>}/>}
+    <Form form={form} layout="vertical" onFinish={save} initialValues={{ effectiveFrom: today() }} disabled={loading || Boolean(loadError) || saving}>
+      <Form.Item name="upstreamAccountId" label="上游账户" rules={[{ required:true }]}>
+        <Select disabled={Boolean(editing)} showSearch optionFilterProp="label" onChange={() => form.setFieldValue('domain', undefined)}
+          options={accounts.map(account => ({ value:account.id, label:account.name + (account.networkCode ? ' · ' + account.networkCode : '') }))}/>
+      </Form.Item>
+      <Form.Item name="domain" label="下游域名（可选）">
+        <Select disabled={Boolean(editing)} allowClear showSearch placeholder="不选择表示全部域名"
+          options={domains.map(domain => ({ value:domain, label:domain }))}/>
+      </Form.Item>
+      <Row gutter={12}>
+        <Col xs={24} sm={12}><Form.Item name="sharePercent" label="下游结算比例（%）" rules={[{ required:true }]}>
+          <InputNumber min={0} max={100} precision={2} style={{ width:'100%' }}/>
+        </Form.Item></Col>
+        <Col xs={24} sm={12}><Form.Item name="effectiveFrom" label="生效日期" rules={[{ required:true }]}>
+          <DatePicker style={{ width:'100%' }} disabledDate={date => Boolean(editing && date.isBefore(dayjs(editing.effectiveFrom), 'day'))}/>
+        </Form.Item></Col>
+      </Row>
+      <Space>
+        <Button type="primary" htmlType="submit" loading={saving}>{editing ? '保存比例变更' : '新增分成规则'}</Button>
+        {editing && <Button onClick={reset}>取消编辑</Button>}
+      </Space>
+    </Form>
+    <Table size="small" rowKey="id" loading={loading} dataSource={rules} pagination={{ pageSize:6, hideOnSinglePage:true }}
+      numericKeys={['sharePercent']} columns={[
+        { title:'上游账户', dataIndex:'upstreamAccountName', ellipsis:true },
+        { title:'域名', dataIndex:'domain', ellipsis:true, render:value => value || '全部域名' },
+        { title:'比例', dataIndex:'sharePercent', render:value => value + '%' },
+        { title:'生效日期', dataIndex:'effectiveFrom' },
+        { title:'操作', render:(_,rule) => <Button type="link" disabled={saving} onClick={() => edit(rule)}>调整比例</Button> },
+      ]}/>
+  </Space>;
+}
 
 export default function AdminPages({ view, user }) {
   if (view === 'channels') return <Channels key={user?.id || user?.email} user={user}/>;
   if (view === 'imports') return <DataImport/>;
   if (view === 'gam') return <GamAccounts/>;
-  if (view === 'settlement') return <Tabs items={[
-    { key:'bills', label:'月度账单', children:<BillingCenter/> },
-    { key:'rules', label:'分成规则', children:<SettlementConfigEditor/> }
-  ]}/>;
+  if (view === 'settlement') return <BillingCenter/>;
   if (view === 'ad-units') return <AdUnitBuilder/>;
   if (view === 'admins') return <AdminUsers user={user}/>;
   if (view === 'report-keys') return <ReportApiKeys/>;

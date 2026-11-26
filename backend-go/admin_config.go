@@ -183,7 +183,18 @@ func (a *app) createShareRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) domainShareRules(w http.ResponseWriter, r *http.Request) {
-	a.sendItems(w, "SELECT r.id,r.upstream_account_id upstreamAccountId,u.name upstreamAccountName,r.channel_id channelId,c.name channelName,r.domain,r.share_percent sharePercent,r.effective_from effectiveFrom FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id JOIN channels c ON c.id=r.channel_id ORDER BY r.effective_from DESC,r.id DESC")
+	query := "SELECT r.id,r.upstream_account_id upstreamAccountId,u.name upstreamAccountName,r.channel_id channelId,c.name channelName,r.domain,r.share_percent sharePercent,r.effective_from effectiveFrom FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id JOIN channels c ON c.id=r.channel_id"
+	order := " ORDER BY r.effective_from DESC,r.id DESC"
+	if raw := r.URL.Query().Get("channelId"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 1 {
+			writeError(w, 400, "invalid_channel_id")
+			return
+		}
+		a.sendItems(w, query+" WHERE r.channel_id=?"+order, id)
+		return
+	}
+	a.sendItems(w, query+order)
 }
 func (a *app) domainShareRuleInput(input map[string]any) (int64, int64, string, float64, string, bool) {
 	upstreamID, channelID := fieldID(input, "upstreamAccountId"), fieldID(input, "channelId")
@@ -232,7 +243,15 @@ func (a *app) updateDomainShareRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "domain_share_rule_not_found")
 		return
 	}
-	_, err := a.db.Exec("UPDATE channel_domain_share_rules SET upstream_account_id=?,channel_id=?,domain=?,share_percent=?,effective_from=? WHERE id=?", upstreamID, channelID, domain, share, date, id)
+	if upstreamID != fieldID(before, "upstream_account_id") || channelID != fieldID(before, "channel_id") || domain != fieldString(before, "domain") || date < fieldString(before, "effective_from") {
+		writeError(w, 400, "invalid_share_rule_revision")
+		return
+	}
+	// Keep the previous version so revenue before the new effective date retains
+	// its original share. A correction on the same date updates that day's version.
+	_, err := a.db.Exec("INSERT INTO channel_domain_share_rules(upstream_account_id,channel_id,domain,share_percent,effective_from,created_by) VALUES(?,?,?,?,?,?)"+
+		onConflictUpdate("upstream_account_id,channel_id,domain,effective_from", "share_percent=excluded.share_percent,created_by=excluded.created_by"),
+		upstreamID, channelID, domain, share, date, currentUser(r).Email)
 	if err != nil {
 		writeError(w, 409, "domain_share_rule_exists")
 		return

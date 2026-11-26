@@ -111,11 +111,14 @@ func (u user) allowedRequest(r *http.Request) bool {
 	case strings.HasPrefix(path, "/api/admin/channel-registrations"), strings.HasPrefix(path, "/api/admin/channel-preview/"):
 		views = []string{"channels"}
 	case path == "/api/admin/upstream-accounts" && method == http.MethodGet:
-		views = []string{"settlement", "gam", "reports"}
+		views = []string{"settlement", "gam", "reports", "channels"}
 	case path == "/api/admin/billing" || strings.HasPrefix(path, "/api/admin/billing/"):
 		views = []string{"settlement"}
-	case strings.HasPrefix(path, "/api/admin/upstream-accounts") || strings.HasPrefix(path, "/api/admin/ad-unit-domains") ||
-		strings.HasPrefix(path, "/api/admin/share-rules") || strings.HasPrefix(path, "/api/admin/domain-share-rules"):
+	case strings.HasPrefix(path, "/api/admin/upstream-accounts"):
+		views = []string{"settlement", "gam"}
+	case strings.HasPrefix(path, "/api/admin/domain-share-rules"):
+		views = []string{"settlement", "channels"}
+	case strings.HasPrefix(path, "/api/admin/ad-unit-domains") || strings.HasPrefix(path, "/api/admin/share-rules"):
 		views = []string{"settlement"}
 	case strings.HasPrefix(path, "/api/admin/imports"):
 		views = []string{"reports"}
