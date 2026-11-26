@@ -195,8 +195,10 @@ function DashboardCharts({ data, admin }) {
   const countFormatter = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'zh-CN', {maximumFractionDigits:0});
   const formatCount = value => countFormatter.format(value);
   const formatPercent = value => (value * 100).toFixed(2) + '%';
+  const revenueLabel = admin ? '原始流水' : '渠道结算收入';
   const barOptions = [
     {value:'matchRate',label:'匹配率',format:value => formatPercent(value / 100)},
+    {value:'revenue',label:'收入（USD）',format:money},
     {value:'requests',label:'请求量',format:formatCount},
     {value:'impressions',label:'展示量',format:formatCount},
     {value:'clicks',label:'点击量',format:formatCount},
@@ -204,7 +206,6 @@ function DashboardCharts({ data, admin }) {
     {value:'ecpm',label:'eCPM',format:money}
   ];
   const selectedMetric = barOptions.find(option => option.value === barMetric) || barOptions[0];
-  const revenueLabel = admin ? '原始流水' : '渠道结算收入';
   return <Space direction="vertical" size={16} className="dashboard-charts">
     <Card title="每日收入趋势" extra={<Text type="secondary">{revenueLabel}</Text>}>
       <div className="chart"><RevenueChart data={data?.trend} formatMoney={money} label={revenueLabel} color="#3159b8"/></div>
@@ -213,7 +214,7 @@ function DashboardCharts({ data, admin }) {
       <Col xs={24} xl={13}><Card title="每日指标对比" extra={<Select aria-label="柱状图指标" value={barMetric}
         onChange={setBarMetric} options={barOptions} style={{minWidth:115}}/>}>
         <div className="chart"><RevenueChart data={data?.trend} type="bar" metric={selectedMetric.value} formatMoney={selectedMetric.format}
-          label={selectedMetric.label} color="#358c9d"/></div>
+          label={selectedMetric.value === 'revenue' ? revenueLabel : selectedMetric.label} color="#358c9d"/></div>
       </Card></Col>
       <Col xs={24} xl={11}><Card title="请求匹配分布">
         <div className="chart"><MatchBreakdown summary={data?.summary} formatCount={formatCount} formatPercent={formatPercent}/></div>

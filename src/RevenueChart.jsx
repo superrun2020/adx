@@ -4,7 +4,10 @@ import useLocale from './useLocale.js';
 export default function RevenueChart({ data, formatMoney, metric = 'revenue', label, color, type = 'line' }) {
   const gradientId = useId();
   const locale = useLocale();
-  const shortNumber = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'zh-CN', { notation:'compact', maximumFractionDigits:1 });
+  const shortNumber = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'zh-CN', {
+    notation:'compact', maximumFractionDigits:1,
+    ...(metric === 'revenue' ? {style:'currency', currency:'USD', currencyDisplay:'narrowSymbol'} : {})
+  });
   const container = useRef(null);
   const [width, setWidth] = useState(640);
   const [active, setActive] = useState(null);
