@@ -166,8 +166,8 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
   const detailColumns = columns.map(column => ({...column,
+    align:'center',
     width:(detailColumnWeight(column) / detailWeight * 100) + '%',
-    className:selectedDimensions.includes(column.dataIndex) ? 'report-detail-dimension' : column.className
   }));
   const dailyColumns = [{title:'日期',dataIndex:'date',width:130,fixed:'left'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),

@@ -604,9 +604,6 @@ body {
   white-space: nowrap;
   font-size: clamp(10px, .85vw, 12px);
 }
-.app-shell .report-explorer .report-detail-table .numeric-sort-column {
-  padding-left: 4px !important;
-}
 .report-explorer {
   --report-cell-end: 8px;
   --report-sort-width: 16px;
@@ -619,6 +616,26 @@ body {
 }
 .app-shell .report-explorer .ant-table-tbody > tr > td.numeric-sort-column {
   padding-inline-end: calc(var(--report-cell-end) + var(--report-sort-width)) !important;
+}
+.app-shell .report-explorer .report-detail-table .ant-table-cell.numeric-sort-column {
+  padding-inline: var(--report-cell-end) !important;
+  text-align: center;
+}
+.app-shell .report-explorer .report-detail-table .numeric-sort-header {
+  display: grid;
+  grid-template-columns: 12px minmax(0, max-content) 12px;
+  justify-content: center;
+  padding-inline-end: 0;
+}
+.report-detail-table .numeric-sort-header > span:first-child {
+  grid-column: 2;
+}
+.report-detail-table .numeric-sort-column .numeric-sort-actions {
+  position: static;
+  transform: none;
+}
+.app-shell .report-explorer .report-detail-table .report-metric-value {
+  text-align: center;
 }
 .bill-table .ant-table-cell {
   font-variant-numeric: tabular-nums;
