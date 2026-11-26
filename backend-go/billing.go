@@ -230,7 +230,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if u.Role == "channel" {
 		query := `SELECT b.id,b.bill_month,b.network_code,b.gam_account_name,b.currency,
-			b.settlement_date,b.fx_rate,b.fx_date,l.domain,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
+			b.settlement_date,b.fx_rate,b.fx_date,l.domain,l.channel_name,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
 			FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id
 			WHERE l.channel_id=? AND b.bill_month=? ORDER BY b.network_code,l.domain`
 		rows, err := a.db.QueryContext(ctx, query, u.ChannelID.Int64, month)
@@ -249,6 +249,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 			FXRate         decimal.Decimal `json:"fxRate"`
 			FXDate         string          `json:"fxDate,omitempty"`
 			Domain         string          `json:"domain"`
+			ChannelName    string          `json:"channelName"`
 			SharePercent   decimal.Decimal `json:"sharePercent"`
 			SiteGross      decimal.Decimal `json:"siteGross"`
 			SiteUpstream   decimal.Decimal `json:"siteUpstream"`
@@ -261,7 +262,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var item channelBillLine
 			if err = rows.Scan(&item.ID, &item.Month, &item.NetworkCode, &item.GAMAccountName, &item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate,
-				&item.Domain, &item.SharePercent, &item.SiteGross, &item.SiteUpstream, &item.Payout, &item.PayoutUSD); err != nil {
+				&item.Domain, &item.ChannelName, &item.SharePercent, &item.SiteGross, &item.SiteUpstream, &item.Payout, &item.PayoutUSD); err != nil {
 				a.billingError(w, err)
 				return
 			}

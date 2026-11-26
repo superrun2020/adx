@@ -57,7 +57,7 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	}
 	call("POST", admin, 200)
 	call("POST", admin, 409)
-	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"30.6"`) || !strings.Contains(body, "two.example.com") || strings.Contains(body, "one.example.com") || strings.Contains(body, `"upstream"`) || !strings.Contains(body, `"byCurrency":{"USD":"30.6"}`) || !strings.Contains(body, `"siteUpstream":"34"`) {
+	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"30.6"`) || !strings.Contains(body, "two.example.com") || strings.Contains(body, "one.example.com") || strings.Contains(body, `"upstream"`) || !strings.Contains(body, `"byCurrency":{"USD":"30.6"}`) || !strings.Contains(body, `"siteUpstream":"34"`) || !strings.Contains(body, `"channelName":"B"`) || strings.Contains(body, `"channelName":"A"`) {
 		t.Fatal(body)
 	}
 	public := func(query, key string, status int) string {

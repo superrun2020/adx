@@ -1,6 +1,8 @@
 export default {
   "域名原始金额": "Site gross amount", "本币合计：": "Local currency totals: ", "渠道应结算（美元折算）": "Channel payable (USD equivalent)",
   "账单中心": "Billing center",
+  "金额按美元等值排序": "Amounts sorted by USD equivalent",
+  "GAM 账户结算汇总": "GAM account settlement summary",
   "账单来源": "Bill source",
   "GAM 自动生成": "Generated from GAM",
   "历史账单": "Historical bill",
