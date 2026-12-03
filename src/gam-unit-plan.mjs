@@ -17,13 +17,25 @@ export function gamBrowserSizes(items = []) {
     return special[size.sizeType] ? [special[size.sizeType]] : [];
   }))];
 }
-export const batchUnitTemplates = Object.freeze([
+export const defaultBatchUnitTemplates = Object.freeze([
+  { type: 'banner', bannerNo: 1, suffix: 'detail_banner_01' },
+  { type: 'banner', bannerNo: 2, suffix: 'detail_banner_02' },
+  { type: 'anchor', suffix: 'home_anchor_bottom_01' },
+  { type: 'banner', bannerNo: 1, suffix: 'home_banner_01' },
+  { type: 'banner', bannerNo: 2, suffix: 'home_banner_02' },
+  { type: 'banner', bannerNo: 3, suffix: 'home_banner_03' },
+  { type: 'interstitial', suffix: 'home_interstitial_01' }
+].map(template => Object.freeze(template)));
+export const legacyBatchUnitTemplates = Object.freeze([
   { type: 'banner', bannerNo: 1, suffix: 'banner1' },
   { type: 'banner', bannerNo: 2, suffix: 'banner2' },
   { type: 'banner', bannerNo: 3, suffix: 'banner3' },
   { type: 'interstitial', suffix: 'INT' },
   { type: 'anchor', suffix: 'ANC' }
 ].map(template => Object.freeze(template)));
+export const batchUnitTemplates = Object.freeze([
+  ...defaultBatchUnitTemplates, ...legacyBatchUnitTemplates
+]);
 
 function datePrefix(value) {
   const match = /^(20\d{2})-(\d{2})-(\d{2})$/.exec(String(value || ''));
@@ -35,19 +47,25 @@ function datePrefix(value) {
 }
 
 function suffix(row) {
-  if (row.type === 'anchor') return 'ANC';
-  if (row.type === 'interstitial') return 'INT';
+  if (row.fixedSuffix) return row.fixedSuffix;
+  if (row.type === 'anchor') return 'home_anchor_bottom_01';
+  if (row.type === 'interstitial') return 'home_interstitial_01';
   if (row.type !== 'banner' || !Number.isInteger(row.bannerNo) || row.bannerNo < 1 || row.bannerNo > 999)
     throw new Error('广告类型或 Banner 序号无效');
-  return 'banner' + row.bannerNo;
+  return 'home_banner_' + String(row.bannerNo).padStart(2, '0');
 }
 
 export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows, creationDate,
   description = '', adsenseEnabled = false, targetWindow = '', single = false }) {
   if (!accountId || !siteNames.length) throw new Error('请选择账号和网站');
   const prefix = datePrefix(creationDate);
-  if (!single && (rows.length !== batchUnitTemplates.length || rows.some((row, index) => suffix(row) !== batchUnitTemplates[index].suffix)))
-    throw new Error('批量版位固定为 banner1、banner2、banner3、INT、ANC');
+  if (!single) {
+    if (!rows.length) throw new Error('请至少保留一个广告模板');
+    const suffixes = rows.map(suffix);
+    const allowed = new Set(batchUnitTemplates.map(template => template.suffix));
+    if (new Set(suffixes).size !== suffixes.length || suffixes.some(value => !allowed.has(value)))
+      throw new Error('请选择不同的批量预设模板');
+  }
   if (single && (rows.length !== 1 || siteNames.length !== 1)) throw new Error('创建单个时只能选择一个网站和版位');
   const targets = siteNames.flatMap(siteName => {
     const base = siteDomain(sites.find(item => item.name === siteName)?.url || '');
@@ -64,12 +82,13 @@ export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices
   if (new Set(targets.map(item => item.domain)).size !== targets.length) throw new Error('同一域名只能选择一次');
   const items = targets.flatMap(({ siteName, domain }) => rows.map(row => {
     if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
-    const defaultName = prefix + '-' + domain + '-' + suffix(row);
+    const unitSuffix = suffix(row);
+    const defaultCode = prefix + '-' + domain + '-' + unitSuffix;
     const customCode = single ? String(row.code || '').trim() : '';
     const customName = single ? String(row.name || '').trim() : '';
-    const code = customCode ? customCode.replaceAll('{domain}', domain) : defaultName;
+    const code = customCode ? customCode.replaceAll('{domain}', domain) : defaultCode;
     return { gamAccountId: accountId, siteName, domain, code,
-      name: customName ? customName.replaceAll('{domain}', domain) : code,
+      name: customName ? customName.replaceAll('{domain}', domain) : unitSuffix + '_' + domain,
       sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
   }));
   if (items.some(item => item.code.length > 100 || item.name.length > 255))
