@@ -7,6 +7,22 @@ export function siteDomain(url) {
 }
 
 export const belongsToSite = (domain, base) => Boolean(domain && base && (domain === base || domain.endsWith('.' + base)));
+
+export function gamSiteTargets(sites, domains) {
+  const mainSites = new Map(sites.map(site => [siteDomain(site.url), site]).filter(([domain]) => domain));
+  const targets = new Map(mainSites);
+  for (const value of domains) {
+    const domain = siteDomain(value);
+    let parent = domain;
+    while (parent && !mainSites.has(parent)) {
+      const dot = parent.indexOf('.');
+      parent = dot < 0 ? '' : parent.slice(dot + 1);
+    }
+    if (parent) targets.set(domain, mainSites.get(parent));
+  }
+  return targets;
+}
+
 export function gamBrowserSizes(items = []) {
   const special = { FLUID: 'fluid', INTERSTITIAL: 'out-of-page', NATIVE: 'native' };
   return [...new Set(items.flatMap(item => {
@@ -18,23 +34,22 @@ export function gamBrowserSizes(items = []) {
   }))];
 }
 export const defaultBatchUnitTemplates = Object.freeze([
-  { type: 'banner', bannerNo: 1, suffix: 'detail_banner_01' },
-  { type: 'banner', bannerNo: 2, suffix: 'detail_banner_02' },
+  { type: 'banner', suffix: 'detail_banner_01' },
+  { type: 'banner', suffix: 'detail_banner_02' },
   { type: 'anchor', suffix: 'home_anchor_bottom_01' },
-  { type: 'banner', bannerNo: 1, suffix: 'home_banner_01' },
-  { type: 'banner', bannerNo: 2, suffix: 'home_banner_02' },
-  { type: 'banner', bannerNo: 3, suffix: 'home_banner_03' },
+  { type: 'banner', suffix: 'home_banner_01' },
+  { type: 'banner', suffix: 'home_banner_02' },
+  { type: 'banner', suffix: 'home_banner_03' },
   { type: 'interstitial', suffix: 'home_interstitial_01' }
 ].map(template => Object.freeze(template)));
-export const batchUnitTemplates = defaultBatchUnitTemplates;
+const placementNames = new Set(defaultBatchUnitTemplates.map(template => template.suffix));
 
-function suffix(row) {
-  if (row.fixedSuffix) return row.fixedSuffix;
-  if (row.type === 'anchor') return 'home_anchor_bottom_01';
-  if (row.type === 'interstitial') return 'home_interstitial_01';
-  if (row.type !== 'banner' || !Number.isInteger(row.bannerNo) || row.bannerNo < 1 || row.bannerNo > 999)
-    throw new Error('广告类型或 Banner 序号无效');
-  return 'home_banner_' + String(row.bannerNo).padStart(2, '0');
+export function gamPlacementLabel(value) {
+  const name = String(value ?? '');
+  const siteSuffix = name.match(/^(.+?)_([0-9a-f]{16}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i);
+  const datedName = name.match(/^\d{6}-[a-z0-9-]+(?:\.[a-z0-9-]+)+-(\w+)$/i);
+  const placement = siteSuffix?.[1] ?? datedName?.[1];
+  return placementNames.has(placement) ? placement : name;
 }
 
 function siteIdentifier(domain) {
@@ -47,48 +62,34 @@ function siteIdentifier(domain) {
 }
 
 export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows,
-  description = '', adsenseEnabled = false, targetWindow = '', single = false }) {
+  description = '', adsenseEnabled = false, targetWindow = '' }) {
   if (!accountId || !siteNames.length) throw new Error('请选择账号和网站');
-  if (!single) {
-    if (!rows.length) throw new Error('请至少保留一个广告模板');
-    const suffixes = rows.map(suffix);
-    const allowed = new Set(batchUnitTemplates.map(template => template.suffix));
-    if (new Set(suffixes).size !== suffixes.length || suffixes.some(value => !allowed.has(value)))
-      throw new Error('请选择不同的批量预设模板');
-  }
-  if (single && (rows.length !== 1 || siteNames.length !== 1)) throw new Error('创建单个时只能选择一个网站和版位');
+  if (!rows.length) throw new Error('请至少保留一个广告模板');
+  const suffixes = rows.map(row => row.fixedSuffix);
+  if (new Set(suffixes).size !== suffixes.length || suffixes.some(value => !placementNames.has(value)))
+    throw new Error('请选择不同的新版广告版位');
   const targets = siteNames.flatMap(siteName => {
     const base = siteDomain(sites.find(item => item.name === siteName)?.url || '');
     if (!base) throw new Error('所选网站域名无效，请重新加载 GAM Sites');
     const selected = domainChoices[siteName]?.length ? domainChoices[siteName] : [base];
-    if (single && selected.length > 1) throw new Error('创建单个时只能选择一个子网站');
     return selected.map(value => {
       const domain = siteDomain(value);
       if (!belongsToSite(domain, base)) throw new Error('子网站必须属于所选主网站：' + base);
       return { siteName, domain };
     });
   });
-  if (!rows.length || rows.length > 100 || rows.length * targets.length > 100) throw new Error('每批最多创建 100 个广告单元');
+  if (rows.length * targets.length > 100) throw new Error('每批最多创建 100 个广告单元');
   if (new Set(targets.map(item => item.domain)).size !== targets.length) throw new Error('同一域名只能选择一次');
-  const items = targets.flatMap(({ siteName, domain }) => rows.map(row => {
-    if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
-    const unitSuffix = suffix(row);
+  const items = targets.flatMap(({ siteName, domain }) => {
     const identifier = siteIdentifier(domain);
-    const customCode = single ? String(row.code || '').trim().replaceAll('{domain}', domain) : '';
-    const customName = single ? String(row.name || '').trim().replaceAll('{domain}', domain) : '';
-    const code = (customCode || unitSuffix) + '_' + identifier;
-    return { gamAccountId: accountId, siteName, domain, code,
-      name: (customName || unitSuffix) + '_' + identifier,
-      sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
-  }));
-  if (items.some(item => item.code.length > 100 || item.name.length > 255))
-    throw new Error('广告单元代码最多 100 字符，名称最多 255 字符');
-  const codes = new Set(), names = new Set();
-  for (const item of items) {
-    const code = item.code.toLowerCase(), name = item.name.toLowerCase();
-    if (codes.has(code)) throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
-    if (names.has(name)) throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
-    codes.add(code); names.add(name);
-  }
+    return rows.map(row => {
+      if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
+      const code = row.fixedSuffix + '_' + identifier;
+      return { gamAccountId: accountId, siteName, domain, code, name: code,
+        sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
+    });
+  });
+  if (new Set(items.map(item => item.code)).size !== items.length)
+    throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
   return items;
 }

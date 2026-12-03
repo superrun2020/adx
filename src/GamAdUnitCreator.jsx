@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Col, Collapse, Empty, Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Switch, Tabs, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { CloseOutlined, FilterOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { batchUnitTemplates, defaultBatchUnitTemplates, belongsToSite, gamBrowserSizes, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
+import { defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
 import { activatableDomainUnit, archivableDomainUnit, bulkUnitSignature, domainMatchesTarget, filterGamUnits, indexCreationRecords, parseDomainLines, resolveAdUnitDomain, scanGamUnits, unitActionBatches } from './gam-unit-domains.mjs';
 import { sessionFetch } from './sessionFetch.js';
 
@@ -10,20 +10,13 @@ const { Text, Title } = Typography;
 const bannerSizes = ['320x50', '336x280', '250x250', '300x250'];
 const interstitialSizes = ['fluid', 'out-of-page', 'native', '1x1', '480x320', '768x1024', '1024x768', '320x480'];
 const sizeLabels = { fluid: '自适应尺寸 (FLUID)', 'out-of-page': '页外 (INTERSTITIAL)', native: '自定义呈现/原生 (NATIVE)' };
-const unitTypes = [
-  { value: 'banner', label: '横幅广告 (Banner)', sizes: bannerSizes },
-  { value: 'interstitial', label: '插页式广告 (INT)', sizes: interstitialSizes },
-  { value: 'anchor', label: '锚定广告 (ANC)', sizes: ['320x50'] }
-];
-const typeFor = value => unitTypes.find(item => item.value === value) || unitTypes[0];
+const templateSizes = { banner: bannerSizes, interstitial: interstitialSizes, anchor: ['320x50'] };
 const sizeOptions = (values, available = []) => [...new Set([...values, ...available])]
   .map(value => ({ value, label: sizeLabels[value] || value }));
-const newRow = (type = 'banner', bannerNo = 1) => ({
-  id: Math.random().toString(36).slice(2), type, bannerNo, sizes: [...typeFor(type).sizes], name: '', code: ''
+const placementRow = template => ({
+  fixedSuffix: template.suffix, type: template.type, sizes: [...templateSizes[template.type]]
 });
-const initialBatch = () => defaultBatchUnitTemplates.map(template => ({
-  ...newRow(template.type, template.bannerNo), fixedSuffix: template.suffix
-}));
+const initialBatch = () => defaultBatchUnitTemplates.map(placementRow);
 const duplicateMessage = error => ({
   ad_unit_already_created: '当前 GAM 账号已有相同代码的创建记录',
   ad_unit_name_already_created: '当前 GAM 账号已有相同名称的创建记录',
@@ -41,33 +34,6 @@ async function api(path, options = {}) {
   return payload;
 }
 
-function SiteDomainPicker({ site, knownDomains, selected, search, single, onSearch, onSelect }) {
-  const base = siteDomain(site.url);
-  const children = [...new Set(knownDomains.filter(domain => domain !== base && belongsToSite(domain, base)))];
-  const query = search.trim();
-  const inputDomain = siteDomain(query);
-  const validChild = inputDomain !== base && belongsToSite(inputDomain, base);
-  const matched = children.includes(inputDomain);
-  const searchPart = query.replace(/^https?:\/\//i, '').toLowerCase();
-  const shown = children.filter(domain => domain.includes(searchPart));
-  const choose = domain => onSelect(single ? [domain] : [...new Set([...selected, domain])]);
-  return <Card size="small" title={<Space><span>{base || site.url}</span><Tag>{children.length} 个已知子网站</Tag></Space>} style={{ marginTop: 12 }} bodyStyle={{ padding: 12 }}>
-    <Text type="secondary">来自此 GAM 账号的已同步报表及本站创建记录。{single ? '创建单个时选择一个。' : '可多选，按子网站分别创建。'}不选时使用主网站。</Text>
-    {children.length > 0 ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10 }}>
-      {shown.map(domain => <Checkbox key={domain} checked={selected.includes(domain)} onChange={event => onSelect(event.target.checked ? (single ? [domain] : [...new Set([...selected, domain])]) : selected.filter(value => value !== domain))}>{domain}</Checkbox>)}
-      {!shown.length && <Text type="secondary">没有匹配的已知子网站</Text>}
-    </div> : <div style={{ marginTop: 8 }}><Text type="secondary">暂无已同步的子网站，可在下方输入。</Text></div>}
-    <Input.Search style={{ marginTop: 12 }} value={search} onChange={event => onSearch(event.target.value)}
-      placeholder={'输入子网站或完整网址，例如 news.' + base} enterButton="选择此网站"
-      onSearch={() => { if (validChild) choose(inputDomain); }}
-      disabled={!base} />
-    {query && <div style={{ marginTop: 8 }}>
-      {validChild ? <Text type={matched ? 'success' : 'warning'}>{matched ? '匹配成功：该账号已有子网站记录' : '域名属于所选主网站，但尚无同步记录；可手动使用'}：{inputDomain}</Text>
-        : <Text type="danger">{inputDomain === base ? '输入的是主网站，无需添加；不选子网站即可使用' : '未匹配：请输入属于 ' + base + ' 的子网站'}</Text>}
-    </div>}
-    {selected.length > 0 && <div style={{ marginTop: 10 }}><Text type="secondary">本次使用：</Text>{selected.map(domain => <Tag closable key={domain} onClose={() => onSelect(selected.filter(value => value !== domain))}>{domain}{children.includes(domain) ? '' : ' · 手动输入'}</Tag>)}</div>}
-  </Card>;
-}
 function remoteSizes(values) {
   return (values || []).map(item => {
     const size = item.size || {};
@@ -81,25 +47,6 @@ function browserSizes(values) {
     if (size.sizeType === 'PIXEL') return size.width + 'x' + size.height;
     return { FLUID: 'fluid', INTERSTITIAL: 'out-of-page', NATIVE: 'native' }[size.sizeType] || '';
   }).filter(Boolean);
-}
-
-function UnitFields({ row, index, onChange, onRemove, networkSizes, publishing }) {
-  const { fixedSuffix } = row;
-  const template = typeFor(row.type);
-  return <Card size="small" title={fixedSuffix || '广告单元 ' + (index + 1)} style={{ marginBottom: 12 }}
-    extra={fixedSuffix && <Space size={4}>
-      <Tag style={{marginInlineEnd:0}}>{template.label}</Tag>
-      <Button size="small" type="text" icon={<CloseOutlined/>} title="移除模板"
-        aria-label={fixedSuffix + ' · 移除模板'} disabled={publishing} onClick={onRemove}/>
-    </Space>}>
-    <Row gutter={[16, 12]}>
-      {!fixedSuffix && <Col xs={24} sm={row.type === 'banner' ? 12 : 24}><Text>广告类型</Text><Select style={{ width: '100%', marginTop: 6 }} value={row.type} options={unitTypes.map(item => ({ value: item.value, label: item.label }))} onChange={type => onChange({ type, bannerNo: 1, sizes: [...typeFor(type).sizes], name: '', code: '' })}/></Col>}
-      {!fixedSuffix && row.type === 'banner' && <Col xs={24} sm={12}><Text>Banner 序号</Text><InputNumber min={1} max={999} precision={0} style={{ width: '100%', marginTop: 6 }} value={row.bannerNo} onChange={bannerNo => onChange({ bannerNo })}/></Col>}
-      <Col span={24}><Text type="secondary">尺寸模板：{template.sizes.map(size => sizeLabels[size] || size).join('、')}；GAM 账号可选尺寸 {networkSizes.length} 种</Text><Select mode="tags" tokenSeparators={[',', '，']} style={{ width: '100%', marginTop: 6 }} value={row.sizes} options={sizeOptions(template.sizes, networkSizes)} placeholder="选择尺寸，或输入宽x高" onChange={sizes => onChange({ sizes })}/></Col>
-      {!fixedSuffix && <Col xs={24} sm={12}><Text>广告单元名称前缀（可选）</Text><Input style={{ marginTop: 6 }} value={row.name} maxLength={220} placeholder={row.type === 'banner' ? 'home_banner_' + String(row.bannerNo).padStart(2, '0') : row.type === 'anchor' ? 'home_anchor_bottom_01' : 'home_interstitial_01'} onChange={event => onChange({ name: event.target.value })}/></Col>}
-      {!fixedSuffix && <Col xs={24} sm={12}><Text>广告单元代码前缀（可选）</Text><Input style={{ marginTop: 6 }} value={row.code} maxLength={80} placeholder={row.type === 'banner' ? 'home_banner_' + String(row.bannerNo).padStart(2, '0') : row.type === 'anchor' ? 'home_anchor_bottom_01' : 'home_interstitial_01'} onChange={event => onChange({ code: event.target.value })}/></Col>}
-    </Row>
-  </Card>;
 }
 
 export default function GamAdUnitCreator({ accounts = [] }) {
@@ -117,16 +64,22 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const [savingEdit, setSavingEdit] = useState(false), [archiving, setArchiving] = useState(false);
   const siteGeneration = useRef(0);
   const listGeneration = useRef(0);
-  const [open, setOpen] = useState(false), [mode, setMode] = useState('batch');
-  const [accountId, setAccountId] = useState(null), [siteNames, setSiteNames] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [accountId, setAccountId] = useState(null), [selectedDomains, setSelectedDomains] = useState([]);
   const [sites, setSites] = useState([]), [knownDomains, setKnownDomains] = useState([]);
   const [networkSizes, setNetworkSizes] = useState([]), [sizeBusy, setSizeBusy] = useState(false);
   const [sizeError, setSizeError] = useState('');
-  const [domainChoices, setDomainChoices] = useState({}), [domainSearch, setDomainSearch] = useState({});
+  const [domainSearch, setDomainSearch] = useState('');
   const [nextSites, setNextSites] = useState('');
   const [inventoryBusy, setInventoryBusy] = useState(false), [inventoryError, setInventoryError] = useState('');
   const [inventoryVersion, setInventoryVersion] = useState(0);
-  const [single, setSingle] = useState(newRow()), [batchRows, setBatchRows] = useState(initialBatch);
+  const [batchRows, setBatchRows] = useState(initialBatch);
+  const siteTargets = useMemo(() => gamSiteTargets(sites, [...knownDomains, ...selectedDomains]),
+    [sites, knownDomains, selectedDomains]);
+  const typedDomain = siteDomain(domainSearch);
+  const manualTarget = typedDomain && !siteTargets.has(typedDomain) && gamSiteTargets(sites, [typedDomain]).has(typedDomain);
+  const websiteOptions = [...siteTargets.keys()].sort().map(domain => ({ value: domain, label: domain }));
+  if (manualTarget) websiteOptions.unshift({ value: typedDomain, label: typedDomain + '（手动输入）' });
   const [description, setDescription] = useState(''), [adsenseEnabled, setAdsenseEnabled] = useState(false);
   const [targetWindow, setTargetWindow] = useState('TOP');
   const [creations, setCreations] = useState([]), [results, setResults] = useState([]);
@@ -251,7 +204,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const chooseAccount = value => {
     siteGeneration.current += 1;
     setAccountId(value); setSites([]); setKnownDomains([]); setNetworkSizes([]); setSizeError(''); setNextSites('');
-    setSiteNames([]); setDomainChoices({}); setDomainSearch({}); setInventoryError('');
+    setSelectedDomains([]); setDomainSearch(''); setInventoryError('');
   };
   const loadMoreSites = async () => {
     if (!nextSites || !accountId || inventoryBusy) return;
@@ -266,31 +219,27 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     finally { if (generation === siteGeneration.current) setInventoryBusy(false); }
   };
   const openCreator = () => {
-    setMode('batch'); setSingle(newRow()); setBatchRows(initialBatch()); setResults([]);
+    setBatchRows(initialBatch()); setResults([]);
     setDescription(''); setAdsenseEnabled(false); setTargetWindow('TOP');
-    chooseAccount(filterAccountId && activeAccounts.some(item => item.id === filterAccountId) ? filterAccountId : null);
+    chooseAccount(activeAccounts.find(item => item.id === lastQuery?.accountId)?.id
+      ?? (activeAccounts.length === 1 ? activeAccounts[0].id : null));
     setOpen(true);
   };
-  const updateBatchRow = (id, changes) => setBatchRows(previous => previous.map(row => row.id === id ? { ...row, ...changes } : row));
   const addBatchTemplate = suffix => {
-    const template = batchUnitTemplates.find(item => item.suffix === suffix);
-    if (template) setBatchRows(previous => [...previous, {
-      ...newRow(template.type, template.bannerNo), fixedSuffix: template.suffix
-    }]);
+    setBatchRows(previous => defaultBatchUnitTemplates.flatMap(template => {
+      const current = previous.find(item => item.fixedSuffix === template.suffix);
+      return current ? [current] : template.suffix === suffix ? [placementRow(template)] : [];
+    }));
   };
-  const preparedItems = () => prepareGamUnitItems({ accountId, siteNames, sites, domainChoices,
-    rows: mode === 'single' ? [single] : batchRows,
-    description, adsenseEnabled, targetWindow, single: mode === 'single' });
   const publish = async () => {
-    let items;
-    try { items = preparedItems(); } catch (error) { message.warning(error.message); return; }
+    if (publishing || previewError || !previewItems.length) return;
+    const items = previewItems;
     setPublishing(true);
     try {
-      const result = mode === 'single'
-        ? await api('/api/admin/gam-ad-units', { method: 'POST', body: JSON.stringify(items[0]) })
-        : await api('/api/admin/gam-ad-units/batch', { method: 'POST', body: JSON.stringify({ gamAccountId: accountId, items }) });
-      const rows = mode === 'single' ? [{ status: 'created', code: items[0].code, domain: items[0].domain, item: result.item }]
-        : (result.results || []).map(row => ({ ...row, domain: items[row.index]?.domain || '' }));
+      const result = await api('/api/admin/gam-ad-units/batch', {
+        method: 'POST', body: JSON.stringify({ gamAccountId: accountId, items })
+      });
+      const rows = (result.results || []).map(row => ({ ...row, domain: items[row.index]?.domain || '' }));
       setResults(rows); setOpen(false); await loadCreations();
       if (!lastQuery?.accountId || lastQuery.accountId === accountId) await searchUnits(lastQuery || { accountId: null, name: '', domain: '', status: '' });
       const failures = rows.filter(row => row.status === 'failed').length;
@@ -458,13 +407,30 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     } catch (error) { setBulkError('操作前核对失败，未执行批量操作：' + error.message); }
     finally { setBulkBusy(false); }
   };
-  let previewItems = [], previewError = '';
+  let previewItems = [], skippedItems = 0, previewError = '';
   try {
-    if (accountId && siteNames.length) previewItems = preparedItems();
-    const existing = creations.filter(row => Number(row.gamAccountId) === Number(accountId));
-    for (const item of previewItems) {
-      if (existing.some(row => row.adUnitCode?.toLowerCase() === item.code.toLowerCase())) { previewError = '当前账号已有相同代码：' + item.code; break; }
-      if (existing.some(row => row.displayName?.toLowerCase() === item.name.toLowerCase())) { previewError = '当前账号已有相同名称：' + item.name; break; }
+    if (accountId && selectedDomains.length) {
+      const domainChoices = Object.create(null);
+      for (const domain of selectedDomains) {
+        const site = siteTargets.get(domain);
+        if (!site) throw new Error('网站目录已更新，请重新选择 ' + domain);
+        (domainChoices[site.name] ??= []).push(domain);
+      }
+      const planned = prepareGamUnitItems({ accountId, siteNames: Object.keys(domainChoices), sites,
+        domainChoices, rows: batchRows, description, adsenseEnabled, targetWindow });
+      const existing = new Map();
+      for (const row of creations) {
+        if (Number(row.gamAccountId) !== Number(accountId)) continue;
+        const key = row.domain + ':' + gamPlacementLabel(row.adUnitCode);
+        if (!existing.has(key) || row.status === 'created') existing.set(key, row);
+      }
+      previewItems = planned.filter(item => {
+        const record = existing.get(item.domain + ':' + gamPlacementLabel(item.code));
+        if (record?.status === 'failed')
+          throw new Error(item.domain + ' 的 ' + gamPlacementLabel(item.name) + ' 有失败记录，请在同步记录中重试');
+        return !record;
+      });
+      skippedItems = planned.length - previewItems.length;
     }
   } catch (error) { previewError = error.message; }
   const accountOptions = activeAccounts.map(item => ({ value: item.id, label: item.name + '（' + item.networkCode + '）' }));
@@ -475,15 +441,17 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const selectedActivatable = selectedRows.filter(row => ['ARCHIVED', 'INACTIVE'].includes(row.status));
   const historyColumns = [
     { title: '账号', dataIndex: 'networkCode', width: 135 }, { title: '网站', dataIndex: 'domain', width: 170 },
-    { title: '广告单元', dataIndex: 'displayName', width: 210 }, { title: '代码', dataIndex: 'adUnitCode', width: 200 },
+    { title: '广告单元', dataIndex: 'displayName', width: 210, render: value => <span title={value}>{gamPlacementLabel(value)}</span> },
+    { title: '代码', dataIndex: 'adUnitCode', width: 200 },
     { title: '状态', dataIndex: 'status', width: 95, render: value => <Tag color={value === 'created' ? 'green' : 'red'}>{value === 'created' ? '已同步' : '失败'}</Tag> },
     { title: 'GAM 资源名 / 错误', width: 280, ellipsis: true, render: (_, row) => row.providerId || row.publishError },
     { title: '操作', width: 80, render: (_, row) => row.status === 'failed' && <Popconfirm title={'重试同步 ' + row.adUnitCode + '？'} onConfirm={() => retry(row)}><Button size="small" loading={retrying === row.id}>重试</Button></Popconfirm> }
   ];
   const remoteColumns = [
-    { title: '广告单元', dataIndex: 'displayName', width: 330, className:'inventory-identity-cell', render: (value, row) => <div className="table-identity">
-      <strong>{value}</strong><span title={row.adUnitCode} className="gam-inventory-code">{row.adUnitCode || '—'}</span>
-    </div> },
+    { title: '广告单元', dataIndex: 'displayName', width: 330, className:'inventory-identity-cell', render: (value, row) =>
+      <Text strong title={value} copyable={row.adUnitCode ? { text: row.adUnitCode, tooltips: ['复制 GAM 代码', '已复制'] } : false}>
+        {gamPlacementLabel(value)}
+      </Text> },
     { title: 'GAM 账号', dataIndex: 'accountName', width: 190, render: value => <><span className="inventory-cell-label">GAM 账号</span>{value}</> },
     { title: '网站 / 归属依据', dataIndex: 'mainDomain', width: 240, render: (value, row) => <div className="table-identity">
       <span className="inventory-cell-label">网站 / 归属依据</span>
@@ -610,61 +578,57 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         <Text type="secondary">只修改浏览器尺寸；原有视频/音频尺寸及其他 GAM 设置保持不变。</Text>
       </Space>}
     </Modal>
-    <Modal title="新建广告单元" open={open} width={760} onCancel={() => { if (!publishing) setOpen(false); }} maskClosable={!publishing} closable={!publishing} footer={<Space><Button disabled={publishing} onClick={() => setOpen(false)}>取消</Button><Button type="primary" loading={publishing} disabled={inventoryBusy || Boolean(previewError) || !previewItems.length} onClick={publish}>{mode === 'batch' ? '批量创建' : '创建并同步'}</Button></Space>}>
-      <div style={{ maxHeight: '68vh', overflowY: 'auto', paddingRight: 8 }}>
+    <Modal title="新建广告单元" open={open} width={680} onCancel={() => { if (!publishing) setOpen(false); }}
+      maskClosable={!publishing} closable={!publishing} onOk={publish} okText="创建广告单元" cancelText="取消"
+      confirmLoading={publishing} cancelButtonProps={{ disabled: publishing }}
+      okButtonProps={{ disabled: inventoryBusy || Boolean(previewError) || !previewItems.length }}>
+      <Space direction="vertical" size={14} style={{ width: '100%' }}>
         <Row gutter={[16, 12]}>
-          <Col xs={24} sm={12}><Text><Text type="danger">* </Text>账号</Text><Select showSearch optionFilterProp="label" style={{ width: '100%', marginTop: 6 }} placeholder="请选择账号" value={accountId} onChange={chooseAccount} options={accountOptions}/></Col>
-          <Col xs={24} sm={12}><Text><Text type="danger">* </Text>网站</Text><Select mode={mode === 'batch' ? 'multiple' : undefined} showSearch optionFilterProp="label" style={{ width: '100%', marginTop: 6 }} placeholder="从 GAM Sites 选择网站" value={mode === 'batch' ? siteNames : siteNames[0]} onChange={value => setSiteNames(Array.isArray(value) ? value : value ? [value] : [])} loading={inventoryBusy} disabled={!accountId} options={sites.map(item => ({ value: item.name, label: siteDomain(item.url) + (item.approvalStatus ? ' · ' + item.approvalStatus : '') }))}/>{nextSites && <Button size="small" onClick={loadMoreSites} loading={inventoryBusy}>加载更多网站</Button>}</Col>
-          <Col span={24}><Alert type="info" showIcon message="新版命名格式" description="默认使用新版版位名，不含日期或域名。系统自动追加网站识别码，保证同一 GAM 账号内名称和代码唯一；创建在网络根单元下。"/></Col>
+          <Col xs={24} sm={10}><label>GAM 账号<Select aria-label="创建账号" showSearch optionFilterProp="label"
+            style={{ width: '100%', marginTop: 6 }} placeholder="请选择账号" value={accountId}
+            disabled={publishing} onChange={chooseAccount} options={accountOptions}/></label></Col>
+          <Col xs={24} sm={14}><label>网站域名<Select aria-label="网站域名" mode="multiple" showSearch
+            filterOption={(query, option) => option.value === typedDomain || option.value.includes(query.trim().toLowerCase())}
+            style={{ width: '100%', marginTop: 6 }} placeholder="搜索主域名或子域名" value={selectedDomains}
+            searchValue={domainSearch} onSearch={setDomainSearch} onChange={value => { setSelectedDomains(value); setDomainSearch(''); }}
+            loading={inventoryBusy} disabled={!accountId || publishing} options={websiteOptions}/></label>
+            {nextSites && <Button size="small" type="link" onClick={loadMoreSites} disabled={publishing} loading={inventoryBusy}>加载更多网站</Button>}</Col>
         </Row>
-        {inventoryError && <Alert type="error" style={{ marginTop: 12 }} showIcon message={'GAM 目录加载失败：' + inventoryError} action={<Button size="small" onClick={() => setInventoryVersion(value => value + 1)}>重试</Button>}/>}
-        {accountId && <Text type={sizeError ? 'warning' : 'secondary'} style={{ display: 'block', marginTop: 8 }}>
-          {sizeBusy ? '正在读取该账号的 GAM 尺寸…' : sizeError ? 'GAM 尺寸暂不可用，仍可使用模板或手动输入：' + sizeError : '已读取该账号的 GAM 可选尺寸；模板和手动输入仍可使用。'}
+        {inventoryError && <Alert type="error" showIcon message={'GAM 目录加载失败：' + inventoryError}
+          action={<Button size="small" onClick={() => setInventoryVersion(value => value + 1)}>重试</Button>}/>}
+        <div className="gam-placement-heading">
+          <Text strong>广告版位</Text>
+          {batchRows.length < defaultBatchUnitTemplates.length && <Select aria-label="添加版位" size="small"
+            placeholder="添加版位" popupMatchSelectWidth={false} style={{ minWidth: 120 }} disabled={publishing}
+            value={null} options={defaultBatchUnitTemplates.filter(template => !batchRows.some(row => row.fixedSuffix === template.suffix))
+              .map(template => ({ value: template.suffix, label: template.suffix }))} onChange={addBatchTemplate}/>}
+        </div>
+        <ul className="gam-placement-list" aria-label="所选广告版位">
+          {batchRows.map(row => <li key={row.fixedSuffix}>
+            <span>{row.fixedSuffix}</span><Button size="small" type="text" icon={<CloseOutlined/>} title="移除版位"
+              aria-label={'移除 ' + row.fixedSuffix} disabled={publishing}
+              onClick={() => setBatchRows(previous => previous.filter(item => item.fixedSuffix !== row.fixedSuffix))}/>
+          </li>)}
+          {!batchRows.length && <li>请选择至少一个版位</li>}
+        </ul>
+        {previewError && <Alert type="warning" showIcon message={previewError}/>}
+        {!previewError && selectedDomains.length > 0 && <Text type="secondary" data-testid="gam-unit-preview">
+          {selectedDomains.length} 个网站，本次创建 {previewItems.length} 个顶级广告单元
+          {skippedItems > 0 && '，已存在 ' + skippedItems + ' 个'}
         </Text>}
-        {siteNames.map(siteName => {
-          const site = sites.find(item => item.name === siteName);
-          return site && <SiteDomainPicker key={siteName} site={site} knownDomains={knownDomains}
-            selected={domainChoices[siteName] || []} search={domainSearch[siteName] || ''} single={mode === 'single'}
-            onSearch={value => setDomainSearch(previous => ({ ...previous, [siteName]: value }))}
-            onSelect={value => setDomainChoices(previous => ({ ...previous, [siteName]: value }))}/>;
-        })}
-        {previewError && <Alert type="warning" showIcon style={{ marginTop: 12 }} message={previewError}/>}
-        {previewItems.length > 0 && <Alert type="info" showIcon style={{ marginTop: 12 }}
-          message={'本次将创建 ' + previewItems.length + ' 个广告单元'}
-          description={<div data-testid="gam-unit-preview" style={{ maxHeight: 160, overflowY: 'auto' }}>{previewItems.map((item, index) => <div key={index} style={{ overflowWrap: 'anywhere' }}>{index + 1}. {item.domain}：{item.name}{item.name !== item.code ? ' · ' + item.code : ''}</div>)}</div>}/>}
-        <Tabs style={{ marginTop: 16 }} activeKey={mode} onChange={value => { setMode(value); if (value === 'single') { setSiteNames(previous => previous.slice(0, 1)); setDomainChoices(previous => Object.fromEntries(Object.entries(previous).map(([key, domains]) => [key, domains.slice(0, 1)]))); } }} items={[
-          { key: 'single', label: '创建单个', children: <UnitFields row={single} index={0} networkSizes={networkSizes} onChange={changes => setSingle(previous => ({ ...previous, ...changes }))}/> },
-          { key: 'batch', label: '批量创建', children: <>
-            <Space wrap>
-              <Text>每个域名的创建模板</Text><Tag>{batchRows.length} / {batchUnitTemplates.length}</Tag>
-              {batchRows.length < batchUnitTemplates.length && <Select
-                size="small" placeholder="添加版位" style={{ minWidth: 190 }} disabled={publishing}
-                value={null}
-                options={batchUnitTemplates.filter(template => !batchRows.some(row => row.fixedSuffix === template.suffix))
-                  .map(template => ({ value: template.suffix, label: template.suffix }))}
-                onChange={addBatchTemplate}/>}
-              <Button size="small" disabled={publishing || batchRows.length === defaultBatchUnitTemplates.length &&
-                batchRows.every((row, index) => row.fixedSuffix === defaultBatchUnitTemplates[index].suffix)}
-                onClick={() => setBatchRows(initialBatch())}>恢复截图默认模板</Button>
-            </Space>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-              {batchRows.map(row => <Tag key={row.id}>{row.fixedSuffix}</Tag>)}
-            </div>
-            <Collapse style={{ marginTop: 12 }} items={[{ key: 'sizes', label: '广告尺寸设置', children: batchRows.length
-              ? batchRows.map(row => <UnitFields key={row.id} row={row} networkSizes={networkSizes} publishing={publishing}
-                  onRemove={() => setBatchRows(previous => previous.filter(item => item.id !== row.id))}
-                  onChange={changes => updateBatchRow(row.id, changes)}/>)
-              : <Text type="secondary">请至少保留一个广告模板</Text>
-            }]}/>
-          </> }
-        ]}/>
         <Collapse size="small" items={[{ key: 'advanced', label: '更多设置', children: <Row gutter={[16, 12]}>
+          {sizeError && <Col span={24}><Text type="warning">GAM 尺寸读取失败，可继续使用模板尺寸。</Text></Col>}
+          {batchRows.map(row => <Col span={24} key={row.fixedSuffix}><label>{row.fixedSuffix} 尺寸
+            <Select aria-label={row.fixedSuffix + ' 尺寸'} mode="tags" tokenSeparators={[',', '，']}
+              style={{ width: '100%', marginTop: 6 }} value={row.sizes} loading={sizeBusy} disabled={publishing}
+              options={sizeOptions(templateSizes[row.type], networkSizes)} placeholder="选择尺寸，或输入宽x高"
+              onChange={sizes => setBatchRows(previous => previous.map(item => item.fixedSuffix === row.fixedSuffix ? { ...item, sizes } : item))}/>
+          </label></Col>)}
           <Col span={24}><Text>说明</Text><Input maxLength={500} style={{ marginTop: 6 }} value={description} onChange={event => setDescription(event.target.value)}/></Col>
           <Col xs={12}><Text>目标窗口</Text><Select style={{ width: '100%', marginTop: 6 }} value={targetWindow} onChange={setTargetWindow} options={[{ value: '', label: '继承网络根单元' }, { value: 'TOP', label: 'TOP' }, { value: 'BLANK', label: 'BLANK' }]}/></Col>
           <Col xs={12}><Text>启用 AdSense</Text><div style={{ marginTop: 10 }}><Switch checked={adsenseEnabled} onChange={setAdsenseEnabled}/></div></Col>
         </Row> }]}/>
-        <Text type="secondary">所选域名用于本站关联；GAM 广告单元创建在网络根单元下。手动输入仅验证所属主域名，不代表已通过 GAM 网站审核。</Text>
-      </div>
+      </Space>
     </Modal>
   </Space>;
 }

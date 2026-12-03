@@ -5,6 +5,7 @@ import { BarChartOutlined, DownloadOutlined, FilterOutlined, ReloadOutlined } fr
 import { readCached, rememberRead } from './readCache.js';
 import ReportDateFilter from './ReportDateFilter.jsx';
 import DiagnosticReport from './DiagnosticReport.jsx';
+import { gamPlacementLabel } from './gam-unit-plan.mjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import { sessionFetch } from './sessionFetch.js';
 
@@ -158,7 +159,8 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   };
   const dimensionColumns = dims => dims.map(key => ({
     title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, width:width[key], align:'left',
-    render:value => value === null || value === undefined || value === '' ? '—' : String(value)
+    render:value => value === null || value === undefined || value === '' ? '—'
+      : key === 'adUnit' ? <span title={String(value)}>{gamPlacementLabel(value)}</span> : String(value)
   }));
   const columns = [...dimensionColumns(selectedDimensions),...metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); })];
   const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7

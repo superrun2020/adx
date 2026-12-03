@@ -353,7 +353,7 @@ body {
   justify-items: start;
   gap: 3px;
 }
-.channel-site-name, .gam-inventory-code, .gam-inventory-subdomain { overflow-wrap: anywhere; }
+.channel-site-name, .gam-inventory-subdomain { overflow-wrap: anywhere; }
 .channel-site-name { display: block; color: #34445d; }
 .channel-sites-link, .channel-sites-details summary {
   padding: 0;
@@ -384,8 +384,32 @@ body {
   padding-top: 14px;
   border-top: 1px solid #e9edf3;
 }
-.gam-inventory-table .gam-inventory-code { color: #65748a; }
 .gam-inventory-table .gam-inventory-subdomain { color: #415673; }
+.gam-placement-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.gam-placement-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #dce4ed;
+  border-radius: 6px;
+}
+.gam-placement-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 12px;
+  background: #fff;
+}
+.gam-placement-list li:nth-child(odd) { background: #f5f7fa; }
+.gam-placement-list li + li { border-top: 1px solid #dce4ed; }
 @media (max-width: 1050px) {
   .gam-inventory-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gam-inventory-filters > button { justify-self: start; }
