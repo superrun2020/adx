@@ -26,25 +26,7 @@ export const defaultBatchUnitTemplates = Object.freeze([
   { type: 'banner', bannerNo: 3, suffix: 'home_banner_03' },
   { type: 'interstitial', suffix: 'home_interstitial_01' }
 ].map(template => Object.freeze(template)));
-export const legacyBatchUnitTemplates = Object.freeze([
-  { type: 'banner', bannerNo: 1, suffix: 'banner1' },
-  { type: 'banner', bannerNo: 2, suffix: 'banner2' },
-  { type: 'banner', bannerNo: 3, suffix: 'banner3' },
-  { type: 'interstitial', suffix: 'INT' },
-  { type: 'anchor', suffix: 'ANC' }
-].map(template => Object.freeze(template)));
-export const batchUnitTemplates = Object.freeze([
-  ...defaultBatchUnitTemplates, ...legacyBatchUnitTemplates
-]);
-
-function datePrefix(value) {
-  const match = /^(20\d{2})-(\d{2})-(\d{2})$/.exec(String(value || ''));
-  if (!match) throw new Error('请选择命名日期');
-  const [, year, month, day] = match;
-  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  if (date.toISOString().slice(0, 10) !== value) throw new Error('命名日期无效');
-  return year.slice(-2) + month + day;
-}
+export const batchUnitTemplates = defaultBatchUnitTemplates;
 
 function suffix(row) {
   if (row.fixedSuffix) return row.fixedSuffix;
@@ -55,10 +37,18 @@ function suffix(row) {
   return 'home_banner_' + String(row.bannerNo).padStart(2, '0');
 }
 
-export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows, creationDate,
+function siteIdentifier(domain) {
+  let hash = 0xcbf29ce484222325n;
+  for (const character of domain.toLowerCase()) {
+    hash ^= BigInt(character.charCodeAt(0));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows,
   description = '', adsenseEnabled = false, targetWindow = '', single = false }) {
   if (!accountId || !siteNames.length) throw new Error('请选择账号和网站');
-  const prefix = datePrefix(creationDate);
   if (!single) {
     if (!rows.length) throw new Error('请至少保留一个广告模板');
     const suffixes = rows.map(suffix);
@@ -83,12 +73,12 @@ export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices
   const items = targets.flatMap(({ siteName, domain }) => rows.map(row => {
     if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
     const unitSuffix = suffix(row);
-    const defaultCode = prefix + '-' + domain + '-' + unitSuffix;
-    const customCode = single ? String(row.code || '').trim() : '';
-    const customName = single ? String(row.name || '').trim() : '';
-    const code = customCode ? customCode.replaceAll('{domain}', domain) : defaultCode;
+    const identifier = siteIdentifier(domain);
+    const customCode = single ? String(row.code || '').trim().replaceAll('{domain}', domain) : '';
+    const customName = single ? String(row.name || '').trim().replaceAll('{domain}', domain) : '';
+    const code = (customCode || unitSuffix) + '_' + identifier;
     return { gamAccountId: accountId, siteName, domain, code,
-      name: customName ? customName.replaceAll('{domain}', domain) : unitSuffix + '_' + domain,
+      name: (customName || unitSuffix) + '_' + identifier,
       sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
   }));
   if (items.some(item => item.code.length > 100 || item.name.length > 255))
@@ -96,8 +86,8 @@ export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices
   const codes = new Set(), names = new Set();
   for (const item of items) {
     const code = item.code.toLowerCase(), name = item.name.toLowerCase();
-    if (codes.has(code)) throw new Error('本批次有重复的广告单元代码');
-    if (names.has(name)) throw new Error('本批次有重复的广告单元名称');
+    if (codes.has(code)) throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
+    if (names.has(name)) throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
     codes.add(code); names.add(name);
   }
   return items;
