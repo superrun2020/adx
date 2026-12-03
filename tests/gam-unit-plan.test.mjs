@@ -23,13 +23,11 @@ const options = (overrides = {}) => ({
   rows: rows(), ...overrides
 });
 
-test('new batch names and codes use the placement name and stable site identifier', () => {
+test('new batch names and codes end in the complete selected subdomain', () => {
   const items = prepareGamUnitItems(options());
   const names = ['detail_banner_01', 'detail_banner_02', 'home_anchor_bottom_01',
     'home_banner_01', 'home_banner_02', 'home_banner_03', 'home_interstitial_01'];
-  const identifier = items[0].name.split('_').at(-1);
-  assert.match(identifier, /^[0-9a-f]{16}$/);
-  assert.deepEqual(items.map(item => item.name), names.map(name => name + '_' + identifier));
+  assert.deepEqual(items.map(item => item.name), names.map(name => name + '_finance.dealscoutnest.com'));
   assert.deepEqual(items.map(item => item.code), items.map(item => item.name));
   assert.ok(items.every(item => item.domain === 'finance.dealscoutnest.com'));
 });
@@ -43,17 +41,16 @@ test('full domains resolve to their most specific GAM site in the selected accou
   ]));
 });
 
-test('site identifier is stable per domain and different across domains without exposing dates or domains', () => {
-  const original = prepareGamUnitItems(options());
-  const input = options({
-    domainChoices: { [siteName]: ['news.dealscoutnest.com'] } });
-  const items = prepareGamUnitItems(input);
-  assert.notEqual(original[0].name, items[0].name);
-  for (const item of [...original, ...items]) {
-    assert.doesNotMatch(item.name, /dealscoutnest\.com/i);
-    assert.match(item.name, /_[0-9a-f]{16}$/);
-  }
-  assert.deepEqual(prepareGamUnitItems(input).map(item => item.name), items.map(item => item.name));
+test('generated codes use canonical domains and respect the GAM length limit', () => {
+  const rows = [{ fixedSuffix: 'home_anchor_bottom_01', sizes: ['320x50'] }];
+  const [normalized] = prepareGamUnitItems(options({ rows,
+    domainChoices: { [siteName]: ['https://NEWS.dealscoutnest.com/page'] } }));
+  assert.equal(normalized.code, 'home_anchor_bottom_01_news.dealscoutnest.com');
+
+  const domain = 'a'.repeat(60) + '.dealscoutnest.com';
+  const [maximum] = prepareGamUnitItems(options({ rows, domainChoices: { [siteName]: [domain] } }));
+  assert.equal(maximum.code.length, 100);
+  assert.throws(() => prepareGamUnitItems(options({ rows, domainChoices: { [siteName]: ['a' + domain] } })), /100 字符/);
 });
 
 test('multiple domains receive unique new-format names and codes', () => {
@@ -90,7 +87,7 @@ test('batch rejects empty, duplicate and non-preset templates', () => {
 
 test('one placement can be submitted through the same website workflow', () => {
   const [item] = prepareGamUnitItems(options({ rows: [{ fixedSuffix: 'home_anchor_bottom_01', sizes: ['320x50'] }] }));
-  assert.match(item.name, /^home_anchor_bottom_01_[0-9a-f]{16}$/);
+  assert.equal(item.name, 'home_anchor_bottom_01_finance.dealscoutnest.com');
   assert.equal(item.code, item.name);
 });
 

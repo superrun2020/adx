@@ -52,15 +52,6 @@ export function gamPlacementLabel(value) {
   return placementNames.has(placement) ? placement : name;
 }
 
-function siteIdentifier(domain) {
-  let hash = 0xcbf29ce484222325n;
-  for (const character of domain.toLowerCase()) {
-    hash ^= BigInt(character.charCodeAt(0));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return hash.toString(16).padStart(16, '0');
-}
-
 export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows,
   description = '', adsenseEnabled = false, targetWindow = '' }) {
   if (!accountId || !siteNames.length) throw new Error('请选择账号和网站');
@@ -80,16 +71,11 @@ export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices
   });
   if (rows.length * targets.length > 100) throw new Error('每批最多创建 100 个广告单元');
   if (new Set(targets.map(item => item.domain)).size !== targets.length) throw new Error('同一域名只能选择一次');
-  const items = targets.flatMap(({ siteName, domain }) => {
-    const identifier = siteIdentifier(domain);
-    return rows.map(row => {
-      if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
-      const code = row.fixedSuffix + '_' + identifier;
-      return { gamAccountId: accountId, siteName, domain, code, name: code,
-        sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
-    });
-  });
-  if (new Set(items.map(item => item.code)).size !== items.length)
-    throw new Error('新版位生成了重复的网站识别码，请检查所选网站');
-  return items;
+  return targets.flatMap(({ siteName, domain }) => rows.map(row => {
+    if (!row.sizes?.length) throw new Error('每个广告单元至少选择一个尺寸');
+    const code = row.fixedSuffix + '_' + domain;
+    if (code.length > 100) throw new Error(code + ' 超过 GAM 广告单元代码的 100 字符上限');
+    return { gamAccountId: accountId, siteName, domain, code, name: code,
+      sizes: [...row.sizes], description, adsenseEnabled, targetWindow };
+  }));
 }
