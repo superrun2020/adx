@@ -1,4 +1,7 @@
 export default {
+  "，自动编号 ": ", auto-numbered ",
+  "代码": "Code",
+  "创建明细": "Creation details",
   "现有渠道": "Existing channels",
   "刷新 GAM 域名": "Refresh GAM domains",
   "查看域名": "View domains",

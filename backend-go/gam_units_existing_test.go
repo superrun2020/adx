@@ -18,11 +18,11 @@ func TestCreateGamDirectExistingRemoteUnit(t *testing.T) {
 	const remoteName = "networks/123456/adUnits/42"
 
 	for _, tc := range []struct {
-		name, remoteDisplayName, remoteCode, wantError string
+		name, remoteDisplayName, remoteCode, wantCode string
 	}{
-		{name: "matching remote unit is rejected", remoteDisplayName: "news.example.com-banner1", remoteCode: "news.example.com-banner1", wantError: "ad_unit_already_exists_in_gam"},
-		{name: "conflicting remote code is rejected", remoteDisplayName: "different placement", remoteCode: "news.example.com-banner1", wantError: "ad_unit_already_exists_in_gam"},
-		{name: "matching remote name is rejected", remoteDisplayName: "news.example.com-banner1", remoteCode: "different-code", wantError: "ad_unit_name_already_exists_in_gam"},
+		{name: "matching remote code is numbered", remoteDisplayName: "news.example.com-banner1", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2"},
+		{name: "conflicting remote code is numbered", remoteDisplayName: "different placement", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2"},
+		{name: "matching remote name is preserved", remoteDisplayName: "news.example.com-banner1", remoteCode: "different-code", wantCode: "news.example.com-banner1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ADX_DB_PATH", filepath.Join(t.TempDir(), "adx.sqlite"))
@@ -45,8 +45,13 @@ func TestCreateGamDirectExistingRemoteUnit(t *testing.T) {
 				}
 				if r.Method == http.MethodPost {
 					postCount++
-					t.Errorf("existing remote ad unit must not be created twice")
-					w.WriteHeader(http.StatusConflict)
+					var unit map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&unit)
+					if unit["adUnitCode"] != tc.wantCode || unit["displayName"] != "news.example.com-banner1" {
+						t.Errorf("unexpected new unit: %v", unit)
+					}
+					unit["name"] = "networks/123456/adUnits/43"
+					_ = json.NewEncoder(w).Encode(unit)
 					return
 				}
 				switch r.URL.Path {
@@ -77,15 +82,15 @@ func TestCreateGamDirectExistingRemoteUnit(t *testing.T) {
 			}
 			r := httptest.NewRequest(http.MethodPost, "http://localhost/api/admin/gam-ad-units", nil)
 			item, err := a.createGamDirect(r, input, "admin@example.test", "127.0.0.1", "test-token", root)
-			if err == nil || err.Error() != tc.wantError {
-				t.Fatalf("existing remote unit should fail: item=%v err=%v", item, err)
+			if err != nil || item["adUnitCode"] != tc.wantCode {
+				t.Fatalf("new unit should use available code: item=%v err=%v", item, err)
 			}
 			var count int
 			if err := a.db.QueryRow("SELECT COUNT(*) FROM gam_ad_unit_creations").Scan(&count); err != nil {
 				t.Fatal(err)
 			}
-			if count != 0 || postCount != 0 {
-				t.Fatalf("local rows=%d, remote POSTs=%d; want neither", count, postCount)
+			if count != 1 || postCount != 1 {
+				t.Fatalf("local rows=%d, remote POSTs=%d; want one each", count, postCount)
 			}
 		})
 	}
@@ -173,7 +178,11 @@ func TestBatchGamAdUnitsAcceptsInternalAccountID(t *testing.T) {
 	duplicateBody := `{"gamAccountId":1,"items":[{"siteName":"` + siteName + `","name":"Repeated","code":"unique-one","sizes":["320x50"]},{"siteName":"` + siteName + `","name":"repeated","code":"unique-two","sizes":["320x50"]}]}`
 	duplicateRequest := httptest.NewRequest(http.MethodPost, "/api/admin/gam-ad-units/batch", strings.NewReader(duplicateBody))
 	duplicateRequest = duplicateRequest.WithContext(context.WithValue(duplicateRequest.Context(), userKey{}, user{Email: "admin@example.test"}))
-	if err := a.batchGamAdUnits(httptest.NewRecorder(), duplicateRequest); err == nil || err.Error() != "duplicate_ad_unit_name" {
+	duplicateResponse := httptest.NewRecorder()
+	if err := a.batchGamAdUnits(duplicateResponse, duplicateRequest); err != nil {
 		t.Fatalf("duplicate batch name err=%v", err)
+	}
+	if !strings.Contains(duplicateResponse.Body.String(), `"created":2`) {
+		t.Fatal(duplicateResponse.Body.String())
 	}
 }

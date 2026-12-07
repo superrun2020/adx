@@ -456,24 +456,33 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     const parentName = context.root || await rootAdUnit(network, token);
     if (input?.parentAdUnit && input.parentAdUnit !== parentName) throw new Error('invalid_nested_ad_unit');
     const adUnit = buildGamAdUnit(input, network, parentName);
-    const codeKey = network + ':code:' + adUnit.adUnitCode.toLowerCase();
-    const nameKey = network + ':name:' + adUnit.displayName.toLowerCase();
-    if (creating.has(codeKey) || creating.has(nameKey)) throw new Error('gam_account_busy');
-    creating.add(codeKey); creating.add(nameKey);
+    const baseCode = adUnit.adUnitCode;
+    const allocationKey = network + ':allocation:' + baseCode.toLowerCase();
+    if (creating.has(allocationKey)) throw new Error('gam_account_busy');
+    creating.add(allocationKey);
+    let reservedKey;
     try {
-      if (db.prepare('SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(ad_unit_code)=lower(?)').get(network, adUnit.adUnitCode))
-        throw new Error('ad_unit_already_created');
-      if (db.prepare('SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(display_name)=lower(?)').get(network, adUnit.displayName))
-        throw new Error('ad_unit_name_already_created');
       const sites = context.sites || new Map();
       let site = sites.get(siteName);
       if (!site) { site = getGamSite(network, token, siteName); sites.set(siteName, site); }
       site = await site;
       if (site.name !== siteName) throw new Error('invalid_gam_site');
-      const existing = await findGamAdUnitByCode(network, token, adUnit.adUnitCode);
-      if (existing) throw new Error('ad_unit_already_exists_in_gam');
-      if (await findGamAdUnitByName(network, token, adUnit.displayName)) throw new Error('ad_unit_name_already_exists_in_gam');
       const domain = selectedSiteDomain(site.url, input?.domain);
+      for (let number = 1; number <= 10000; number++) {
+        const code = baseCode + (number > 1 ? '_' + number : '');
+        if (code.length > 100) throw new Error('invalid_ad_unit_code_suffix_length');
+        const key = network + ':code:' + code.toLowerCase();
+        if (creating.has(key)) continue;
+        creating.add(key);
+        let selected = false;
+        try {
+          if (db.prepare('SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(ad_unit_code)=lower(?)').get(network, code)) continue;
+          if (await findGamAdUnitByCode(network, token, code)) continue;
+          adUnit.adUnitCode = code; reservedKey = key; selected = true;
+          break;
+        } finally { if (!selected) creating.delete(key); }
+      }
+      if (!reservedKey) throw new Error('invalid_ad_unit_code_suffix_limit');
       const inserted = db.prepare('INSERT INTO gam_ad_unit_creations(gam_account_id,network_code,site_name,site_url,domain,parent_ad_unit,display_name,ad_unit_code,sizes_json,description,adsense_enabled,target_window,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(gamAccount.id, network, siteName, site.url, domain, parentName, adUnit.displayName, adUnit.adUnitCode,
           JSON.stringify(input.sizes || [input.size]), adUnit.description || '', adUnit.appliedAdsenseEnabled ? 1 : 0,
@@ -485,7 +494,7 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
           .run(String(error.message).slice(0, 500), row.id);
         throw error;
       }
-    } finally { creating.delete(codeKey); creating.delete(nameKey); }
+    } finally { creating.delete(allocationKey); if (reservedKey) creating.delete(reservedKey); }
   };
 
   app.post('/api/admin/gam-ad-units', requireAuth, requireAdmin, route(async (req, res) => {
@@ -499,16 +508,14 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     if (!Array.isArray(inputs) || !inputs.length || inputs.length > 100) throw new Error('invalid_ad_unit_batch');
     const token = await tokenFor(gamAccount);
     const root = await rootAdUnit(gamAccount.network_code, token);
-    const seenCodes = new Set(), seenNames = new Set();
+    const seenCodes = new Set();
     const prepared = inputs.map(input => {
       gamSiteResource(input?.siteName, gamAccount.network_code);
       if (input?.parentAdUnit && input.parentAdUnit !== root) throw new Error('invalid_nested_ad_unit');
       const adUnit = buildGamAdUnit(input, gamAccount.network_code, root);
       const code = adUnit.adUnitCode.toLowerCase();
-      const name = adUnit.displayName.toLowerCase();
       if (seenCodes.has(code)) throw new Error('duplicate_ad_unit_code');
-      if (seenNames.has(name)) throw new Error('duplicate_ad_unit_name');
-      seenCodes.add(code); seenNames.add(name);
+      seenCodes.add(code);
       return { ...input, gamAccountId: gamAccount.id, code: adUnit.adUnitCode };
     });
     const context = { token, root, sites: new Map() };
@@ -519,7 +526,7 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
         const index = offset + position;
         try {
           const item = await createDirect(input, req.user.email, req.ip, context);
-          return { index, code: input.code, siteName: input.siteName, status: 'created', item };
+          return { index, code: item.adUnitCode, siteName: input.siteName, status: 'created', item };
         } catch (error) {
           return { index, code: input.code, siteName: input.siteName, status: 'failed', error: String(error.message).slice(0, 500) };
         }

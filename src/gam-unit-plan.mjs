@@ -46,10 +46,21 @@ const placementNames = new Set(defaultBatchUnitTemplates.map(template => templat
 
 export function gamPlacementLabel(value) {
   const name = String(value ?? '');
-  const siteSuffix = name.match(/^(.+?)_([0-9a-f]{16}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i);
+  const siteSuffix = name.match(/^(.+?)_([0-9a-f]{16}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:_[2-9][0-9]*|_1[0-9]+)?$/i);
   const datedName = name.match(/^\d{6}-[a-z0-9-]+(?:\.[a-z0-9-]+)+-(\w+)$/i);
   const placement = siteSuffix?.[1] ?? datedName?.[1];
   return placementNames.has(placement) ? placement : name;
+}
+
+export function numberGamUnitCodes(items, existingCodes = []) {
+  const occupied = new Set(existingCodes.map(code => String(code).toLowerCase()));
+  return items.map(item => {
+    let code = item.code;
+    for (let number = 2; occupied.has(code.toLowerCase()); number++) code = item.code + '_' + number;
+    if (code.length > 100) throw new Error(code + ' 超过 GAM 广告单元代码的 100 字符上限');
+    occupied.add(code.toLowerCase());
+    return { ...item, code, baseCode: item.code };
+  });
 }
 
 export function prepareGamUnitItems({ accountId, siteNames, sites, domainChoices, rows,

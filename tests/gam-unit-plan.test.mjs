@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, prepareGamUnitItems } from '../src/gam-unit-plan.mjs';
+import { defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, numberGamUnitCodes, prepareGamUnitItems } from '../src/gam-unit-plan.mjs';
 
 test('available browser sizes exclude mobile app sizes and duplicates', () => {
   const items = [
@@ -98,4 +98,16 @@ test('short labels retain the seven recognized placements and preserve other nam
   assert.equal(gamPlacementLabel('home_interstitial_01'), 'home_interstitial_01');
   assert.equal(gamPlacementLabel('261203-news.example.com-banner1'), '261203-news.example.com-banner1');
   assert.equal(gamPlacementLabel('home_banner_04_2a347845f904647c'), 'home_banner_04_2a347845f904647c');
+});
+
+test('repeat creation numbers only the code, retaining original names and base codes', () => {
+  const [item] = prepareGamUnitItems(options({ rows: rows().slice(0,1) }));
+  const [numbered] = numberGamUnitCodes([item], [item.code.toUpperCase(), item.code + '_2']);
+  assert.equal(numbered.code, item.code + '_3');
+  assert.equal(numbered.name, item.name);
+  assert.equal(numbered.baseCode, item.code);
+  assert.equal(gamPlacementLabel(numbered.code), 'detail_banner_01');
+  assert.equal(gamPlacementLabel(item.code + '_10'), 'detail_banner_01');
+  assert.equal(numberGamUnitCodes([item], [])[0].code, item.code);
+  assert.throws(() => numberGamUnitCodes([{ name:'Long', code:'x'.repeat(100) }], ['x'.repeat(100)]), /100 字符/);
 });

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { CloseOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { belongsToSite, defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
+import { belongsToSite, defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, numberGamUnitCodes, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
 import { activatableDomainUnit, archivableDomainUnit, bulkUnitSignature, domainMatchesTarget, filterGamUnits, indexCreationRecords, parseDomainLines, resolveAdUnitDomain, scanGamUnits, unitActionBatches } from './gam-unit-domains.mjs';
 import { sessionFetch } from './sessionFetch.js';
 
@@ -253,7 +253,8 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     setPublishing(true);
     try {
       const result = await api('/api/admin/gam-ad-units/batch', {
-        method: 'POST', body: JSON.stringify({ gamAccountId: accountId, items })
+        method: 'POST', body: JSON.stringify({ gamAccountId: accountId,
+          items: items.map(item => ({ ...item, code: item.baseCode || item.code })) })
       });
       const rows = (result.results || []).map(row => ({ ...row, domain: items[row.index]?.domain || '' }));
       setResults(rows); setOpen(false); await loadCreations();
@@ -423,7 +424,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     } catch (error) { setBulkError('操作前核对失败，未执行批量操作：' + error.message); }
     finally { setBulkBusy(false); }
   };
-  let previewItems = [], skippedItems = 0, previewError = '';
+  let previewItems = [], numberedItems = 0, previewError = '';
   try {
     if (accountId && targetDomains.length) {
       const domainChoices = Object.create(null);
@@ -434,19 +435,10 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       }
       const planned = prepareGamUnitItems({ accountId, siteNames: Object.keys(domainChoices), sites,
         domainChoices, rows: batchRows, description, adsenseEnabled, targetWindow });
-      const existing = new Map();
-      for (const row of creations) {
-        if (Number(row.gamAccountId) !== Number(accountId)) continue;
-        const key = String(row.adUnitCode || '').toLowerCase();
-        if (!existing.has(key) || row.status === 'created') existing.set(key, row);
-      }
-      previewItems = planned.filter(item => {
-        const record = existing.get(item.code);
-        if (record?.status === 'failed')
-          throw new Error(item.domain + ' 的 ' + gamPlacementLabel(item.name) + ' 有失败记录，请在同步记录中重试');
-        return !record;
-      });
-      skippedItems = planned.length - previewItems.length;
+      const existingCodes = [...creations, ...remoteUnits]
+        .filter(row => Number(row.gamAccountId) === Number(accountId)).map(row => row.adUnitCode);
+      previewItems = numberGamUnitCodes(planned, existingCodes);
+      numberedItems = previewItems.filter((item, index) => item.code !== planned[index].code).length;
     }
   } catch (error) { previewError = error.message; }
   const accountOptions = activeAccounts.map(item => ({ value: item.id, label: item.name + '（' + item.networkCode + '）' }));
@@ -641,8 +633,14 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         {previewError && <Alert type="warning" showIcon message={previewError}/>}
         {!previewError && targetDomains.length > 0 && <Text type="secondary" data-testid="gam-unit-preview">
           {targetDomains.length === 1 ? targetDomains[0] : targetDomains.length + ' 个网站'}，本次创建 {previewItems.length} 个顶级广告单元
-          {skippedItems > 0 && '，已存在 ' + skippedItems + ' 个'}
+          {numberedItems > 0 && '，自动编号 ' + numberedItems + ' 个'}
         </Text>}
+        {!previewError && previewItems.length > 0 && <Collapse size="small" items={[{
+          key: 'preview', label: '创建明细', children: <Table size="small" rowKey="code"
+          dataSource={previewItems} pagination={previewItems.length > 5 ? { pageSize: 5, size: 'small' } : false}
+          columns={[{ title: '网站', dataIndex: 'domain' },
+            { title: '名称', dataIndex: 'name', render: gamPlacementLabel },
+            { title: '代码', dataIndex: 'code' }]}/> }]}/>}
         <Collapse size="small" items={[{ key: 'advanced', label: '更多设置', children: <Row gutter={[16, 12]}>
           {sizeError && <Col span={24}><Text type="warning">GAM 尺寸读取失败，可继续使用模板尺寸。</Text></Col>}
           {batchRows.map(row => <Col span={24} key={row.fixedSuffix}><label>{row.fixedSuffix} 尺寸

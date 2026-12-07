@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestDisabledGamAccountCannotCreateAdUnits(t *testing.T) {
 	}
 }
 
-func TestGamCreateRejectsLocalNameAndCodeDuplicates(t *testing.T) {
+func TestGamCreateNumbersCodeAndPreservesName(t *testing.T) {
 	a := testApp(t)
 	if _, err := a.db.Exec("INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,status,created_by) VALUES(1,'First','123456','cipher','active','test')"); err != nil {
 		t.Fatal(err)
@@ -75,15 +76,54 @@ func TestGamCreateRejectsLocalNameAndCodeDuplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "/api/admin/gam-ad-units", nil)
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/v1/networks/123456/sites/1" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": "networks/123456/sites/1", "url": "example.test"})
+			return
+		}
+		if req.Method == http.MethodPost {
+			posts++
+			var unit map[string]any
+			_ = json.NewDecoder(req.Body).Decode(&unit)
+			unit["name"] = "networks/123456/adUnits/" + strconv.Itoa(100+posts)
+			_ = json.NewEncoder(w).Encode(unit)
+			return
+		}
+		filter := req.URL.Query().Get("filter")
+		if strings.Contains(filter, "displayName") {
+			t.Error("creation must not reject duplicate display names")
+		}
+		units := []any{}
+		if strings.Contains(filter, `"banner-a_2"`) {
+			units = append(units, map[string]any{"adUnitCode": "banner-a_2", "status": "ARCHIVED"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"adUnits": units})
+	}))
+	defer server.Close()
+	a.gamClient, a.gamAPIBase = server.Client(), server.URL+"/v1/"
 	for _, tc := range []struct{ name, code, want string }{
-		{"banner a", "new-code", "ad_unit_name_already_created"},
-		{"New name", "BANNER-A", "ad_unit_already_created"},
+		{"banner a", "new-code", "new-code"},
+		{"Banner A", "banner-a", "banner-a_3"},
+		{"Banner A", "banner-a", "banner-a_4"},
 	} {
 		input := map[string]any{"gamAccountId": float64(1), "siteName": "networks/123456/sites/1", "name": tc.name, "code": tc.code, "size": "300x250"}
-		_, err := a.createGamDirect(r, input, "test", "", "test-token", "networks/123456/adUnits/9")
-		if err == nil || err.Error() != tc.want {
-			t.Fatalf("name=%q code=%q err=%v; want %s", tc.name, tc.code, err, tc.want)
+		created, err := a.createGamDirect(r, input, "test", "", "test-token", "networks/123456/adUnits/9")
+		if err != nil || created["adUnitCode"] != tc.want || created["displayName"] != tc.name {
+			t.Fatalf("name=%q code=%q created=%v err=%v; want %s", tc.name, tc.code, created, err, tc.want)
 		}
+	}
+	if !a.exists("SELECT id FROM gam_ad_unit_creations WHERE ad_unit_code='banner-a' AND display_name='Banner A' AND status='planned'") {
+		t.Fatal("original creation was modified")
+	}
+	base := strings.Repeat("x", 100)
+	_, err := a.db.Exec(`INSERT INTO gam_ad_unit_creations(gam_account_id,network_code,site_name,site_url,domain,parent_ad_unit,display_name,ad_unit_code,sizes_json,created_by) VALUES(1,'123456','networks/123456/sites/1','example.test','example.test','networks/123456/adUnits/9','Long',?,'[]','test')`, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := a.reserveGamCreationCode(r, "123456", "test-token", base)
+	if release != nil || err == nil || err.Error() != "invalid_ad_unit_code_suffix_length" {
+		t.Fatalf("length overflow: release=%v err=%v", release != nil, err)
 	}
 }
 

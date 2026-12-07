@@ -212,35 +212,37 @@ test('batch creates real REST resources, isolates networks, and reconciles a fai
   const postsBeforeLink = posts.length;
   const linked = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, domain: 'news.123456.example.com', name: existingName, code: existingCode, size: '300x250' });
-  assert.equal(linked.status, 409);
-  assert.equal(linked.body.error, 'ad_unit_already_exists_in_gam');
-  assert.equal(posts.length, postsBeforeLink);
+  assert.equal(linked.status, 201);
+  assert.equal(linked.body.item.adUnitCode, existingCode + '_2');
+  assert.equal(linked.body.item.displayName, existingName);
+  assert.equal(posts.length, postsBeforeLink + 1);
   const remoteName = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: existingName.toLowerCase(), code: 'new-code-for-existing-name', size: '300x250' });
-  assert.equal(remoteName.status, 409);
-  assert.equal(remoteName.body.error, 'ad_unit_name_already_exists_in_gam');
+  assert.equal(remoteName.status, 201);
+  assert.equal(remoteName.body.item.displayName, existingName.toLowerCase());
   const localName = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: 'banner a', code: 'new-code-for-local-name', size: '300x250' });
-  assert.equal(localName.status, 409);
-  assert.equal(localName.body.error, 'ad_unit_name_already_created');
+  assert.equal(localName.status, 201);
+  assert.equal(localName.body.item.displayName, 'banner a');
   const localCode = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: 'new name for local code', code: 'BANNER-A', size: '300x250' });
-  assert.equal(localCode.status, 409);
-  assert.equal(localCode.body.error, 'ad_unit_already_created');
+  assert.equal(localCode.status, 201);
+  assert.equal(localCode.body.item.adUnitCode, 'BANNER-A_2');
   const duplicateNamesInBatch = await request('/api/admin/gam-ad-units/batch', 'POST', { gamAccountId: 1, items: [
     { siteName: site, name: 'Repeated', code: 'unique-one', size: '300x250' },
     { siteName: site, name: 'repeated', code: 'unique-two', size: '300x250' }
   ] });
-  assert.equal(duplicateNamesInBatch.status, 400);
-  assert.equal(duplicateNamesInBatch.body.error, 'duplicate_ad_unit_name');
-  assert.equal(posts.length, postsBeforeLink);
+  assert.equal(duplicateNamesInBatch.status, 200);
+  assert.equal(duplicateNamesInBatch.body.created, 2);
+  assert.equal(posts.length, postsBeforeLink + 6);
   remoteUnits.set('123456/conflicting-in-gam', { name: 'networks/123456/adUnits/1000',
     parentAdUnit: parent, displayName: 'Different name', adUnitCode: 'conflicting-in-gam',
     adUnitSizes: [{ size: { width: 300, height: 250, sizeType: 'PIXEL' }, environmentType: 'BROWSER' }] });
   const conflict = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: 'Requested name', code: 'conflicting-in-gam', size: '300x250' });
-  assert.equal(conflict.status, 409);
-  assert.equal(posts.length, postsBeforeLink);
+  assert.equal(conflict.status, 201);
+  assert.equal(conflict.body.item.adUnitCode, 'conflicting-in-gam_2');
+  assert.equal(posts.length, postsBeforeLink + 7);
   const beforeInvalid = posts.length;
   const external = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, domain: 'other.example.com', name: 'External', code: 'external', size: '300x250' });
@@ -259,16 +261,17 @@ test('batch creates real REST resources, isolates networks, and reconciles a fai
 
   const duplicate = await request('/api/admin/gam-ad-units/batch', 'POST', { gamAccountId: 1,
     items: [{ siteName: site, name: 'Banner A', code: 'banner-a', sizes: ['300x250'] }] });
-  assert.equal(duplicate.body.failed, 1);
-  assert.equal(posts.length, beforeInvalid);
+  assert.equal(duplicate.body.created, 1);
+  assert.equal(duplicate.body.results[0].code, 'banner-a_3');
+  assert.equal(posts.length, beforeInvalid + 1);
   const wrongSite = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 2,
     siteName: site, name: 'Wrong', code: 'wrong', size: '300x250' });
   assert.equal(wrongSite.status, 400);
-  assert.equal(posts.length, beforeInvalid);
+  assert.equal(posts.length, beforeInvalid + 1);
   const nested = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, parentAdUnit: 'networks/123456/adUnits/8', name: 'Nested', code: 'nested', size: '300x250' });
   assert.equal(nested.status, 400);
-  assert.equal(posts.length, beforeInvalid);
+  assert.equal(posts.length, beforeInvalid + 1);
 
   const other = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 2,
     siteName: 'networks/999999/sites/1',

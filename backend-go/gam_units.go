@@ -243,6 +243,43 @@ func (a *app) unlockCreating(keys ...string) {
 	}
 	a.gamMu.Unlock()
 }
+
+func (a *app) reserveGamCreationCode(r *http.Request, network, token, base string) (string, func(), error) {
+	for number := 1; number <= 10000; number++ {
+		code := base
+		if number > 1 {
+			code += "_" + strconv.Itoa(number)
+		}
+		if len(code) > 100 {
+			return "", nil, errors.New("invalid_ad_unit_code_suffix_length")
+		}
+		key := network + ":code:" + strings.ToLower(code)
+		if !a.lockCreating(key) {
+			continue
+		}
+		var count int
+		err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM gam_ad_unit_creations WHERE network_code=? AND lower(ad_unit_code)=lower(?)", network, code).Scan(&count)
+		if err != nil {
+			a.unlockCreating(key)
+			return "", nil, err
+		}
+		if count > 0 {
+			a.unlockCreating(key)
+			continue
+		}
+		existing, err := a.findGamAdUnitByCode(r, network, token, code)
+		if err != nil || existing != nil {
+			a.unlockCreating(key)
+			if err != nil {
+				return "", nil, err
+			}
+			continue
+		}
+		return code, func() { a.unlockCreating(key) }, nil
+	}
+	return "", nil, errors.New("invalid_ad_unit_code_suffix_limit")
+}
+
 func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, providedToken, providedRoot string) (map[string]any, error) {
 	account, err := a.gamAccount(fieldID(input, "gamAccountId"))
 	if err != nil || account["status"] != "active" || intMap(account, "enabled") != 1 {
@@ -275,18 +312,11 @@ func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, 
 		return nil, err
 	}
 	code := importString(unit["adUnitCode"])
-	name := importString(unit["displayName"])
-	codeKey, nameKey := network+":code:"+strings.ToLower(code), network+":name:"+strings.ToLower(name)
-	if !a.lockCreating(codeKey, nameKey) {
+	allocationKey := network + ":allocation:" + strings.ToLower(code)
+	if !a.lockCreating(allocationKey) {
 		return nil, errors.New("gam_account_busy")
 	}
-	defer a.unlockCreating(codeKey, nameKey)
-	if a.exists("SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(ad_unit_code)=lower(?)", network, code) {
-		return nil, errors.New("ad_unit_already_created")
-	}
-	if a.exists("SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(display_name)=lower(?)", network, name) {
-		return nil, errors.New("ad_unit_name_already_created")
-	}
+	defer a.unlockCreating(allocationKey)
 	site, err := a.getGamSite(r, network, token, siteName)
 	if err != nil {
 		return nil, err
@@ -294,24 +324,16 @@ func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, 
 	if site["name"] != siteName {
 		return nil, errors.New("invalid_gam_site")
 	}
-	existing, err := a.findGamAdUnitByCode(r, network, token, code)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil {
-		return nil, errors.New("ad_unit_already_exists_in_gam")
-	}
-	existingName, err := a.findGamAdUnitByName(r, network, token, name)
-	if err != nil {
-		return nil, err
-	}
-	if existingName != nil {
-		return nil, errors.New("ad_unit_name_already_exists_in_gam")
-	}
 	domain, err := gamSelectedSiteDomain(importString(site["url"]), fieldString(input, "domain"))
 	if err != nil {
 		return nil, err
 	}
+	code, releaseCode, err := a.reserveGamCreationCode(r, network, token, code)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseCode()
+	unit["adUnitCode"] = code
 	rawSizes := input["sizes"]
 	if rawSizes == nil {
 		rawSizes = []any{input["size"]}
@@ -378,7 +400,7 @@ func (a *app) batchGamAdUnits(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	prepared := make([]map[string]any, len(entries))
-	seenCodes, seenNames := make(map[string]bool), make(map[string]bool)
+	seenCodes := make(map[string]bool)
 	for index, value := range entries {
 		item := object(value)
 		if item == nil {
@@ -396,14 +418,10 @@ func (a *app) batchGamAdUnits(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		code := strings.ToLower(importString(unit["adUnitCode"]))
-		name := strings.ToLower(importString(unit["displayName"]))
 		if seenCodes[code] {
 			return errors.New("duplicate_ad_unit_code")
 		}
-		if seenNames[name] {
-			return errors.New("duplicate_ad_unit_name")
-		}
-		seenCodes[code], seenNames[name] = true, true
+		seenCodes[code] = true
 		item["gamAccountId"] = intMap(account, "id")
 		prepared[index] = item
 	}
@@ -429,7 +447,7 @@ func (a *app) batchGamAdUnits(w http.ResponseWriter, r *http.Request) error {
 					log.Printf("gam_ad_unit_batch_failed account=%d index=%d error=%s", intMap(account, "id"), index, detail)
 					results[index] = map[string]any{"index": index, "code": code, "siteName": item["siteName"], "status": "failed", "error": detail}
 				} else {
-					results[index] = map[string]any{"index": index, "code": code, "siteName": item["siteName"], "status": "created", "item": created}
+					results[index] = map[string]any{"index": index, "code": created["adUnitCode"], "siteName": item["siteName"], "status": "created", "item": created}
 				}
 			}
 		}()
