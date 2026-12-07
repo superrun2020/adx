@@ -111,3 +111,17 @@ test('repeat creation numbers only the code, retaining original names and base c
   assert.equal(numberGamUnitCodes([item], [])[0].code, item.code);
   assert.throws(() => numberGamUnitCodes([{ name:'Long', code:'x'.repeat(100) }], ['x'.repeat(100)]), /100 字符/);
 });
+
+test('duplicate display names get parenthesized numbers independently of codes', () => {
+  const [item] = prepareGamUnitItems(options({ rows: rows().slice(0,1) }));
+  const [second] = numberGamUnitCodes([item], [item.code], [item.name]);
+  assert.equal(second.code, item.code + '_2');
+  assert.equal(second.name, item.name + '(2)');
+  assert.equal(second.baseName, item.name);
+  assert.equal(gamPlacementLabel(second.name), 'detail_banner_01(2)');
+  const [third] = numberGamUnitCodes([item], [item.code, second.code], [item.name.toUpperCase(), second.name]);
+  assert.equal(third.name, item.name + '(3)');
+  assert.equal(third.code, item.code + '_3');
+  assert.equal(gamPlacementLabel(item.name + '(10)'), 'detail_banner_01(10)');
+  assert.throws(() => numberGamUnitCodes([{ name:'x'.repeat(255), code:'ok' }], [], ['x'.repeat(255)]), /255 字符/);
+});

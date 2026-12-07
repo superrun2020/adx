@@ -45,21 +45,28 @@ export const defaultBatchUnitTemplates = Object.freeze([
 const placementNames = new Set(defaultBatchUnitTemplates.map(template => template.suffix));
 
 export function gamPlacementLabel(value) {
-  const name = String(value ?? '');
+  const original = String(value ?? '');
+  const numbered = original.match(/^(.*)(\([2-9][0-9]*\)|\(1[0-9]+\))$/);
+  const name = numbered?.[1] ?? original;
   const siteSuffix = name.match(/^(.+?)_([0-9a-f]{16}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:_[2-9][0-9]*|_1[0-9]+)?$/i);
   const datedName = name.match(/^\d{6}-[a-z0-9-]+(?:\.[a-z0-9-]+)+-(\w+)$/i);
   const placement = siteSuffix?.[1] ?? datedName?.[1];
-  return placementNames.has(placement) ? placement : name;
+  return placementNames.has(placement) ? placement + (numbered?.[2] ?? '') : original;
 }
 
-export function numberGamUnitCodes(items, existingCodes = []) {
+export function numberGamUnitCodes(items, existingCodes = [], existingNames = []) {
   const occupied = new Set(existingCodes.map(code => String(code).toLowerCase()));
+  const names = new Set(existingNames.map(name => String(name).toLowerCase()));
   return items.map(item => {
     let code = item.code;
     for (let number = 2; occupied.has(code.toLowerCase()); number++) code = item.code + '_' + number;
     if (code.length > 100) throw new Error(code + ' 超过 GAM 广告单元代码的 100 字符上限');
     occupied.add(code.toLowerCase());
-    return { ...item, code, baseCode: item.code };
+    let name = item.name;
+    for (let number = 2; names.has(name.toLowerCase()); number++) name = item.name + '(' + number + ')';
+    if (name.length > 255) throw new Error(name + ' 超过 GAM 广告单元名称的 255 字符上限');
+    names.add(name.toLowerCase());
+    return { ...item, code, name, baseCode: item.code, baseName: item.name };
   });
 }
 

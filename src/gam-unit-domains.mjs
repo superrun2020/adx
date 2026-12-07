@@ -15,7 +15,7 @@ const multiPartSuffixes = new Set([
 const privateSuffixes = new Set(['github.io', 'pages.dev', 'vercel.app', 'netlify.app', 'blogspot.com', 'appspot.com']);
 
 export function domainInUnit(value) {
-  const text = String(value || '');
+  const text = String(value || '').replace(/\((?:[2-9][0-9]*|1[0-9]+)\)$/, '');
   const match = text.match(labelled) || text.match(dated) || text.match(embedded);
   return match ? siteDomain(match[1]) : '';
 }

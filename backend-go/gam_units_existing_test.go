@@ -18,11 +18,11 @@ func TestCreateGamDirectExistingRemoteUnit(t *testing.T) {
 	const remoteName = "networks/123456/adUnits/42"
 
 	for _, tc := range []struct {
-		name, remoteDisplayName, remoteCode, wantCode string
+		name, remoteDisplayName, remoteCode, wantCode, wantName string
 	}{
-		{name: "matching remote code is numbered", remoteDisplayName: "news.example.com-banner1", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2"},
-		{name: "conflicting remote code is numbered", remoteDisplayName: "different placement", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2"},
-		{name: "matching remote name is preserved", remoteDisplayName: "news.example.com-banner1", remoteCode: "different-code", wantCode: "news.example.com-banner1"},
+		{name: "matching remote fields are numbered", remoteDisplayName: "news.example.com-banner1", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2", wantName: "news.example.com-banner1(2)"},
+		{name: "conflicting remote code is numbered", remoteDisplayName: "different placement", remoteCode: "news.example.com-banner1", wantCode: "news.example.com-banner1_2", wantName: "news.example.com-banner1"},
+		{name: "matching remote name is numbered", remoteDisplayName: "news.example.com-banner1", remoteCode: "different-code", wantCode: "news.example.com-banner1", wantName: "news.example.com-banner1(2)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ADX_DB_PATH", filepath.Join(t.TempDir(), "adx.sqlite"))
@@ -47,7 +47,7 @@ func TestCreateGamDirectExistingRemoteUnit(t *testing.T) {
 					postCount++
 					var unit map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&unit)
-					if unit["adUnitCode"] != tc.wantCode || unit["displayName"] != "news.example.com-banner1" {
+					if unit["adUnitCode"] != tc.wantCode || unit["displayName"] != tc.wantName {
 						t.Errorf("unexpected new unit: %v", unit)
 					}
 					unit["name"] = "networks/123456/adUnits/43"

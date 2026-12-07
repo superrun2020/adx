@@ -17,6 +17,7 @@ import (
 
 var sizePattern = regexp.MustCompile("(?i)^([0-9]{1,4})[[:space:]]*[x×][[:space:]]*([0-9]{1,4})$")
 var hostnamePattern = regexp.MustCompile("^[a-z0-9-]+([.][a-z0-9-]+)+$")
+var gamNameNumberSuffix = regexp.MustCompile(`\([2-9][0-9]*\)$|\(1[0-9]+\)$`)
 
 const gamCreationColumns = "id,gam_account_id gamAccountId,network_code networkCode,site_name siteName,site_url siteUrl,domain,parent_ad_unit parentAdUnit,display_name displayName,ad_unit_code adUnitCode,sizes_json sizesJson,description,adsense_enabled adsenseEnabled,target_window targetWindow,status,provider_id providerId,publish_error publishError,created_at createdAt,published_at publishedAt"
 
@@ -280,6 +281,42 @@ func (a *app) reserveGamCreationCode(r *http.Request, network, token, base strin
 	return "", nil, errors.New("invalid_ad_unit_code_suffix_limit")
 }
 
+func (a *app) reserveGamCreationName(r *http.Request, network, token, base string, excludeID int64) (string, func(), error) {
+	for number := 1; number <= 10000; number++ {
+		name := base
+		if number > 1 {
+			name += "(" + strconv.Itoa(number) + ")"
+		}
+		if len(name) > 255 {
+			return "", nil, errors.New("invalid_ad_unit_name_suffix_length")
+		}
+		key := network + ":name:" + strings.ToLower(name)
+		if !a.lockCreating(key) {
+			continue
+		}
+		var count int
+		err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM gam_ad_unit_creations WHERE network_code=? AND lower(display_name)=lower(?) AND id<>?", network, name, excludeID).Scan(&count)
+		if err != nil {
+			a.unlockCreating(key)
+			return "", nil, err
+		}
+		if count > 0 {
+			a.unlockCreating(key)
+			continue
+		}
+		existing, err := a.findGamAdUnitByName(r, network, token, name)
+		if err != nil || existing != nil {
+			a.unlockCreating(key)
+			if err != nil {
+				return "", nil, err
+			}
+			continue
+		}
+		return name, func() { a.unlockCreating(key) }, nil
+	}
+	return "", nil, errors.New("invalid_ad_unit_name_suffix_limit")
+}
+
 func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, providedToken, providedRoot string) (map[string]any, error) {
 	account, err := a.gamAccount(fieldID(input, "gamAccountId"))
 	if err != nil || account["status"] != "active" || intMap(account, "enabled") != 1 {
@@ -334,6 +371,12 @@ func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, 
 	}
 	defer releaseCode()
 	unit["adUnitCode"] = code
+	name, releaseName, err := a.reserveGamCreationName(r, network, token, importString(unit["displayName"]), 0)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseName()
+	unit["displayName"] = name
 	rawSizes := input["sizes"]
 	if rawSizes == nil {
 		rawSizes = []any{input["size"]}
@@ -502,11 +545,10 @@ func (a *app) retryGamAdUnit(w http.ResponseWriter, r *http.Request) error {
 	}
 	network, code := importString(row["network_code"]), importString(row["ad_unit_code"])
 	codeKey := network + ":code:" + strings.ToLower(code)
-	nameKey := network + ":name:" + strings.ToLower(importString(row["display_name"]))
-	if !a.lockCreating(codeKey, nameKey) {
+	if !a.lockCreating(codeKey) {
 		return errors.New("gam_account_busy")
 	}
-	defer a.unlockCreating(codeKey, nameKey)
+	defer a.unlockCreating(codeKey)
 	plan := map[string]any{"name": row["display_name"], "code": code, "sizes_json": row["sizes_json"], "description": row["description"], "adsense_enabled": row["adsense_enabled"], "target_window": row["target_window"]}
 	token, err := a.tokenFor(r.Context(), account)
 	if err != nil {
@@ -542,6 +584,18 @@ func (a *app) retryGamAdUnit(w http.ResponseWriter, r *http.Request) error {
 		return a.failGamCreation(row, errors.New("ad_unit_already_exists_in_gam"))
 	}
 	if remote == nil {
+		baseName := gamNameNumberSuffix.ReplaceAllString(importString(unit["displayName"]), "")
+		name, releaseName, err := a.reserveGamCreationName(r, network, token, baseName, intMap(row, "id"))
+		if err != nil {
+			return a.failGamCreation(row, err)
+		}
+		defer releaseName()
+		if name != unit["displayName"] {
+			if _, err = a.db.ExecContext(r.Context(), "UPDATE gam_ad_unit_creations SET display_name=? WHERE id=?", name, row["id"]); err != nil {
+				return a.failGamCreation(row, err)
+			}
+			row["display_name"], unit["displayName"] = name, name
+		}
 		remote, err = a.remoteCreateGamAdUnit(r, network, token, unit)
 		if err != nil {
 			return a.failGamCreation(row, err)

@@ -124,3 +124,8 @@ test('scans every account page and fails closed on incomplete pagination', async
   await assert.rejects(() => scanGamUnits(accounts.slice(0, 1), async () =>
     ({ items: [], nextPageToken: 'again' })), /分页重复/);
 });
+test('numbered display names keep the original website', () => {
+  assert.equal(domainInUnit('home_anchor_bottom_01_news.example.com(2)'), 'news.example.com');
+  assert.equal(domainInUnit('home_anchor_bottom_01_news.example.com(10)'), 'news.example.com');
+  assert.equal(domainInUnit('home_anchor_bottom_01_news.example.com_3'), 'news.example.com');
+});

@@ -254,7 +254,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     try {
       const result = await api('/api/admin/gam-ad-units/batch', {
         method: 'POST', body: JSON.stringify({ gamAccountId: accountId,
-          items: items.map(item => ({ ...item, code: item.baseCode || item.code })) })
+          items: items.map(item => ({ ...item, code: item.baseCode || item.code, name: item.baseName || item.name })) })
       });
       const rows = (result.results || []).map(row => ({ ...row, domain: items[row.index]?.domain || '' }));
       setResults(rows); setOpen(false); await loadCreations();
@@ -435,10 +435,9 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       }
       const planned = prepareGamUnitItems({ accountId, siteNames: Object.keys(domainChoices), sites,
         domainChoices, rows: batchRows, description, adsenseEnabled, targetWindow });
-      const existingCodes = [...creations, ...remoteUnits]
-        .filter(row => Number(row.gamAccountId) === Number(accountId)).map(row => row.adUnitCode);
-      previewItems = numberGamUnitCodes(planned, existingCodes);
-      numberedItems = previewItems.filter((item, index) => item.code !== planned[index].code).length;
+      const existing = [...creations, ...remoteUnits].filter(row => Number(row.gamAccountId) === Number(accountId));
+      previewItems = numberGamUnitCodes(planned, existing.map(row => row.adUnitCode), existing.map(row => row.displayName));
+      numberedItems = previewItems.filter((item, index) => item.code !== planned[index].code || item.name !== planned[index].name).length;
     }
   } catch (error) { previewError = error.message; }
   const accountOptions = activeAccounts.map(item => ({ value: item.id, label: item.name + '（' + item.networkCode + '）' }));

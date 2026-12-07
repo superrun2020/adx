@@ -106,6 +106,9 @@ before(async () => {
     }
     if (path === 'adUnits' && options.method === 'POST') {
       const unit = JSON.parse(options.body);
+      if ([...remoteUnits.values()].some(existing => existing.name.startsWith('networks/' + network + '/') &&
+        (existing.displayName.toLowerCase() === unit.displayName.toLowerCase() || existing.adUnitCode.toLowerCase() === unit.adUnitCode.toLowerCase())))
+        return response({ error: { message:'Field is not unique. Please choose a unique value.' } }, 400);
       posts.push({ network, unit });
       const created = { ...unit, name: 'networks/' + network + '/adUnits/' + (10 + posts.length) };
       remoteUnits.set(network + '/' + unit.adUnitCode, created);
@@ -214,16 +217,16 @@ test('batch creates real REST resources, isolates networks, and reconciles a fai
     siteName: site, domain: 'news.123456.example.com', name: existingName, code: existingCode, size: '300x250' });
   assert.equal(linked.status, 201);
   assert.equal(linked.body.item.adUnitCode, existingCode + '_2');
-  assert.equal(linked.body.item.displayName, existingName);
+  assert.equal(linked.body.item.displayName, existingName + '(2)');
   assert.equal(posts.length, postsBeforeLink + 1);
   const remoteName = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: existingName.toLowerCase(), code: 'new-code-for-existing-name', size: '300x250' });
   assert.equal(remoteName.status, 201);
-  assert.equal(remoteName.body.item.displayName, existingName.toLowerCase());
+  assert.equal(remoteName.body.item.displayName, existingName.toLowerCase() + '(3)');
   const localName = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: 'banner a', code: 'new-code-for-local-name', size: '300x250' });
   assert.equal(localName.status, 201);
-  assert.equal(localName.body.item.displayName, 'banner a');
+  assert.equal(localName.body.item.displayName, 'banner a(2)');
   const localCode = await request('/api/admin/gam-ad-units', 'POST', { gamAccountId: 1,
     siteName: site, name: 'new name for local code', code: 'BANNER-A', size: '300x250' });
   assert.equal(localCode.status, 201);
@@ -234,6 +237,7 @@ test('batch creates real REST resources, isolates networks, and reconciles a fai
   ] });
   assert.equal(duplicateNamesInBatch.status, 200);
   assert.equal(duplicateNamesInBatch.body.created, 2);
+  assert.equal(duplicateNamesInBatch.body.results[1].item.displayName, 'repeated(2)');
   assert.equal(posts.length, postsBeforeLink + 6);
   remoteUnits.set('123456/conflicting-in-gam', { name: 'networks/123456/adUnits/1000',
     parentAdUnit: parent, displayName: 'Different name', adUnitCode: 'conflicting-in-gam',

@@ -67,7 +67,7 @@ func TestDisabledGamAccountCannotCreateAdUnits(t *testing.T) {
 	}
 }
 
-func TestGamCreateNumbersCodeAndPreservesName(t *testing.T) {
+func TestGamCreateNumbersCodeAndName(t *testing.T) {
 	a := testApp(t)
 	if _, err := a.db.Exec("INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,status,created_by) VALUES(1,'First','123456','cipher','active','test')"); err != nil {
 		t.Fatal(err)
@@ -91,9 +91,6 @@ func TestGamCreateNumbersCodeAndPreservesName(t *testing.T) {
 			return
 		}
 		filter := req.URL.Query().Get("filter")
-		if strings.Contains(filter, "displayName") {
-			t.Error("creation must not reject duplicate display names")
-		}
 		units := []any{}
 		if strings.Contains(filter, `"banner-a_2"`) {
 			units = append(units, map[string]any{"adUnitCode": "banner-a_2", "status": "ARCHIVED"})
@@ -102,14 +99,14 @@ func TestGamCreateNumbersCodeAndPreservesName(t *testing.T) {
 	}))
 	defer server.Close()
 	a.gamClient, a.gamAPIBase = server.Client(), server.URL+"/v1/"
-	for _, tc := range []struct{ name, code, want string }{
-		{"banner a", "new-code", "new-code"},
-		{"Banner A", "banner-a", "banner-a_3"},
-		{"Banner A", "banner-a", "banner-a_4"},
+	for _, tc := range []struct{ name, code, want, wantName string }{
+		{"banner a", "new-code", "new-code", "banner a(2)"},
+		{"Banner A", "banner-a", "banner-a_3", "Banner A(3)"},
+		{"Banner A", "banner-a", "banner-a_4", "Banner A(4)"},
 	} {
 		input := map[string]any{"gamAccountId": float64(1), "siteName": "networks/123456/sites/1", "name": tc.name, "code": tc.code, "size": "300x250"}
 		created, err := a.createGamDirect(r, input, "test", "", "test-token", "networks/123456/adUnits/9")
-		if err != nil || created["adUnitCode"] != tc.want || created["displayName"] != tc.name {
+		if err != nil || created["adUnitCode"] != tc.want || created["displayName"] != tc.wantName {
 			t.Fatalf("name=%q code=%q created=%v err=%v; want %s", tc.name, tc.code, created, err, tc.want)
 		}
 	}

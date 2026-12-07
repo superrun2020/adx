@@ -73,6 +73,7 @@ func normalizedDomain(raw string) string {
 }
 
 func domainFromAdUnit(value string) string {
+	value = gamNameNumberSuffix.ReplaceAllString(value, "")
 	if match := labelledDomain.FindStringSubmatch(value); len(match) > 1 {
 		return normalizedDomain(match[1])
 	}

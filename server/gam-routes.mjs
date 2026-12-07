@@ -447,6 +447,24 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     res.json({ ok: true, items: db.prepare("SELECT network_code networkCode,site_url siteUrl,domain,provider_id providerId,status FROM gam_ad_unit_creations WHERE status='created' AND provider_id IS NOT NULL AND provider_id<>'' ORDER BY id DESC").all() });
   });
 
+  const reserveCreationName = async (network, token, base, excludeId = 0) => {
+    for (let number = 1; number <= 10000; number++) {
+      const name = base + (number > 1 ? '(' + number + ')' : '');
+      if (name.length > 255) throw new Error('invalid_ad_unit_name_suffix_length');
+      const key = network + ':name:' + name.toLowerCase();
+      if (creating.has(key)) continue;
+      creating.add(key);
+      let selected = false;
+      try {
+        if (db.prepare('SELECT id FROM gam_ad_unit_creations WHERE network_code=? AND lower(display_name)=lower(?) AND id<>?').get(network, name, excludeId)) continue;
+        if (await findGamAdUnitByName(network, token, name)) continue;
+        selected = true;
+        return { name, release: () => creating.delete(key) };
+      } finally { if (!selected) creating.delete(key); }
+    }
+    throw new Error('invalid_ad_unit_name_suffix_limit');
+  };
+
   const createDirect = async (input, actor, ip, context = {}) => {
     const gamAccount = account(input?.gamAccountId);
     if (!gamAccount || gamAccount.status !== 'active' || gamAccount.enabled !== 1) throw new Error('invalid_gam_account_status');
@@ -460,7 +478,7 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     const allocationKey = network + ':allocation:' + baseCode.toLowerCase();
     if (creating.has(allocationKey)) throw new Error('gam_account_busy');
     creating.add(allocationKey);
-    let reservedKey;
+    let reservedKey, reservedName;
     try {
       const sites = context.sites || new Map();
       let site = sites.get(siteName);
@@ -483,6 +501,8 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
         } finally { if (!selected) creating.delete(key); }
       }
       if (!reservedKey) throw new Error('invalid_ad_unit_code_suffix_limit');
+      reservedName = await reserveCreationName(network, token, adUnit.displayName);
+      adUnit.displayName = reservedName.name;
       const inserted = db.prepare('INSERT INTO gam_ad_unit_creations(gam_account_id,network_code,site_name,site_url,domain,parent_ad_unit,display_name,ad_unit_code,sizes_json,description,adsense_enabled,target_window,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(gamAccount.id, network, siteName, site.url, domain, parentName, adUnit.displayName, adUnit.adUnitCode,
           JSON.stringify(input.sizes || [input.size]), adUnit.description || '', adUnit.appliedAdsenseEnabled ? 1 : 0,
@@ -494,7 +514,7 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
           .run(String(error.message).slice(0, 500), row.id);
         throw error;
       }
-    } finally { creating.delete(allocationKey); if (reservedKey) creating.delete(reservedKey); }
+    } finally { creating.delete(allocationKey); if (reservedKey) creating.delete(reservedKey); reservedName?.release(); }
   };
 
   app.post('/api/admin/gam-ad-units', requireAuth, requireAdmin, route(async (req, res) => {
@@ -544,9 +564,9 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     if (!gamAccount || gamAccount.status !== 'active' || gamAccount.enabled !== 1 || gamAccount.network_code !== row.network_code)
       throw new Error('invalid_gam_account_status');
     const codeKey = row.network_code + ':code:' + row.ad_unit_code.toLowerCase();
-    const nameKey = row.network_code + ':name:' + row.display_name.toLowerCase();
-    if (creating.has(codeKey) || creating.has(nameKey)) throw new Error('gam_account_busy');
-    creating.add(codeKey); creating.add(nameKey);
+    if (creating.has(codeKey)) throw new Error('gam_account_busy');
+    creating.add(codeKey);
+    let reservedName;
     try {
       const token = await tokenFor(gamAccount);
       const root = await rootAdUnit(row.network_code, token);
@@ -560,13 +580,21 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
       ]);
       if (site.name !== row.site_name || selectedSiteDomain(site.url, row.domain) !== row.domain) throw new Error('gam_site_mismatch');
       if (existing && !sameRemoteAdUnit(existing, adUnit)) throw new Error('ad_unit_already_exists_in_gam');
+      if (!existing) {
+        const baseName = adUnit.displayName.replace(/\((?:[2-9][0-9]*|1[0-9]+)\)$/, '');
+        reservedName = await reserveCreationName(row.network_code, token, baseName, row.id);
+        if (reservedName.name !== adUnit.displayName) {
+          db.prepare('UPDATE gam_ad_unit_creations SET display_name=? WHERE id=?').run(reservedName.name, row.id);
+          row.display_name = adUnit.displayName = reservedName.name;
+        }
+      }
       const remote = existing || await createGamAdUnit(row.network_code, token, adUnit);
       res.json({ ok: true, item: saveCreated(row, remote, req.user.email, req.ip) });
     } catch (error) {
       db.prepare("UPDATE gam_ad_unit_creations SET status='failed',publish_error=? WHERE id=?")
         .run(String(error.message).slice(0, 500), row.id);
       throw error;
-    } finally { creating.delete(codeKey); creating.delete(nameKey); }
+    } finally { creating.delete(codeKey); reservedName?.release(); }
   }));
 
   app.post('/api/admin/ad-units/:id/publish', requireAuth, requireAdmin, route(async (req, res) => {
