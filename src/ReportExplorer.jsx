@@ -208,7 +208,11 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       : key==='account' && admin && accountFor(value)?.networkCode
         ? <span className="report-account">{accountFor(value).name}<small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
-  const columns = [...dimensionColumns(selectedDimensions),...metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); })];
+  const rollbackColumns = !unitDetail && selectedDimensions.includes('url') ? [
+    {title:'回退金额',dataIndex:'rollbackRevenue',width:135,align:'right',render:value=>reportMoney(value)},
+    {title:'回退后原始流水',dataIndex:'postRollbackRevenue',width:155,align:'right',render:value=>reportMoney(value)},
+  ] : [];
+  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns,...metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); })];
   const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7
     : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
@@ -278,7 +282,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
     {summary && <div className="report-totals">
-      {[[admin?'原始流水':'收入',reportMoney(summary.revenue)],['回退金额',reportMoney(summary.rollbackRevenue)],['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
+      {[[admin?'原始流水':'收入',reportMoney(summary.revenue)],['回退金额',reportMoney(summary.rollbackRevenue)],['回退后原始流水',reportMoney(summary.postRollbackRevenue)],['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
         ['展示次数',number(summary.impressions)],['匹配率',summary.requests?pct(100*summary.matchedRequests/summary.requests):'—']].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>}

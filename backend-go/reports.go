@@ -334,11 +334,16 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	includeSummary := !export && q.Get("summary") == "1"
 	rollbackAmount := 0.0
+	rollbackByDomain := map[string]float64{}
 	if includeSummary {
 		var rollbackErr error
 		rollbackAmount, rollbackErr = a.reportRollbackAmount(r.Context(), start, end, q, u, isAdmin)
 		if rollbackErr != nil {
 			log.Printf("report_rollback_lookup_failed: %v", rollbackErr)
+		}
+		rollbackByDomain, rollbackErr = a.reportRollbackByDomain(r.Context(), start, end, q, u, isAdmin)
+		if rollbackErr != nil {
+			log.Printf("report_rollback_domain_lookup_failed: %v", rollbackErr)
 		}
 	}
 	summaryAggregate := ""
@@ -399,7 +404,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	for _, row := range rows {
 		if includeSummary {
 			if total == 0 {
-				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"]), "rollbackRevenue": rollbackAmount}
+				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"]), "rollbackRevenue": rollbackAmount, "postRollbackRevenue": numberValue(row["totalRevenue"]) - rollbackAmount}
 			}
 			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "summaryAmount"} {
 				delete(row, key)
@@ -430,6 +435,14 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		row["mainDomain"] = main
 		row["domainType"] = kind
+		accountKey := strings.ToLower(importString(row["account"]))
+		rollbackKey := accountKey + "\x00" + strings.ToLower(domain)
+		rowRollback, rollbackFound := rollbackByDomain[rollbackKey]
+		if !rollbackFound || accountKey == "" {
+			rowRollback = rollbackByDomain["\x00"+strings.ToLower(domain)]
+		}
+		row["rollbackRevenue"] = rowRollback
+		row["postRollbackRevenue"] = revenue - rowRollback
 		if _, present := row["adUnit"]; present {
 			row["adUnitArchived"] = isArchivedReportUnit(row, archivedUnits)
 		}

@@ -132,6 +132,40 @@ func TestReportMultipleDomains(t *testing.T) {
 	}
 }
 
+func TestReportIncludesRollbackPerDomainAndSummary(t *testing.T) {
+	a := testApp(t)
+	for _, statement := range []string{
+		"INSERT INTO channels(id,name,email,share_percent) VALUES(1,'Test','channel@example.test',100)",
+		"INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(1,100,'1900-01-01','test')",
+		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by,status,rest_upstream_account_id) VALUES(1,'GAM','123','test','test','active',1)",
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent,soap_account_id) VALUES(1,'acct','Account',100,1)",
+		"INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,revenue,source_file) VALUES(1,'2026-11-24','news.example.test','news.example.test','acct','banner',100,'gam-rest:123:today')",
+		"INSERT INTO regression_runs(id,soap_account_id,cadence,period_start,period_end,status) VALUES(1,1,'day','2026-11-24','2026-11-24','success')",
+		"INSERT INTO regression_events(run_id,soap_account_id,cadence,period_start,period_end,domain,old_revenue,new_revenue,old_requests,new_requests,old_impressions,new_impressions,old_clicks,new_clicks) VALUES(1,1,'day','2026-11-24','2026-11-24','news.example.test',100,80,0,0,0,0,0,0)",
+	} {
+		if _, err := a.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/reports?start=2026-11-24&end=2026-11-24&dimensions=url&summary=1", nil)
+	request = request.WithContext(context.WithValue(request.Context(), userKey{}, user{ID: 1, Role: "admin"}))
+	response := httptest.NewRecorder()
+	a.reports(response, request)
+	var body struct {
+		Summary map[string]any
+		Items   []map[string]any
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil {
+		t.Fatalf("rollback report returned %d: %s", response.Code, response.Body.String())
+	}
+	if len(body.Items) != 1 || numberValue(body.Items[0]["rollbackRevenue"]) != 20 || numberValue(body.Items[0]["postRollbackRevenue"]) != 80 {
+		t.Fatalf("unexpected per-domain rollback values: %+v", body.Items)
+	}
+	if numberValue(body.Summary["rollbackRevenue"]) != 20 || numberValue(body.Summary["postRollbackRevenue"]) != 80 {
+		t.Fatalf("unexpected summary rollback values: %+v", body.Summary)
+	}
+}
+
 func TestChannelReportCanGroupByAdUnitWithoutExposingID(t *testing.T) {
 	a := testApp(t)
 	for _, statement := range []string{
