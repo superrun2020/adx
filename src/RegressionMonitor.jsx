@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
+import SnapshotComparison from './SnapshotComparison.jsx';
 import { ReloadOutlined, SendOutlined, SettingOutlined } from '@ant-design/icons';
 import ReportDateFilter from './ReportDateFilter.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
@@ -23,6 +24,9 @@ async function api(path, options = {}) {
 }
 
 export default function RegressionMonitor({ channelMode = false }) {
+  const [view, setView] = useState('events');
+  const [refresh, setRefresh] = useState(0);
+  const comparing = !channelMode && view === 'snapshots';
   const [settings, setSettings] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [channels, setChannels] = useState([]);
@@ -90,7 +94,7 @@ export default function RegressionMonitor({ channelMode = false }) {
     if (results.some(result => result.status === 'rejected')) message.error('部分监测信息读取失败，请刷新重试');
   };
   useEffect(() => { void loadMeta(); }, [channelMode]);
-  useEffect(() => { const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, cadence, domain, alertsOnly, sort]);
+  useEffect(() => { if (comparing) return; const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [comparing, channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, cadence, domain, alertsOnly, sort]);
   const updateFilter = setter => value => { setPage(1); setter(value); };
   const openSettings = () => {
     form.setFieldsValue({ feishuEnabled: Boolean(settings?.feishuEnabled),
@@ -176,9 +180,13 @@ export default function RegressionMonitor({ channelMode = false }) {
   const latest = runs.find(run => run.status === 'success');
   return <Space direction="vertical" size={16} className="page-stack regression-monitor">
     <div className="page-heading"><div><Title level={2}>{channelMode?'我的数据回退':'数据回退监测'}</Title><Text type="secondary">{channelMode?'仅显示已分配到本渠道域名的收入回退与覆盖率告警。':'比较真实 GAM REST 报表，按账号时区计算日期；登录可直接查看最近监测结果'}</Text></div>
-      <Space><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { if(!channelMode)void loadMeta(); void loadEvents(); }}>刷新记录</Button>
+      <Space><Button icon={<ReloadOutlined/>} loading={!comparing && loading} onClick={() => { if(!channelMode)void loadMeta(); if(comparing) setRefresh(v => v+1); else void loadEvents(); }}>刷新记录</Button>
         {!channelMode&&<Button icon={<SendOutlined/>} loading={testing} disabled={!settings?.webhookConfigured} onClick={sendTest}>发送测试告警</Button>}
         {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} onClick={openSettings}>通知条件设置</Button>}</Space></div>
+    {!channelMode && <Segmented value={view} onChange={setView} options={[
+      { label:'监测与告警', value:'events' }, { label:'同日流水对照', value:'snapshots' }
+    ]}/>}
+    {comparing ? <SnapshotComparison api={api} accounts={accounts} channels={channels} refresh={refresh}/> : <>
     {!channelMode&&<Alert showIcon type="info" message={
       '收入告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
     } description={'收入条件：原收入 > ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，下降 ≥ ' + Number(settings?.minCoverageDropPoints ?? 30).toFixed(2) + ' 个百分点，且两个周期各有 ≥ ' + Number(settings?.minCoverageRequests ?? 100) + ' 次请求时报警。周期按账号时区计算，完整数据同步后按子域名和广告单元发送，归档单元不计入。'}/>}
@@ -199,6 +207,7 @@ export default function RegressionMonitor({ channelMode = false }) {
       pagination={{current:page,pageSize:100,total,showSizeChanger:false,onChange:setPage}} locale={{emptyText:'暂无可比较的变化记录；首次同步会先建立基准快照'}}/></Card>
     <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><Table rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
       columns={coverageColumns} size="small" scroll={{x:1200}} pagination={false} locale={{emptyText:'暂无覆盖率告警；每次 GAM REST 同步成功后自动检测'}}/></Card>
+    </>}
     {!channelMode&&<Modal title="数据回退通知条件" open={modal} onCancel={() => setModal(false)} onOk={() => form.submit()} confirmLoading={saving} okText="保存条件" destroyOnHidden>
       <Alert showIcon type="info" style={{marginBottom:16}} message="覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，两个周期请求量均需达标。"/>
       <Form form={form} layout="vertical" onFinish={saveSettings}>

@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { build } from 'esbuild';
+
+test('GAM snapshot comparison is available in admin monitoring only', async () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const outfile = path.join(root, 'node_modules', '.adx-snapshot-' + process.pid + '.mjs');
+  try {
+    await build({
+      absWorkingDir: root, stdin: { contents: "export {default as Monitor} from './src/RegressionMonitor.jsx'; export {default as Comparison} from './src/SnapshotComparison.jsx';", resolveDir: root },
+      bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile
+    });
+    const { Monitor, Comparison } = await import(pathToFileURL(outfile).href);
+    const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
+    assert.match(render(Monitor, { channelMode: false }), /同日流水对照/);
+    assert.doesNotMatch(render(Monitor, { channelMode: true }), /同日流水对照|次日基准/);
+    const table = render(Comparison, { accounts: [], channels: [] });
+    for (const label of ['当天末次', '次日基准', 'T+3', 'T+7', '最新流水', '较上次', '较次日', '仅看有下降']) {
+      assert.ok(table.includes(label), label);
+    }
+  } finally {
+    fs.rmSync(outfile, { force: true });
+  }
+});
