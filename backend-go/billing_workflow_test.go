@@ -140,6 +140,31 @@ func TestMonthlyBillDispatchInvoicePaymentAndPrivateDocuments(t *testing.T) {
 		}
 		return body.Bytes(), writer.FormDataContentType()
 	}
+	invoicePath := "/api/admin/billing/channels/1/invoices"
+	checkInvoices := func(path, status string) {
+		t.Helper()
+		got := call(http.MethodGet, path, admin, nil, "")
+		var list struct{ Items []map[string]any }
+		if got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "private, no-store" ||
+			json.Unmarshal(got.Body.Bytes(), &list) != nil || list.Items == nil {
+			t.Fatalf("mail invoice list: %d %s", got.Code, got.Body.String())
+		}
+		if status == "" {
+			if len(list.Items) != 0 {
+				t.Fatal("unexpected invoice")
+			}
+			return
+		}
+		if len(list.Items) != 1 {
+			t.Fatalf("unexpected invoice count: %d", len(list.Items))
+		}
+		item := list.Items[0]
+		if len(item) != 4 || item["month"] != "2026-10" || item["status"] != status ||
+			item["fileName"] != "alpha-invoice.pdf" || item["uploadedAt"] == nil {
+			t.Fatalf("unexpected invoice: %v", item)
+		}
+	}
+	checkInvoices(invoicePath, "")
 	pdf := []byte("%PDF-1.4\nfixture\n%%EOF")
 	body, contentType := makeUpload("alpha-invoice.pdf", pdf)
 	if previewUpload := call(http.MethodPost, "/api/admin/channel-preview/101/api/channel/billing/2026-10/invoice", admin, body, contentType); previewUpload.Code != http.StatusNotFound {
@@ -151,6 +176,22 @@ func TestMonthlyBillDispatchInvoicePaymentAndPrivateDocuments(t *testing.T) {
 	invoice := call(http.MethodPost, "/api/channel/billing/2026-10/invoice", alpha, body, contentType)
 	if invoice.Code != http.StatusOK || !strings.Contains(invoice.Body.String(), `"status":"pending_payment"`) {
 		t.Fatalf("invoice upload: %d %s", invoice.Code, invoice.Body.String())
+	}
+	checkInvoices(invoicePath, billPendingPayment)
+	checkInvoices("/api/admin/billing/channels/2/invoices", "")
+	if got := call(http.MethodGet, invoicePath, alpha, nil, ""); got.Code != http.StatusForbidden {
+		t.Fatal("channel accessed administration invoice list")
+	}
+	if _, err := a.db.Exec("UPDATE users SET sidebar_permissions=? WHERE id=103", `["channels"]`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{invoicePath, "/api/admin/billing/channels/1/files/invoice?month=2026-10"} {
+		if got := call(http.MethodGet, path, admin, nil, ""); got.Code != http.StatusForbidden {
+			t.Fatal("channel manager without billing permission accessed invoice")
+		}
+	}
+	if _, err := a.db.Exec("UPDATE users SET sidebar_permissions=NULL WHERE id=103"); err != nil {
+		t.Fatal(err)
 	}
 	replacement, replacementType := makeUpload("replacement.pdf", []byte("%PDF-1.4\nreplacement\n%%EOF"))
 	if again := call(http.MethodPost, "/api/channel/billing/2026-10/invoice", alpha, replacement, replacementType); again.Code != http.StatusConflict {
@@ -169,6 +210,7 @@ func TestMonthlyBillDispatchInvoicePaymentAndPrivateDocuments(t *testing.T) {
 	if paid := call(http.MethodPost, "/api/admin/billing/channels/1/paid?month=2026-10", admin, nil, ""); paid.Code != http.StatusOK {
 		t.Fatalf("mark paid: %d %s", paid.Code, paid.Body.String())
 	}
+	checkInvoices(invoicePath, billPaid)
 	proofBody, proofType := makeUpload("payment-proof.pdf", pdf)
 	proof := call(http.MethodPost, "/api/admin/billing/channels/1/proof?month=2026-10", admin, proofBody, proofType)
 	if proof.Code != http.StatusOK {

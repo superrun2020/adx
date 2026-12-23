@@ -689,7 +689,7 @@ function Channels({ user }) {
         </>}
       </Form>
     </Modal>
-    {mailChannel&&<ChannelMail key={mailChannel.id} channel={mailChannel} onClose={()=>setMailChannel(null)}/>}
+    {mailChannel&&<ChannelMail key={mailChannel.id} channel={mailChannel} canViewBills={canVisit(user,'settlement')} onClose={()=>setMailChannel(null)}/>}
     <ChannelDomainModal channel={domainModalChannel} domains={directory} ownerNames={ownerNames} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
     <Drawer title={editing?'编辑渠道':'新建渠道'} open={open} onClose={()=>setOpen(false)} width={520} destroyOnClose>
       {editing ? <Tabs key={editing.id} items={[

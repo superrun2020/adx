@@ -146,6 +146,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/billing/channels/{id}/dispatch", a.auth("admin", a.dispatchChannelBill))
 	mux.HandleFunc("POST /api/admin/billing/channels/{id}/paid", a.auth("admin", a.markChannelBillPaid))
 	mux.HandleFunc("POST /api/admin/billing/channels/{id}/proof", a.auth("admin", a.uploadChannelBillProof))
+	mux.HandleFunc("GET /api/admin/billing/channels/{id}/invoices", a.auth("admin", a.listChannelInvoices))
 	mux.HandleFunc("GET /api/admin/billing/channels/{id}/files/{kind}", a.auth("admin", a.sendBillDocument))
 	mux.HandleFunc("POST /api/admin/billing", a.auth("admin", a.saveMonthlyBill))
 	mux.HandleFunc("PUT /api/admin/billing/{id}", a.auth("admin", a.saveMonthlyBill))

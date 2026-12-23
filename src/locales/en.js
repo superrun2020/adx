@@ -1,4 +1,11 @@
 export default {
+  "渠道发票": "Channel invoices",
+  "收起历史发票": "Hide past invoices",
+  "查看历史发票": "Show past invoices",
+  "发票读取失败，请刷新": "Could not load invoices. Refresh to retry.",
+  "该渠道尚未上传发票": "No invoices uploaded yet",
+  "上传时间（北京时间）": "Uploaded (Beijing time)",
+  "下载发票": "Download invoice",
   "邮件": "Mail",
   "渠道邮件": "Channel mail",
   "收件箱": "Inbox",

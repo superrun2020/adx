@@ -544,6 +544,23 @@ func (a *app) uploadChannelBillProof(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "updated", "proofFileName": upload.Name})
 }
 
+// The mail drawer lists portal uploads independently of IMAP. Keep the
+// document bytes behind sendBillDocument and the same billing permission.
+func (a *app) listChannelInvoices(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	id := pathID(r)
+	if id < 1 {
+		writeError(w, http.StatusBadRequest, "invalid_bill_target")
+		return
+	}
+	a.sendItems(w, `SELECT bill_month AS month, status, invoice_file_name AS fileName,
+		invoice_uploaded_at AS uploadedAt
+		FROM adx_channel_monthly_bills
+		WHERE channel_id=? AND invoice_uploaded_at IS NOT NULL AND invoice_file_name<>''
+		AND status IN (?,?) ORDER BY invoice_uploaded_at DESC, bill_month DESC`,
+		id, billPendingPayment, billPaid)
+}
+
 func (a *app) sendBillDocument(w http.ResponseWriter, r *http.Request) {
 	kind, month := r.PathValue("kind"), billMonthFromRequest(r)
 	if (kind != "invoice" && kind != "proof") || !validBillMonth(month) {

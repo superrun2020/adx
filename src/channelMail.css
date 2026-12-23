@@ -8,3 +8,8 @@
 .channel-mail .mail-text{white-space:pre-wrap;line-height:1.8;margin-top:16px}
 .channel-mail .mail-loading{text-align:center;padding:30px}
 .channels-workspace .inventory-row-actions{flex-wrap:wrap}
+.channel-mail .mail-invoices{margin-top:14px;padding:12px 16px;border:1px solid #dce5f3;border-radius:10px;color:#18365e}
+.channel-mail .mail-invoice-heading,.channel-mail .mail-invoice-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.channel-mail .mail-invoice-row{border-top:1px solid #e7edf6;margin-top:10px;padding-top:12px}
+.channel-mail .mail-invoice-info{display:grid;gap:5px;flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.channel-mail .mail-invoice-info>span{color:#344c6e}

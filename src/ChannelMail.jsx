@@ -1,6 +1,6 @@
 import React,{useEffect,useState,useRef} from 'react';
-import {Alert,Button,Drawer,Empty,Input,Modal,Popconfirm,Segmented,Space,Spin,Typography,message} from 'antd';
-import {MailOutlined,ReloadOutlined,SendOutlined} from '@ant-design/icons';
+import {Alert,Button,Drawer,Empty,Input,Modal,Popconfirm,Segmented,Space,Spin,Tag,Typography,message} from 'antd';
+import {DownloadOutlined,FileTextOutlined,MailOutlined,ReloadOutlined,SendOutlined} from '@ant-design/icons';
 import {sessionFetch} from './sessionFetch.js';
 import './channelMail.css';
 
@@ -8,7 +8,57 @@ const errors={channel_inactive:'该渠道已停用',mail_read_failed:'暂时无�
   channel_email_changed:'邮箱已变更，请重新打开渠道管理核对',smtp_not_confirmed:'未确认发送结果，请核对后再试',mail_unavailable:'平台邮箱尚未配置',invalid_message:'请核对主题和正文'};
 const stamp=value=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
 
-export default function ChannelMail({channel,onClose}){
+function ChannelInvoices({channelId,refresh}){
+  const [items,setItems]=useState(null);
+  const [failed,setFailed]=useState(false);
+  const [expanded,setExpanded]=useState(false);
+  const base='/api/admin/billing/channels/'+channelId;
+  useEffect(()=>{
+    const controller=new AbortController();
+    let loading=false;
+    async function load(){
+      if(document.hidden||loading||controller.signal.aborted)return;
+      loading=true;
+      try{
+        const response=await sessionFetch(base+'/invoices',{credentials:'include',cache:'no-store',signal:controller.signal});
+        if(!response.ok)throw Error();
+        const data=await response.json();
+        if(!data.ok||!Array.isArray(data.items))throw Error();
+        if(!controller.signal.aborted){setItems(data.items);setFailed(false);}
+      }catch{
+        if(!controller.signal.aborted){setItems(null);setFailed(true);}
+      }finally{loading=false;}
+    }
+    void load();
+    const timer=setInterval(load,20000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load);};
+  },[base,refresh]);
+  return <section className="mail-invoices" aria-label="渠道发票">
+    <div className="mail-invoice-heading">
+      <Space size={6}><FileTextOutlined/><strong>渠道发票</strong>{items?.length>0&&<Tag>{items.length}</Tag>}</Space>
+      {items?.length>1&&<Button type="link" size="small" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+        {expanded?'收起历史发票':'查看历史发票'}
+      </Button>}
+      {failed?<Typography.Text type="danger">发票读取失败，请刷新</Typography.Text>:
+        !items?<Spin size="small"/>:!items.length?<Typography.Text type="secondary">该渠道尚未上传发票</Typography.Text>:null}
+    </div>
+    {items?.slice(0,expanded?items.length:1).map(item=>{
+      const paid=item.status==='paid';
+      const uploadedAt=item.uploadedAt.replace(' ','T').replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)$/,'$1Z');
+      return <div className="mail-invoice-row" key={item.month}>
+        <div className="mail-invoice-info">
+          <Space wrap size={6}><strong>{item.month}</strong><Tag color={paid?'green':'orange'}>{paid?'已付款':'待付款'}</Tag></Space>
+          <span dir="auto">{item.fileName}</span>
+          <time dateTime={uploadedAt}><span>上传时间（北京时间）</span> {stamp(uploadedAt)}</time>
+        </div>
+        <Button icon={<DownloadOutlined/>} href={base+'/files/invoice?month='+encodeURIComponent(item.month)} target="_blank" rel="noopener noreferrer">下载发票</Button>
+      </div>;
+    })}
+  </section>;
+}
+
+export default function ChannelMail({channel,onClose,canViewBills}){
   const [folder,setFolder]=useState('inbox'),[before,setBefore]=useState([]),[box,setBox]=useState(null);
   const [detail,setDetail]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [draft,setDraft]=useState(null),[sending,setSending]=useState(false),[refresh,setRefresh]=useState(0);
@@ -69,6 +119,7 @@ export default function ChannelMail({channel,onClose}){
   return <Drawer open onClose={close} size={720} title={<Space><MailOutlined/>渠道邮件</Space>} className="channel-mail">
     <div className="mail-contact"><strong>{channel.name}</strong><Typography.Text copyable>{channel.email}</Typography.Text>
       {box?.sender&&<span>平台邮箱　{box.sender}</span>}</div>
+    {canViewBills&&<ChannelInvoices key={channel.id} channelId={channel.id} refresh={refresh}/>}
     <div className="mail-actions">
       <Segmented value={folder} options={[{value:'inbox',label:'收件箱'},{value:'sent',label:'已发送'}]} onChange={v=>change(v)}/>
       <Space><Button onClick={reload} icon={<ReloadOutlined/>} loading={busy}>刷新</Button>
