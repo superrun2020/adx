@@ -278,7 +278,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
     {summary && <div className="report-totals">
-      {[[admin?'原始流水':'收入',reportMoney(summary.revenue)],['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
+      {[[admin?'原始流水':'收入',reportMoney(summary.revenue)],['回退金额',reportMoney(summary.rollbackRevenue)],['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
         ['展示次数',number(summary.impressions)],['匹配率',summary.requests?pct(100*summary.matchedRequests/summary.requests):'—']].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>}

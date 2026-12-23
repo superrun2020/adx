@@ -333,6 +333,14 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		channelJoin = " LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted')"
 	}
 	includeSummary := !export && q.Get("summary") == "1"
+	rollbackAmount := 0.0
+	if includeSummary {
+		var rollbackErr error
+		rollbackAmount, rollbackErr = a.reportRollbackAmount(r.Context(), start, end, q, u, isAdmin)
+		if rollbackErr != nil {
+			log.Printf("report_rollback_lookup_failed: %v", rollbackErr)
+		}
+	}
 	summaryAggregate := ""
 	if includeSummary {
 		// Round once after summing all qualifying groups, never per page or per link.
@@ -391,7 +399,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	for _, row := range rows {
 		if includeSummary {
 			if total == 0 {
-				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"])}
+				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"]), "rollbackRevenue": rollbackAmount}
 			}
 			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "summaryAmount"} {
 				delete(row, key)
