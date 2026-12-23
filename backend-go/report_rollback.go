@@ -67,15 +67,17 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 	if summary {
 		outer += ",SUM(" + value + ") summaryAmount"
 	}
+	outer += adjustedRevenueSQL(value, frozen("impressions", "impressions"))
 	first := "l.first_raw_revenue"
 	if !admin {
 		first = "(CASE WHEN l.first_raw_revenue=0 THEN 0 WHEN (" + gross + ")=0 THEN l.first_channel_settlement ELSE l.first_raw_revenue*(" + payout + ")/(" + gross + ") END)"
 	}
 	return "WITH daily AS (SELECT " + strings.Join(selects, ",") + ",rf.report_date ledgerDate,rf.account ledgerAccount," + mappedDomainSQL("rf") + " ledgerDomain," + owner + ` ledgerChannel,
  CASE WHEN rf.source_file LIKE 'gam-rest:%' THEN 'G' ELSE 'I' END ledgerKind,
+ ` + factNetworkSQL("rf") + ` ledgerNetwork,
  SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks,
  SUM(rf.revenue) gross,SUM(` + channelRevenue + ") payout" + extra + from +
-		" GROUP BY " + strings.Join(groups, ",") + ",ledgerDate,ledgerAccount,ledgerDomain,ledgerChannel,ledgerKind), grouped AS (SELECT " + strings.Join(names, ",") + `,
+		" GROUP BY " + strings.Join(groups, ",") + ",ledgerDate,ledgerAccount,ledgerDomain,ledgerChannel,ledgerKind,ledgerNetwork), grouped AS (SELECT " + strings.Join(names, ",") + `,
  MAX(d.ledgerDate) sortDate,SUM(` + frozen("requests", "requests") + `) requests,SUM(` + frozen("matched_requests", "matchedRequests") + `) matchedRequests,SUM(` + frozen("impressions", "impressions") + `) impressions,SUM(` + frozen("clicks", "clicks") + `) clicks,
  ROUND(SUM(` + gross + `),6) grossRevenue,ROUND(SUM(` + payout + `),6) channelRevenue,
  COUNT(*) ledgerCount,COUNT(` + first + `) baselineCount,
@@ -84,7 +86,9 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
  SUM(CASE WHEN ` + first + `>` + value + " THEN " + first + "-" + value + ` ELSE 0 END) rollbackRevenue,
  SUM(CASE WHEN period.original_month IS NOT NULL THEN 1 ELSE 0 END) lockedCount,
  MAX(CASE WHEN a.channel_id IS NULL THEN 0 ELSE 1 END) rollbackAlert` + outer + `
- FROM daily d LEFT JOIN revenue_daily_current l ON l.stat_date=d.ledgerDate AND l.site_domain=d.ledgerDomain
+ FROM daily d LEFT JOIN adx_payment_statements ps ON ps.network_code=d.ledgerNetwork
+ AND ps.bill_month=SUBSTR(d.ledgerDate,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross
+ LEFT JOIN revenue_daily_current l ON l.stat_date=d.ledgerDate AND l.site_domain=d.ledgerDomain
  AND l.account_id=d.ledgerAccount AND l.channel_id=d.ledgerChannel AND l.source_kind=d.ledgerKind
  LEFT JOIN revenue_raw_snapshots initial ON initial.id=l.first_id
  LEFT JOIN revenue_pull_batches origin ON origin.id=initial.pull_batch_id

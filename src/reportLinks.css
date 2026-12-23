@@ -13,3 +13,11 @@
 .report-imports span:not(:first-child){background:#f3f6fa;border-radius:5px;padding:3px 7px}
 .report-account small{display:block;color:#536982;font-size:12px;font-variant-numeric:tabular-nums}
 @media(max-width:900px){.report-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.report-totals>div:first-child{grid-column:1/-1}.report-totals>div{padding:10px 14px}}
+
+
+.report-ecpm-note{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;color:#536982;font-size:12px;line-height:1.65}
+.report-ecpm-note strong{color:#23497a}
+.report-explorer .report-detail-table .ant-tag{margin-inline-end:0;white-space:normal;max-width:100%;line-height:1.5}
+.app-shell .report-explorer .report-detail-table .numeric-sort-header{grid-template-columns:minmax(0,max-content) 14px;gap:3px}
+.app-shell .report-explorer .report-detail-table .numeric-sort-header>span:first-child{grid-column:1;text-wrap:balance}
+.report-explorer .numeric-sort-actions button{height:13px}

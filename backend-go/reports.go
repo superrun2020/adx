@@ -25,8 +25,14 @@ var reportDimensions = map[string]string{
 var reportMetrics = map[string]bool{
 	"requests": true, "matchedRequests": true, "impressions": true, "clicks": true,
 	"revenue": true, "matchRate": true, "impressionRate": true, "clickRate": true,
-	"ecpm": true, "upstreamRevenue": true, "channelRevenue": true,
+	"ecpm": true, "adjustedEcpm": true, "upstreamRevenue": true, "channelRevenue": true,
 	"grossProfit": true, "upstreamSharePercent": true, "channelSharePercent": true,
+}
+
+// Only apply the account's full-month statement deduction. Revenue already
+// reflects daily revisions. Never project a partial statement onto a mixed group.
+func adjustedRevenueSQL(revenue, impressions string) string {
+	return ",CASE WHEN MAX(CASE WHEN ps.gross IS NULL AND ((" + revenue + ")<>0 OR (" + impressions + ")<>0) THEN 1 ELSE 0 END)=0 THEN SUM((" + revenue + ")*(ps.gross-ps.monthly_deduction)*1.0000000000/NULLIF(ps.gross,0)) END adjustedRevenue"
 }
 
 func selectedKeys(raw string, defaults string, allowed map[string]bool) []string {
@@ -132,9 +138,15 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		writeError(w, 403, "report_filter_forbidden")
 		return
 	}
+	ledger := supportsDailyLedger(q, dimensions)
+	ledgerSorts := map[string]string{
+		"firstRevenue":    "CASE WHEN baselineCount=ledgerCount THEN firstRevenue END",
+		"rollbackRevenue": "CASE WHEN baselineCount>0 THEN rollbackRevenue END",
+		"dataStatus":      "CASE WHEN lockedCount=ledgerCount THEN 3 WHEN lockedCount>0 THEN 2 WHEN rollbackRevenue>0 THEN 1 ELSE 0 END",
+	}
 	sortBy, sortDir := q.Get("sortBy"), q.Get("sortDir")
 	if sortBy != "" || sortDir != "" {
-		if !reportMetrics[sortBy] || (sortDir != "asc" && sortDir != "desc") {
+		if (!reportMetrics[sortBy] && (!ledger || ledgerSorts[sortBy] == "")) || (sortDir != "asc" && sortDir != "desc") {
 			writeError(w, 400, "invalid_report_sort")
 			return
 		}
@@ -289,6 +301,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		"impressionRate": "CASE WHEN matchedRequests=0 THEN 0 ELSE impressions*100.0/matchedRequests END",
 		"clickRate":      "CASE WHEN impressions=0 THEN 0 ELSE clicks*100.0/impressions END",
 		"ecpm":           "CASE WHEN impressions=0 THEN 0 ELSE " + visible + "*1000.0/impressions END",
+		"adjustedEcpm":   "adjustedRevenue*1000.0/NULLIF(impressions,0)",
 	}
 	metricWhere := make([]string, 0)
 	metricArgs := make([]any, 0)
@@ -333,20 +346,20 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		channelJoin = " LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted')"
 	}
 	includeSummary := !export && q.Get("summary") == "1"
-	ledger := supportsDailyLedger(q, dimensions)
+	statementJoin := " LEFT JOIN adx_payment_statements ps ON ps.network_code=" + factNetworkSQL("rf") + " AND ps.bill_month=SUBSTR(rf.report_date,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross "
+	visibleRevenue := channelRevenueExpression
+	if isAdmin {
+		visibleRevenue = "rf.revenue"
+	}
 	summaryAggregate := ""
 	if includeSummary {
 		// Round once after summing all qualifying groups, never per page or per link.
-		amount := channelRevenueExpression
-		if isAdmin {
-			amount = "rf.revenue"
-		}
-		summaryAggregate = ",SUM(" + amount + ") summaryAmount"
+		summaryAggregate = ",SUM(" + visibleRevenue + ") summaryAmount"
 	}
 	grouped := "WITH grouped AS (SELECT " + strings.Join(selects, ",") + ",MAX(rf.report_date) sortDate," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
-		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + " " +
-		"FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
+		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + adjustedRevenueSQL(visibleRevenue, "rf.impressions") + " " +
+		"FROM " + source + channelJoin + statementJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
 	if ledger {
 		source = ledgerReportSource(source)
@@ -367,7 +380,14 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	order := "sortDate DESC," + visible + " DESC"
 	if sortBy != "" {
-		order = rateSQL[sortBy] + " " + strings.ToUpper(sortDir) + "," + order
+		expression := rateSQL[sortBy]
+		if expr := ledgerSorts[sortBy]; expr != "" {
+			expression = expr
+		}
+		order = "(" + expression + ") " + strings.ToUpper(sortDir) + "," + order
+		if sortBy == "firstRevenue" || sortBy == "rollbackRevenue" || sortBy == "adjustedEcpm" {
+			order = "CASE WHEN (" + expression + ") IS NULL THEN 1 ELSE 0 END," + order
+		}
 	}
 	for _, key := range dimensions {
 		order += "," + key + " ASC"
@@ -450,6 +470,11 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		row["revenue"] = revenue
 		impressions, matched, requests, clicks := numberValue(row["impressions"]), numberValue(row["matchedRequests"]), numberValue(row["requests"]), numberValue(row["clicks"])
 		row["ecpm"] = ratio(revenue*1000, impressions)
+		row["adjustedEcpm"] = nil
+		if row["adjustedRevenue"] != nil && impressions > 0 {
+			row["adjustedEcpm"] = numberValue(row["adjustedRevenue"]) * 1000 / impressions
+		}
+		delete(row, "adjustedRevenue")
 		row["matchRate"] = ratio(matched*100, requests)
 		row["impressionRate"] = ratio(impressions*100, matched)
 		row["clickRate"] = ratio(clicks*100, impressions)

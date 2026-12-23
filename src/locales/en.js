@@ -1,4 +1,8 @@
 export default {
+  "核减后 eCPM": "Adjusted eCPM",
+  "回退后原始流水按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。": "Revised gross revenue after each account’s monthly deduction, divided by impressions and multiplied by 1,000.",
+  "分成后收入按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。": "Your revenue share after each account’s monthly deduction, divided by impressions and multiplied by 1,000.",
+  "缺少付款单或无展示时显示“—”。": "A dash indicates a missing statement or no impressions.",
   "首次流水": "First recorded revenue",
   "首次收入": "First recorded earnings",
   "回退金额": "Revenue decrease",

@@ -19,7 +19,7 @@ const dimensions = [
 const coreMetrics = [
   ['requests','请求次数'], ['matchedRequests','匹配次数'], ['impressions','展示次数'],
   ['clicks','点击次数'], ['revenue','收入'], ['matchRate','匹配率'],
-  ['impressionRate','展示率'], ['clickRate','点击率'], ['ecpm','eCPM']
+  ['impressionRate','展示率'], ['clickRate','点击率'], ['ecpm','eCPM'], ['adjustedEcpm','核减后 eCPM']
 ];
 const adminMetrics = [
   ['upstreamRevenue','上游应结算金额'], ['grossProfit','平台留存'],
@@ -32,7 +32,7 @@ const reportMetrics = admin => admin
   : coreMetrics;
 const defaultMetrics = admin => admin
   ? ['revenue','upstreamRevenue','grossProfit','channelRevenue',
-      'requests','impressions','clicks','ecpm']
+      'requests','impressions','clicks','ecpm','adjustedEcpm']
   : coreMetrics.map(([key]) => key);
 import { money, number } from './formatAmounts.js';
 const pct = value => Number(value || 0).toFixed(2) + '%';
@@ -54,6 +54,9 @@ async function getJson(path, signal) {
   if (!response.ok || data.ok === false) throw new Error(data.error || 'http_' + response.status);
   return data;
 }
+const ledgerSortKeys = ['firstRevenue','rollbackRevenue','dataStatus'];
+const supportsLedger = (dims, filters) => !filters.adUnit && !filters.adUnitId && !filters.country && filters.hour==='' &&
+  !dims.some(key=>['hour','country','adUnit','adUnitId'].includes(key));
 function metricColumns(selected, admin, sort, onSort) {
   return selected.map(key => {
     const label = reportMetrics(admin).find(([id]) => id === key)?.[1] || key;
@@ -61,7 +64,7 @@ function metricColumns(selected, admin, sort, onSort) {
       : ['revenue','ecpm','grossProfit'].some(part => key.toLowerCase().includes(part.toLowerCase())) ? reportMoney : number;
     return { title:<NumericSortHeader label={label} direction={sort?.key === key ? sort.direction : ''}
       onSort={direction => onSort({ key, direction })}/>, dataIndex:key, width:125, align:'right',
-      className:'numeric-sort-column report-detail-metric', render:value => <span className="report-metric-value">{render(value)}</span> };
+      className:'numeric-sort-column report-detail-metric', render:value => <span className="report-metric-value">{value==null?'—':render(value)}</span> };
   });
 }
 
@@ -101,6 +104,14 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     ...shownDimensions.filter(([key]) => !['date','hour'].includes(key))
       .map(([value,label]) => ({value,label:'日期 + ' + label}))];
   const shownMetrics = reportMetrics(admin);
+  const showLedger = supportsLedger(selectedDimensions,applied);
+  const dailyLedger = supportsLedger([dailyBreakdown],applied);
+  const sortParams=(order,ledger)=>order && (ledger || !ledgerSortKeys.includes(order.key))
+    ? {sortBy:order.key,sortDir:order.direction} : {};
+  useEffect(()=>{
+    if(!showLedger && ledgerSortKeys.includes(sort?.key))setSort(null);
+    if(!dailyLedger && ledgerSortKeys.includes(dailySort?.key))setDailySort(null);
+  },[showLedger,dailyLedger,sort,dailySort]);
   const setFilter = (key, value) => setFilters(current => ({ ...current, [key]:value ?? '',
     ...(!admin && ['domain','domainMatch','source','upstreamAccount','country','hour'].includes(key)?{adUnit:''}:{}) }));
   const params = (dims, pageNumber, size, extra = {}) => new URLSearchParams({
@@ -145,7 +156,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     const extra = selectedDate && selectedDimensions.includes('date')
       ? { drill:JSON.stringify({ date:selectedDate }) } : {};
     const path = '/api/reports?' + params(selectedDimensions,page,pageSize,{ ...extra, summary:'1',
-      ...(sort ? { sortBy:sort.key, sortDir:sort.direction } : {}) });
+      ...sortParams(sort,showLedger) });
     const saved = readCached(user, path);
     setSummary(saved?.data?.summary || null);
     setRows(saved?.data?.items || []); setTotal(saved?.data?.total || 0); setCachedRows(Boolean(saved));
@@ -161,7 +172,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     if (!selectedDimensions.includes('date')) { setDailyRows([]); setDailyTotal(0); setDailyCached(false); return; }
     let active = true; const controller = new AbortController(); setDailyLoading(true);
     const path = '/api/reports?' + params(['date', ...(dailyBreakdown ? [dailyBreakdown] : [])],dailyPage,dailyPageSize,
-      dailySort ? { sortBy:dailySort.key, sortDir:dailySort.direction } : {});
+      sortParams(dailySort,dailyLedger));
     const saved = readCached(user, path);
     setDailyRows(saved?.data?.items || []); setDailyTotal(saved?.data?.total || 0); setDailyCached(Boolean(saved));
     getJson(path, controller.signal)
@@ -193,7 +204,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       const query = params(selectedDimensions,1,50000,{
         metrics:selectedMetrics.join(','), ledger:'1',
         ...(selectedDate && selectedDimensions.includes('date') ? {drill:JSON.stringify({date:selectedDate})} : {}),
-        ...(sort ? { sortBy:sort.key, sortDir:sort.direction } : {})
+        ...sortParams(sort,showLedger)
       });
       const response = await sessionFetch('/api/reports/export?' + query, { credentials:'include' });
       if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'http_' + response.status); }
@@ -209,9 +220,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       : key==='account' && admin && accountFor(value)?.networkCode
         ? <span className="report-account">{accountFor(value).name}<small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
-  const showLedger = !unitDetail && !applied.country && applied.hour === '' &&
-    !selectedDimensions.some(key=>['hour','country'].includes(key));
-  const rollbackColumns = showLedger ? [
+  const rollbackColumns = (enabled,order,onSort) => enabled ? [
     {title:admin?'首次流水':'首次收入',dataIndex:'firstRevenue',render:snapshotMoney},
     {title:'回退金额',dataIndex:'rollbackRevenue',render:(value,row)=><>
       <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{snapshotMoney(value)}</Text>
@@ -219,7 +228,9 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     </>},
     {title:'数据状态',dataIndex:'dataStatus',render:(value,row)=><Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>
       {value}{row.baselineIncomplete&&row.rollbackRevenue==null?' · 缺少基准':row.baselineIncomplete||Number(row.baselineOnly)>0?' · 部分可比':''}</Tag>},
-  ] : [];
+  ].map(column=>({...column,className:'numeric-sort-column',align:'center',title:
+    <NumericSortHeader label={column.title} direction={order?.key===column.dataIndex?order.direction:''}
+      onSort={direction=>onSort({key:column.dataIndex,direction})}/> })) : [];
   const metrics = metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); });
   if (showLedger && selectedMetrics.includes('revenue')) {
     const current = metrics.find(column=>column.dataIndex==='revenue');
@@ -228,8 +239,9 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     current.render=(value,row)=><div><strong>{reportMoney(value)}</strong>
       {row.diffAmount!=null && <div className="report-delta">净变动 {snapshotMoney(row.diffAmount)}</div>}</div>;
   }
-  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns,...metrics];
+  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns(showLedger,sort,value=>{setPage(1);setSort(value);}),...metrics];
   const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7
+    : ['dataStatus','adjustedEcpm','revenue'].includes(column.dataIndex) ? 1.45
     : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
   const detailColumns = columns.map(column => ({...column,
@@ -238,7 +250,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   }));
   const dailyColumns = [{title:'日期',dataIndex:'date',width:130,fixed:'left'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),
-    ...(['adUnit','adUnitId','country','hour'].includes(dailyBreakdown)?[]:rollbackColumns),
+    ...rollbackColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);}),
     ...metricColumns(selectedMetrics,admin,dailySort,value => { setDailyPage(1); setDailySort(value); })];
   return <Space direction="vertical" size={16} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
@@ -286,8 +298,8 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       <div className="report-choice-row"><span className="report-choice-label">指标</span>
         <Checkbox.Group value={selectedMetrics} options={shownMetrics.map(([value,label]) => ({value,label}))}
           onChange={value => { if (!value.length) return; setSelectedMetrics(value);
-            if (sort && !value.includes(sort.key)) setSort(null);
-            if (dailySort && !value.includes(dailySort.key)) setDailySort(null);
+            if (sort && !ledgerSortKeys.includes(sort.key) && !value.includes(sort.key)) setSort(null);
+            if (dailySort && !ledgerSortKeys.includes(dailySort.key) && !value.includes(dailySort.key)) setDailySort(null);
           }}/></div>
       <div className="report-query-actions"><Button icon={<FilterOutlined/>} onClick={() => setFilterOpen(true)}>更多筛选</Button>
         {admin && <Checkbox checked={includeHistory} onChange={e=>{setIncludeHistory(e.target.checked);setPage(1);setDailyPage(1);setRefresh(n=>n+1);}}>包含旧账号未展示的请求</Checkbox>}
@@ -311,6 +323,11 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         POST networks/…/reports/…:run → GET networks/…/reports/…/results/…:fetchRows · AD_EXCHANGE_REVENUE<br/>
         付款单核减在账单中心单独核对。</details>}
     </div>}
+    {selectedMetrics.includes('adjustedEcpm') && <div className="report-ecpm-note">
+      <strong>核减后 eCPM</strong>
+      <span>{admin?'回退后原始流水按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。':'分成后收入按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。'}</span>
+      <span>缺少付款单或无展示时显示“—”。</span>
+    </div>}
     <Card className="report-results-card" title="收益明细" extra={<Space><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
       {selectedDate && <Button size="small" onClick={() => { setPage(1); setSelectedDate(null); }}>全部日期</Button>}</Space>}>
       <Table size="small" rowKey={(row,index) => String(page) + '-' + index} loading={loading && !cachedRows} dataSource={rows}
@@ -327,7 +344,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       <Table style={{marginTop:12}} size="small" rowKey={row => dailyBreakdown
         ? row.date + ':' + String(dailyBreakdown === 'channel' ? row.channelId : row[dailyBreakdown]) : row.date}
         loading={dailyLoading && !dailyCached} dataSource={dailyRows}
-        columns={dailyColumns}
+        className="report-detail-table" columns={dailyColumns}
         scroll={{x:'max-content'}} onRow={dailyBreakdown ? undefined : row => ({
           onClick:() => { setPage(1); setSelectedDate(current => current === row.date ? null : row.date); },
           style:{cursor:'pointer',background:selectedDate === row.date ? 'var(--report-accent-soft)' : undefined}

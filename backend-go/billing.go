@@ -434,6 +434,12 @@ func (a *app) savePaymentStatement(w http.ResponseWriter, r *http.Request) {
 		a.billingError(w, err)
 		return
 	}
+	if mysqlBackend {
+		if _, err = tx.ExecContext(r.Context(), "UPDATE adx_storage_state SET revision=revision+1 WHERE id=2"); err != nil {
+			a.billingError(w, err)
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		a.billingError(w, err)
 		return
