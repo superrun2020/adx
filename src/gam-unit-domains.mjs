@@ -1,4 +1,4 @@
-import { siteDomain, belongsToSite } from './gam-unit-plan.mjs';
+import { siteDomain, belongsToSite, gamPlacementLabel } from './gam-unit-plan.mjs';
 
 // GAM ad units have no website field. Only a creation record or an explicit
 // hostname in the unit's code/name can identify its website.
@@ -74,8 +74,8 @@ export function filterGamUnits(units, { domain = '', name = '', status = '' } = 
   const term = String(name).trim().toLowerCase();
   return units.filter(unit => (!target || domainMatchesTarget(unit.domain, target)) &&
     (!status || unit.status === status) &&
-    (!term || String(unit.displayName || '').toLowerCase().includes(term) ||
-      String(unit.adUnitCode || '').toLowerCase().includes(term)));
+    (!term || [unit.displayName, gamPlacementLabel(unit.displayName), unit.adUnitCode, unit.domain]
+      .some(value => String(value ?? '').toLowerCase().includes(term))));
 }
 
 function matchesAnyTarget(domain, targets) {

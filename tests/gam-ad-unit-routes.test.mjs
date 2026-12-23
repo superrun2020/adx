@@ -7,6 +7,7 @@ import { allowedAdminRequest } from '../server/admin-permissions.mjs';
 import { normalizeGamFactSite } from '../server/gam-sync.mjs';
 
 const db = new DatabaseSync(':memory:');
+db.exec('CREATE TABLE link_metadata(network_code TEXT,domain TEXT,is_manual INTEGER,updated_by TEXT,PRIMARY KEY(network_code,domain))');
 db.exec(
   'CREATE TABLE soap_accounts(id INTEGER PRIMARY KEY,name TEXT,network_code TEXT,status TEXT,enabled INTEGER NOT NULL DEFAULT 1,account_email TEXT,advertiser_share_percent REAL,notes TEXT,rest_channel_id INTEGER,rest_upstream_account_id INTEGER,rest_report_name TEXT DEFAULT "",rest_network_timezone TEXT DEFAULT "UTC",channel_locked_to_account INTEGER NOT NULL DEFAULT 0);' +
   'CREATE TABLE revenue_facts(url TEXT,domain TEXT,ad_unit TEXT,source_file TEXT,raw_json TEXT DEFAULT \'{}\');' +
@@ -205,6 +206,7 @@ test('batch creates real REST resources, isolates networks, and reconciles a fai
     name: 'Child Banner', code: 'child-banner', size: '300x250' });
   assert.equal(child.status, 201);
   assert.equal(child.body.item.domain, 'news.123456.example.com');
+  assert.equal(db.prepare('SELECT is_manual FROM link_metadata WHERE network_code=? AND domain=?').get('123456',child.body.item.domain)?.is_manual,1);
   const existingCode = 'existing-in-gam';
   const existingName = 'Existing in GAM';
   const existingResource = 'networks/123456/adUnits/999';

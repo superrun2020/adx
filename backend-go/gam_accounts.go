@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 )
 
-const gamAccountColumns = "id,name,network_code networkCode,account_email accountEmail,advertiser,bd,advertiser_share_percent advertiserSharePercent,operation_status operationStatus,enabled,notes,CASE WHEN length(credential_ciphertext)>0 THEN 1 ELSE 0 END credentialConfigured,status,last_test_at lastTestAt,last_test_status lastTestStatus,last_test_summary lastTestSummary,rest_report_name reportName,rest_channel_id channelId,rest_upstream_account_id upstreamAccountId,rest_money_divisor moneyDivisor,rest_sync_enabled syncEnabled,rest_last_preview_at lastPreviewAt,rest_last_preview_rows lastPreviewRows,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured,created_at createdAt"
+const gamAccountColumns = "id,name,network_code networkCode,account_email accountEmail,advertiser,bd,advertiser_share_percent advertiserSharePercent,operation_status operationStatus,enabled,notes,CASE WHEN length(credential_ciphertext)>0 THEN 1 ELSE 0 END credentialConfigured,status,last_test_at lastTestAt,last_test_status lastTestStatus,last_test_summary lastTestSummary,rest_report_name reportName,CASE WHEN rest_channel_id IN (SELECT id FROM channels WHERE status='sync_only') THEN NULL ELSE rest_channel_id END channelId,rest_upstream_account_id upstreamAccountId,rest_money_divisor moneyDivisor,rest_sync_enabled syncEnabled,rest_last_preview_at lastPreviewAt,rest_last_preview_rows lastPreviewRows,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured,created_at createdAt"
 
 type gamMetadata struct {
 	email, advertiser, bd, operation, notes string
@@ -67,7 +70,7 @@ func (a *app) publicGamAccount(id int64) map[string]any {
 func (a *app) gamAccounts(w http.ResponseWriter, r *http.Request) {
 	columns := gamAccountColumns
 	if !currentUser(r).canView("gam") {
-		columns = "id,name,network_code networkCode,status,enabled,rest_channel_id channelId,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured"
+		columns = "id,name,network_code networkCode,status,enabled,CASE WHEN rest_channel_id IN (SELECT id FROM channels WHERE status='sync_only') THEN NULL ELSE rest_channel_id END channelId,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured"
 	}
 	a.sendItems(w, "SELECT "+columns+" FROM soap_accounts ORDER BY id DESC")
 }
@@ -89,8 +92,12 @@ func (a *app) createGamAccount(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO soap_accounts(name,network_code,credential_ciphertext,account_email,advertiser,bd,advertiser_share_percent,operation_status,enabled,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)"+onConflictUpdate("network_code", "name=excluded.name,credential_ciphertext=excluded.credential_ciphertext,status='untested',last_test_at=NULL,last_test_status=NULL,last_test_summary='',rest_report_name='',rest_sync_enabled=0,rest_last_preview_at=NULL,rest_last_preview_rows=0,updated_at=CURRENT_TIMESTAMP"), name, network, cipher, meta.email, meta.advertiser, meta.bd, meta.share, meta.operation, meta.enabled, meta.notes, currentUser(r).Email)
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO soap_accounts(name,network_code,credential_ciphertext,account_email,advertiser,bd,advertiser_share_percent,operation_status,enabled,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)", name, network, cipher, meta.email, meta.advertiser, meta.bd, meta.share, meta.operation, meta.enabled, meta.notes, currentUser(r).Email)
 	if err != nil {
+		if duplicateDatabaseKey(err) {
+			writeError(w, http.StatusConflict, "duplicate_gam_network_code")
+			return nil
+		}
 		return err
 	}
 	saved, err := firstMap(a.db, "SELECT id FROM soap_accounts WHERE network_code=?", network)
@@ -187,7 +194,26 @@ func (a *app) testGamAccount(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.audit(currentUser(r).Email, "gam_account.test", "gam_account", id, "success", clientIP(r))
-	writeJSON(w, 200, map[string]any{"ok": true, "network": network, "item": a.publicGamAccount(id)})
+	// Site discovery is independent of revenue setup. A missing report must not
+	// prevent newly authorized sites from appearing in the link directory.
+	siteCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	account, err = a.gamAccount(id)
+	if err != nil {
+		cancel()
+		return err
+	}
+	siteCount, siteErr := a.syncGamSitesForAccount(siteCtx, account)
+	cancel()
+	sites := map[string]any{"status": "ready", "count": siteCount}
+	if siteErr != nil {
+		sites["status"], sites["error"] = "failed", siteErr.Error()
+	}
+	setup, setupErr := a.setupNewGamSync(r.Context(), id, currentUser(r).Email)
+	if setupErr != nil {
+		setup = map[string]any{"status": "failed", "error": setupErr.Error()}
+		a.audit(currentUser(r).Email, "gam.setup_failed", "gam_account", id, setupErr.Error(), clientIP(r))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "network": network, "siteSync": sites, "syncSetup": setup, "item": a.publicGamAccount(id)})
 	return nil
 }
 func (a *app) reportGamAccount(w http.ResponseWriter, r *http.Request) error {
@@ -331,7 +357,7 @@ func (a *app) listGamAccountAdUnits(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	network := importString(account["network_code"])
-	values := url.Values{"pageSize": {"100"}}
+	values := url.Values{"pageSize": {"1000"}}
 	if page := query.Get("pageToken"); page != "" {
 		values.Set("pageToken", page)
 	}
@@ -343,8 +369,19 @@ func (a *app) listGamAccountAdUnits(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	items := make([]map[string]any, 0)
+	hidden, err := a.observedElsewhere(r.Context(), network)
+	if err != nil {
+		return err
+	}
 	for _, value := range array(result["adUnits"]) {
 		unit := object(value)
+		host := domainFromAdUnit(fieldString(unit, "adUnitCode"))
+		if host == "" {
+			host = domainFromAdUnit(fieldString(unit, "displayName"))
+		}
+		if hidden[host] && query.Get("includeHistorical") != "1" {
+			continue
+		}
 		sizes := unit["adUnitSizes"]
 		if sizes == nil {
 			sizes = []any{}
@@ -368,7 +405,7 @@ func (a *app) listGamAccountAdUnitSizes(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	network := importString(account["network_code"])
-	values := url.Values{"pageSize": {"100"}}
+	values := url.Values{"pageSize": {"1000"}}
 	if page := r.URL.Query().Get("pageToken"); page != "" {
 		values.Set("pageToken", page)
 	}
@@ -397,7 +434,7 @@ func (a *app) listGamAccountSites(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	network := importString(account["network_code"])
-	values := url.Values{"pageSize": {"100"}}
+	values := url.Values{"pageSize": {"1000"}}
 	if page := r.URL.Query().Get("pageToken"); page != "" {
 		values.Set("pageToken", page)
 	}
@@ -405,13 +442,33 @@ func (a *app) listGamAccountSites(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	deleted, err := a.deletedLinkSet(r.Context(), network)
+	if err != nil {
+		return err
+	}
+	sites := array(result["sites"])
+	filteredSites := make([]any, 0, len(sites))
+	for _, value := range sites {
+		domain, domainErr := gamSiteDomain(fieldString(object(value), "url"))
+		if domainErr != nil || !deleted[strings.ToLower(domain)] {
+			filteredSites = append(filteredSites, value)
+		}
+	}
+	result["sites"] = filteredSites
+	if _, err = a.syncGamSiteRows(r.Context(), account, filteredSites); err != nil {
+		return err
+	}
+	writeJSON(w, 200, publicSitePage(result))
+	return nil
+}
+
+func publicSitePage(result map[string]any) map[string]any {
 	items := make([]map[string]any, 0)
-	for _, value := range array(result["sites"]) {
-		site := object(value)
+	for _, v := range array(result["sites"]) {
+		site := object(v)
 		items = append(items, map[string]any{"name": site["name"], "url": site["url"], "approvalStatus": site["approvalStatus"], "childNetworkCode": site["childNetworkCode"]})
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "items": items, "nextPageToken": importString(result["nextPageToken"])})
-	return nil
+	return map[string]any{"ok": true, "items": items, "nextPageToken": importString(result["nextPageToken"])}
 }
 func (a *app) gamAccountSiteDomains(w http.ResponseWriter, r *http.Request) error {
 	account, err := a.gamAccount(pathID(r))
@@ -422,7 +479,50 @@ func (a *app) gamAccountSiteDomains(w http.ResponseWriter, r *http.Request) erro
 	if account["status"] != "active" {
 		return errors.New("invalid_gam_account_status")
 	}
-	prefix := "gam-rest:" + importString(account["network_code"])
+	network := importString(account["network_code"])
+	// The empty domain marks a completed historical import for this network.
+	if r.URL.Query().Get("delivery") == "today" {
+		zone := importString(account["rest_network_timezone"])
+		if zone == "" {
+			zone = "UTC"
+		}
+		date, err := localGamDateAt(zone, time.Now(), 0)
+		if err != nil {
+			return err
+		}
+		source := dbSQL("revenue_facts", "adx_unit_daily")
+		rows, err := queryMaps(a.db, "SELECT DISTINCT domain FROM "+source+" WHERE report_date=? AND source_file LIKE ? AND impressions>0 AND domain<>'' ORDER BY domain", date, "gam-rest:"+network+":%")
+		if err != nil {
+			return err
+		}
+		items := make([]string, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, importString(row["domain"]))
+		}
+		hidden, err := a.observedElsewhere(r.Context(), network)
+		if err != nil {
+			return err
+		}
+		items = slices.DeleteFunc(items, func(d string) bool { return hidden[d] })
+		writeJSON(w, 200, map[string]any{"ok": true, "items": items, "date": date})
+		return nil
+	}
+	var seeded int
+	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM adx_gam_report_domains WHERE network_code=? AND domain=''", network).Scan(&seeded); err != nil {
+		return err
+	}
+	if seeded != 0 {
+		rows, err := queryMaps(a.db, "SELECT domain FROM adx_gam_report_domains WHERE network_code=? AND domain<>'' ORDER BY domain", network)
+		if err != nil {
+			return err
+		}
+		items := make([]string, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, importString(row["domain"]))
+		}
+		return a.sendSiteDomains(w, r, network, items)
+	}
+	prefix := "gam-rest:" + network
 	query := `WITH reported AS (
 		SELECT url AS siteUrl, CASE WHEN json_valid(raw_json)
 			THEN ` + dbSQL("json_extract(raw_json, '$.dimensionValues[2].stringValue')", "JSON_UNQUOTE(JSON_EXTRACT(raw_json,'$.dimensionValues[2].stringValue'))") + ` END AS reportSite
@@ -440,9 +540,51 @@ func (a *app) gamAccountSiteDomains(w http.ResponseWriter, r *http.Request) erro
 		if site == "" || normalizedDomain(site) != normalizedDomain(importString(row["siteUrl"])) {
 			continue
 		}
-		if domain := normalizedDomain(site); hostnamePattern.MatchString(domain) && !seen[domain] {
+		if domain := normalizedDomain(site); len(domain) <= 253 && hostnamePattern.MatchString(domain) && !seen[domain] {
 			seen[domain] = true
 			items = append(items, domain)
+		}
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeGamDomains(r.Context(), tx, network, append(append([]string{}, items...), "")); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return a.sendSiteDomains(w, r, network, items)
+}
+
+// Ad-unit operators need domain names only, never link notes or owner details.
+func (a *app) sendSiteDomains(w http.ResponseWriter, r *http.Request, network string, items []string) error {
+	hidden, err := a.observedElsewhere(r.Context(), network)
+	if err != nil {
+		return err
+	}
+	deleted, err := a.deletedLinkSet(r.Context(), network)
+	if err != nil {
+		return err
+	}
+	items = slices.DeleteFunc(items, func(d string) bool { return hidden[d] || deleted[strings.ToLower(d)] })
+	if r.URL.Query().Get("includeLinks") == "1" {
+		rows, err := queryMaps(a.db, "SELECT domain FROM link_metadata WHERE network_code=? ORDER BY domain", network)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, d := range items {
+			seen[d] = true
+		}
+		for _, row := range rows {
+			d := fieldString(row, "domain")
+			if d != "" && !seen[d] && !hidden[d] && !deleted[strings.ToLower(d)] {
+				items = append(items, d)
+				seen[d] = true
+			}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "items": items})

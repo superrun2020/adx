@@ -7,3 +7,4 @@ data/*.sqlite-wal
 backend-go/adx-server
 backend-go/adx-server.exe
 .DS_Store
+work/

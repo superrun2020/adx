@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Checkbox, Col, Collapse, DatePicker, Descriptions, Drawer, Dropdown, Empty, Form,
   Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Spin, Statistic, Switch,
@@ -14,9 +14,10 @@ import GamAdUnitCreator from './GamAdUnitCreator.jsx';
 import NumericSortableTable from './NumericSortableTable.jsx';
 import { adminPermissionOptions, canVisit } from './navigation.js';
 import { reportPresetRange } from './reportDatePresets.js';
-import { catalogLinksWithManual, hostname } from './link-catalog.mjs';
+import { assignmentSiteStatus, hostname } from './link-catalog.mjs';
 import { previewPagePath } from './channelPreview.js';
-import { channelGAMDomains } from './channel-domain-catalog.mjs';
+import { channelCatalogRows, groupCatalogRows } from './channel-domain-catalog.mjs';
+import { readCached } from './readCache.js';
 import { sessionFetch } from './sessionFetch.js';
 import SignaturePad from './SignaturePad.jsx';
 import ChannelApiDocs from './ChannelApiDocs.jsx';
@@ -117,14 +118,14 @@ function AdUnitBuilder() {
 const channelDomainCache = new Map();
 const channelRowsCache = new Map();
 
-async function allChannelGamSites(accountId, signal, onFirstPage) {
+async function allChannelGamSites(accountId, signal, onFirstPage, force) {
   const items = [], seen = new Set();
   let pageToken = '';
   do {
     if (seen.has(pageToken)) throw new Error('GAM 网站分页重复');
     seen.add(pageToken);
-    const query = pageToken ? '?pageToken=' + encodeURIComponent(pageToken) : '';
-    const result = await api('/api/admin/gam-accounts/' + accountId + '/sites' + query, { signal });
+    const query = '?' + new URLSearchParams({ ...(pageToken ? {pageToken} : {}), ...(force ? {refresh:'1'} : {}) });
+    const result = await api('/api/admin/gam-accounts/' + accountId + '/sites' + query, { signal, cache:'no-store' });
     items.push(...(result.items || []));
     if (seen.size === 1 && result.nextPageToken) onFirstPage?.([...items]);
     pageToken = result.nextPageToken || '';
@@ -132,19 +133,19 @@ async function allChannelGamSites(accountId, signal, onFirstPage) {
   return items;
 }
 
-function ChannelDomainModal({ channel, domains, issues, busy, onClose }) {
-  const rows = channel ? domains.get(channel.id) || [] : [];
-  return <Modal title={channel ? channel.name + ' · 真实 GAM 域名' : '真实 GAM 域名'} open={Boolean(channel)} width={820}
+function ChannelDomainModal({ channel, domains, ownerNames, issues, busy, onClose }) {
+  const rows = domains.get(channel?.id) || [];
+  return <Modal title={channel?.name} open={Boolean(channel)} width={820}
     onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>}>
     <Space direction="vertical" style={{width:'100%'}}>
-      <Text type="secondary">来自对应 Network 的 GAM Sites 或其 REST 报表子域名；渠道归属依据另列。{busy ? '正在后台更新。' : ''}</Text>
+      {busy && <Text type="secondary">正在后台更新。</Text>}
       {issues.length>0&&<Alert type="warning" showIcon message="部分 GAM 账号读取失败，结果可能不完整"/>}
       <Table size="small" rowKey="key" dataSource={rows} pagination={{pageSize:10}} scroll={{x:680}} columns={[
         {title:'域名',dataIndex:'domain',width:230},
         {title:'GAM 账号',dataIndex:'accountName',width:130},
         {title:'Network',dataIndex:'networkCode',width:100},
         {title:'GAM 来源',dataIndex:'source',width:110},
-        {title:'渠道归属',dataIndex:'assignmentSource',width:110}
+        {title:'渠道归属',width:125,render:(_,row)=>ownerNames.get(row.assignedOwner)||'待分配'}
       ]}/>
     </Space>
   </Modal>;
@@ -290,7 +291,11 @@ function Channels({ user }) {
   const [gamAccounts,setGamAccounts]=useState(()=>initialDomainCache?.accounts || []);
   const [domainsByChannel,setDomainsByChannel]=useState(()=>initialDomainCache?.domains || new Map());
   const [domainIssues,setDomainIssues]=useState([]),[domainBusy,setDomainBusy]=useState(true);
-  const [linkOptions,setLinkOptions]=useState([]);
+  const [linkOptions,setLinkOptions]=useState(()=>initialDomainCache?.options || []);
+  const pendingLinks=useMemo(()=>linkOptions.filter(row=>!row.assignedOwner),[linkOptions]);
+  const [pendingChannel,setPendingChannel]=useState(null);
+  const [pendingBusy,setPendingBusy]=useState(null);
+  const directory = useMemo(()=>groupCatalogRows(linkOptions,true),[linkOptions]);
   const [assignTo,setAssignTo]=useState(null);
   const [selectedLinks,setSelectedLinks]=useState([]);
   const [linkTxt,setLinkTxt]=useState({});
@@ -303,6 +308,7 @@ function Channels({ user }) {
   const [registrationLoading,setRegistrationLoading]=useState(false);
   const [reviewingRegistration,setReviewingRegistration]=useState(null);
   const domainRequest=useRef(null);
+  const lastDomainAttempt=useRef(0);
   const registrationRequest=useRef(0);
   const load=()=>api('/api/admin/channels').then(result=>{
     const rows=result.items || [];
@@ -322,20 +328,21 @@ function Channels({ user }) {
       if(request===registrationRequest.current)setRegistrationLoading(false);
     }
   };
-  const loadDomains=async()=>{
+  const loadDomains=async(force=false)=>{
     domainRequest.current?.abort();
     const controller=new AbortController(); domainRequest.current=controller;
+    lastDomainAttempt.current=Date.now();
     setDomainBusy(true); setDomainIssues([]);
     try {
       const [gam,links]=await Promise.all([
-        api('/api/admin/gam-accounts',{signal:controller.signal}).then(result=>{
+        api('/api/admin/gam-accounts',{signal:controller.signal,cache:'no-store'}).then(result=>{
           if(!controller.signal.aborted)setGamAccounts(result.items || []);
           return result;
         }),
-        api('/api/admin/link-metadata',{signal:controller.signal})
+        api('/api/admin/link-metadata',{signal:controller.signal,cache:'no-store'})
       ]);
       const accounts=gam.items || [], metadata=links.items || [], assignments=links.assignments || [], domainAssignments=links.domainAssignments || [];
-      const previous=cacheKey ? channelDomainCache.get(cacheKey) : null;
+      const previous=(cacheKey && channelDomainCache.get(cacheKey)) || readCached(user,'/ui/link-catalog-v2')?.data?.snapshot;
       const previousAccounts=new Map((previous?.accounts || []).map(account=>[account.id,account]));
       const sites={},reported={},issues=[];
       for(const account of accounts){
@@ -346,17 +353,15 @@ function Channels({ user }) {
       let next=0;
       const publish=()=>{
         if(controller.signal.aborted)return;
-        const domains=channelGAMDomains(accounts,sites,reported,metadata,assignments,domainAssignments);
-        const assignedRows=new Map([...domains].flatMap(([channel,rows])=>rows.map(row=>[row.key,channel])));
-        const bySite=new Map(metadata.map(row=>[row.networkCode+':'+row.domain,row]));
-        setLinkOptions(accounts.filter(account=>account.status==='active').flatMap(account=>
-          catalogLinksWithManual(account,sites[account.id]||[],[],reported[account.id]||[]).map(row=>({
-            ...row,owner:assignedRows.get(row.key),txt:bySite.get(row.networkCode+':'+row.domain)?.adxTxt||'',
+        const catalog=channelCatalogRows(accounts,sites,reported,metadata,assignments,domainAssignments);
+        const domains=groupCatalogRows(catalog);
+        const options=catalog.filter(row=>row.isSubdomain).map(row=>({
+            ...row,owner:row.assignedOwner,
             label:row.domain+' · '+row.accountName+' ('+row.networkCode+')',value:row.key
-          }))
-        ));
+          }));
+        setLinkOptions(options);
         setDomainsByChannel(domains); setDomainIssues([...issues]);
-        if(cacheKey)channelDomainCache.set(cacheKey,{accounts,sites:{...sites},reported:{...reported},metadata,assignments,domainAssignments,domains});
+        if(cacheKey)channelDomainCache.set(cacheKey,{accounts,sites:{...sites},reported:{...reported},options,domains});
       };
       publish();
       const activeAccounts=accounts.filter(account=>account.status==='active');
@@ -366,25 +371,45 @@ function Channels({ user }) {
           await Promise.all([
             allChannelGamSites(account.id,controller.signal,firstPage=>{
               if(!controller.signal.aborted && !sites[account.id]){sites[account.id]=firstPage;publish();}
-            }).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;publish();}})
+            },force).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;publish();}})
               .catch(()=>{if(!controller.signal.aborted){issues.push(account.name+'：GAM Sites 读取失败');publish();}}),
-            api('/api/admin/gam-accounts/'+account.id+'/site-domains',{signal:controller.signal})
+            api('/api/admin/gam-accounts/'+account.id+'/site-domains'+(force?'?refresh=1':''),{signal:controller.signal,cache:'no-store'})
               .then(result=>{if(!controller.signal.aborted){reported[account.id]=result.items || [];publish();}})
               .catch(()=>{if(!controller.signal.aborted){issues.push(account.name+'：REST 报表子域名读取失败');publish();}})
           ]);
         }
       };
       await Promise.all(Array.from({length:Math.min(4,activeAccounts.length)},worker));
+      if(!controller.signal.aborted){
+        const updated=await api('/api/admin/link-metadata',{signal:controller.signal,cache:'no-store'});
+        if(!controller.signal.aborted){metadata.splice(0,metadata.length,...updated.items);publish();}
+      }
     }catch(error){if(!controller.signal.aborted)setDomainIssues([error.message]);}
-    finally{if(!controller.signal.aborted)setDomainBusy(false);}
+    finally{if(!controller.signal.aborted){setDomainBusy(false);domainRequest.current=null;}}
   };
   useEffect(()=>{
     void load(); void loadRegistrations(); void loadDomains();
-    return ()=>{registrationRequest.current++;domainRequest.current?.abort();};
+    const refresh=()=>{
+      if(!document.hidden && !domainRequest.current && Date.now()-lastDomainAttempt.current>=300000)void loadDomains();
+    };
+    const timer=window.setInterval(refresh,30000);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh);registrationRequest.current++;domainRequest.current?.abort();};
   },[]);
   const save=async values=>{try{const payload={...values,effectiveFrom:values.effectiveFrom?.format('YYYY-MM-DD')};await api(editing?`/api/admin/channels/${editing.id}`:'/api/admin/channels',{method:editing?'PUT':'POST',body:JSON.stringify(payload)});message.success('渠道和账号归属已更新');setOpen(false);await load();void loadDomains()}catch(e){message.error(e.message)}};
   const show=item=>{const effectiveFrom=dayjs(applicationTimeFormatter.format(new Date()).slice(0,10));setEditing(item||null);form.resetFields();form.setFieldsValue(item?{...item,gamAccountIds:accountIdsFor(item),effectiveFrom}:{sharePercent:80,status:'active',effectiveFrom,gamAccountIds:[]});setOpen(true)};
   const assignmentLimit = 50;
+  const assignPending=async row=>{
+    if(!pendingChannel || pendingBusy)return;
+    setPendingBusy(row.key);
+    try{
+      await api('/api/admin/channels/'+pendingChannel+'/link',{method:'PUT',body:JSON.stringify({
+        gamAccountId:row.accountId,domain:row.domain,siteName:row.siteName,pendingOnly:true
+      })});
+      message.success('网站分配已保存');
+    }catch(error){message.error(error.message.includes('link_already_assigned')?'链接已被分配，请刷新':error.message);}
+    finally{await loadDomains();setPendingBusy(null);}
+  };
   const openAssignment = channel => {
     setAssignTo(channel);
     setSelectedLinks([]);
@@ -392,6 +417,7 @@ function Channels({ user }) {
     setBatchEnabled(false);
     setBatchText('');
     setBatchResult(null);
+    if (!domainRequest.current) void loadDomains();
   };
   const addBatchLinks = () => {
     const entries = [...new Set(batchText.trim().split(/[\s,，;；]+/).filter(Boolean))];
@@ -483,12 +509,12 @@ function Channels({ user }) {
     });
   };
   const rotateSecret=async r=>{const {secret}=await api(`/api/admin/channels/${r.id}/api-secret`,{method:'POST'});Modal.info({title:'新的渠道 API 密钥',width:620,content:<><Alert type="warning" showIcon message="密钥已同步至渠道后台「我的 API Key」。请通过安全方式交付，并妥善保存"/><Input.TextArea value={secret} readOnly autoSize style={{marginTop:16}}/></>});load()};
-  const domainColumn={title:"真实 GAM 域名",width:265,className:'channel-list-sites',
-    render:(_,row)=>{const domains=domainsByChannel.get(row.id)||[];
-      if(!domains.length)return <><span className="inventory-cell-label">真实 GAM 域名</span><Text type="secondary">{domainBusy?'读取 GAM 域名中…':domainIssues.length?'读取不完整，请刷新':'暂无对应 GAM 域名'}</Text></>;
+  const domainColumn={key:'domains',title:'已分配链接',width:265,className:'channel-list-sites',
+    render:(_,row)=>{const domains=directory.get(row.id)||[];
+      if(!domains.length)return <><span className="inventory-cell-label">已分配链接</span><Text type="secondary">{domainBusy?'正在后台更新。':domainIssues.length?'读取不完整，请刷新':'0'}</Text></>;
       const names=[...new Set(domains.map(item=>item.domain))];
       return <div className="channel-site-stack">
-        <span className="inventory-cell-label">真实 GAM 域名</span>
+        <span className="inventory-cell-label">已分配链接</span>
         {names.slice(0,2).map(name=><span className="channel-site-name" key={name}>{name}</span>)}
         <button className="channel-sites-link" type="button" onClick={()=>setDomainModalChannel(row)}><span>查看域名</span> <span>({domains.length})</span></button>
       </div>;
@@ -559,11 +585,20 @@ function Channels({ user }) {
         <Button type="primary" htmlType="submit">保存并读回</Button>
       </Form>);
   return <Space direction="vertical" size={16} className="page-stack channels-workspace">
-    <div className="page-heading"><div><Title level={2}>渠道管理</Title><Text type="secondary">创建渠道时选择 GAM 账号，自动关联该账号的域名、广告单元、报表和飞书汇报</Text></div><Space wrap><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
-    <Card className="channel-directory-card" title="现有渠道" extra={<Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains()}>刷新 GAM 域名</Button>}>
+    <div className="page-heading"><div><Title level={2}>渠道管理</Title></div><Space wrap><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
+    <Card className="channel-directory-card" title="现有渠道" extra={<Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains(true)}>刷新 GAM 域名</Button>}>
       {domainIssues.length > 0 && <Alert type="warning" showIcon message="部分 GAM 账号读取失败，结果可能不完整"/>}
       <Table className="channel-directory-table inventory-mobile-table" size="small" rowKey="id" dataSource={items}
         numericKeys={['sharePercent']} columns={columns} pagination={{pageSize:10,hideOnSinglePage:true}}/>
+    </Card>
+    <Card title={<Space><span>待分配链接</span><Tag>{pendingLinks.length}</Tag></Space>}>
+      {pendingLinks.length>0 && <Select showSearch optionFilterProp="label" placeholder="选择目标渠道" aria-label="选择目标渠道" style={{width:220,maxWidth:'100%',marginBottom:12}}
+        value={pendingChannel??undefined} onChange={setPendingChannel} disabled={Boolean(pendingBusy)} options={items.filter(item=>item.status==='active').map(item=>({value:item.id,label:item.name}))}/>}
+      <Table size="small" rowKey="key" dataSource={pendingLinks} loading={domainBusy && !pendingLinks.length} pagination={{pageSize:10,hideOnSinglePage:true}}
+        locale={{emptyText:domainIssues.length?'读取不完整，请刷新':'暂无待分配链接'}} columns={[
+          {title:'子域名',dataIndex:'domain'},{title:'GAM 账号',dataIndex:'accountName'},{title:'Network',dataIndex:'networkCode'},
+          {title:'操作',render:(_,row)=><Button size="small" loading={pendingBusy===row.key} disabled={!pendingChannel||Boolean(pendingBusy)||domainBusy} onClick={()=>assignPending(row)}>确认分配</Button>}
+        ]}/>
     </Card>
     <Card className="channel-review-card" title="渠道注册与合同审核" extra={<Button size="small" icon={<ReloadOutlined/>} loading={registrationLoading} onClick={()=>void loadRegistrations()}>刷新申请</Button>}>
       <div className="channel-review-counts">
@@ -596,12 +631,23 @@ function Channels({ user }) {
     <Modal open={Boolean(assignTo)} title={<Space>分配链接<Tag>{assignTo?.name}</Tag></Space>} okText="保存分配" width={680}
       onOk={saveAssignment} okButtonProps={{disabled:!selectedLinks.length}} cancelButtonProps={{disabled:assignBusy}} confirmLoading={assignBusy} onCancel={()=>{if(!assignBusy)setAssignTo(null)}}>
       <Form layout="vertical">
-        <Form.Item label={<Space><span>网站与 GAM 账号</span><Tag>{selectedLinks.length} / {assignmentLimit}</Tag></Space>}>
-          <Select mode="multiple" showSearch={{optionFilterProp:'label'}} maxCount={assignmentLimit} maxTagCount={3} aria-label="网站与 GAM 账号"
+        <Space wrap size={12} style={{marginBottom:12}}>
+          <Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains(true)}>刷新 GAM 域名</Button>
+          <Text type="secondary" role="status">{domainBusy?'正在刷新域名…':domainIssues.length?'读取不完整，请刷新':null}</Text>
+        </Space>
+        <Form.Item label={<Space wrap><span>网站与 GAM 账号</span><Tag><span>候选域名</span> {linkOptions.length}</Tag><Text type="secondary"><span>本次已选</span> {selectedLinks.length} / {assignmentLimit}</Text></Space>}>
+          <Select mode="multiple" showSearch={{filterOption:(input,option)=>{
+            const query = input.trim().toLowerCase();
+            const search = /^https?:\/\//.test(query) ? hostname(query) || query : query;
+            return option.label.toLowerCase().includes(search);
+          }}} maxCount={assignmentLimit} maxTagCount={3} aria-label="网站与 GAM 账号"
             placeholder="搜索域名或 GAM 账号" value={selectedLinks.map(row=>row.key)} disabled={assignBusy}
             loading={domainBusy} options={linkOptions} onChange={(_,rows)=>setSelectedLinks(rows)}
+            optionRender={option=><Space wrap size={6}><span>{option.label}</span><Tag>{option.data.source==='GAM Sites'&&<><span>广告审核</span> · </>}<span>{assignmentSiteStatus(option.data)}</span></Tag></Space>}
             notFoundContent={domainBusy ? <Spin size="small"/> : '没有匹配的网站'}/>
         </Form.Item>
+        {domainIssues.length>0&&<Alert showIcon type="warning" style={{marginBottom:16}}
+          message="部分账号网站读取不完整" description={domainIssues.join('；')}/>}
         <Form.Item>
           <Checkbox checked={batchEnabled} onChange={event=>setBatchEnabled(event.target.checked)}>批量分配</Checkbox>
         </Form.Item>
@@ -609,7 +655,7 @@ function Channels({ user }) {
           <Form.Item label="批量输入域名" extra="每行一个域名或网址，支持逗号分隔。">
             <Input.TextArea rows={4} value={batchText} maxLength={20000} disabled={assignBusy}
               onChange={event=>{setBatchText(event.target.value);setBatchResult(null);}}
-              placeholder="粘贴主域名或子域名" aria-label="批量输入域名"/>
+              placeholder="粘贴子域名" aria-label="批量输入域名"/>
           </Form.Item>
           <Form.Item>
             <Button disabled={assignBusy || domainBusy || !batchText.trim()} loading={domainBusy} onClick={addBatchLinks}>匹配并加入所选</Button>
@@ -639,7 +685,7 @@ function Channels({ user }) {
         </>}
       </Form>
     </Modal>
-    <ChannelDomainModal channel={items.find(item=>item.id===domainModalChannel?.id)||domainModalChannel} domains={domainsByChannel} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
+    <ChannelDomainModal channel={domainModalChannel} domains={directory} ownerNames={ownerNames} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
     <Drawer title={editing?'编辑渠道':'新建渠道'} open={open} onClose={()=>setOpen(false)} width={520} destroyOnClose>
       {editing ? <Tabs key={editing.id} items={[
         { key:'details', label:'渠道资料', children:<Space direction="vertical" size={16} className="page-stack">
@@ -704,8 +750,15 @@ function GamAccounts() {
     setBusy('save');
     try {
       const payload = {...values,enabled:Boolean(values.enabled),...(credentials?{credentials}:{})};
-      await api(editing?.id?'/api/admin/gam-accounts/'+editing.id:'/api/admin/gam-accounts', {method:editing?.id?'PUT':'POST',body:JSON.stringify(payload)});
-      message.success(editing?.id?'账号已更新':'账户已保存，请测试连接');
+      const saved = await api(editing?.id?'/api/admin/gam-accounts/'+editing.id:'/api/admin/gam-accounts', {method:editing?.id?'PUT':'POST',body:JSON.stringify(payload)});
+      if (payload.enabled && (!editing?.id || credentials)) {
+        try {
+          const connected = await api('/api/admin/gam-accounts/'+saved.item.id+'/test', {method:'POST',body:'{}'});
+          if (connected.syncSetup?.status === 'failed' || connected.siteSync?.status === 'failed') {
+            message.warning('账号已保存，部分同步配置失败，请点击测试连接重试');
+          } else message.success('账号已保存并完成同步配置');
+        } catch (error) { message.warning('账号已保存，连接验证失败：' + error.message); }
+      } else message.success(editing?.id?'账号已更新':'账户已保存，请测试连接');
       form.resetFields(); setCredentials(null); setFile(null); setEditing(null); await load();
     }
     catch(e) { message.error(e.message); } finally { setBusy(''); }
@@ -715,8 +768,11 @@ function GamAccounts() {
     try {
       const response = await api('/api/admin/gam-accounts/' + id + '/' + action, {method:'POST',body:JSON.stringify(body || {})});
       if (action === 'preview') setPreview({account:items.find(x => x.id === id), ...response.preview});
-      message.success(label); await load(); return true;
-    } catch(e) { message.error(e.message); return false; } finally { setBusy(''); }
+      if (action === 'test' && (response.syncSetup?.status === 'failed' || response.siteSync?.status === 'failed')) {
+        message.warning('连接成功，部分同步配置失败：' + (response.syncSetup?.error || response.siteSync?.error));
+      } else message.success(label);
+      await load(); return true;
+    } catch(e) { message.error(e.message); if (action === 'test') await load().catch(() => {}); return false; } finally { setBusy(''); }
   };
   const openReport = item => { setReportAccount(item); reportForm.setFieldsValue({channelId:item.channelId || undefined,upstreamAccountId:item.upstreamAccountId || undefined,moneyDivisor:item.moneyDivisor || 1}); };
   const configure = async values => { if (await invoke(reportAccount.id,'report',values,'REST 报表已配置，请先预览并核对金额')) { setReportAccount(null); setPreview(null); } };
@@ -738,7 +794,7 @@ function GamAccounts() {
     {key:'test',label:'测试 REST 连接'},
     {key:'report',label:'配置报表',disabled:item.status!=='active'||!item.enabled},
     {key:'preview',label:'预览报表',disabled:!item.reportName||!item.enabled},
-    {key:item.syncEnabled?'pause':'activate',label:item.syncEnabled?'暂停自动同步':'启用自动同步',disabled:!item.syncEnabled&&(!item.lastPreviewRows||!item.enabled)},
+    {key:item.syncEnabled?'pause':'activate',label:item.syncEnabled?'暂停自动同步':'启用自动同步',disabled:!item.syncEnabled&&(!item.lastPreviewAt||!item.enabled)},
     {key:'sync',label:'立即同步',disabled:!item.syncEnabled||!item.enabled}
   ];
   const accountAction = (item, key) => {
@@ -761,7 +817,7 @@ function GamAccounts() {
       <Form.Item><Space><Button type="primary" htmlType="submit">搜索</Button><Button onClick={()=>{filterForm.resetFields();setFilters({});}}>重置</Button></Space></Form.Item>
     </Form></Card>
     <Card className="account-table-card"><Table rowKey="id" dataSource={filteredItems} locale={{emptyText:'暂无账号'}} pagination={{pageSize:10,showSizeChanger:false}} scroll={{x:1135}} columns={[
-      {title:'账号',width:210,render:(_,item)=><div className="account-identity"><strong>{item.name}</strong><small>{item.accountEmail || '未填写账号邮箱'}</small></div>},
+      {title:'账号',width:210,render:(_,item)=><div className="account-identity"><strong>{item.name}</strong><small>{item.accountEmail || (item.name?.includes('@') ? item.name : '未填写账号邮箱')}</small></div>},
       {title:'Network Code',width:145,render:(_,item)=><div className="account-identity">{item.networkCode}<small>{item.timeZone||'时区待测试'}</small></div>},
       {title:'广告主',width:125,ellipsis:true,render:(_,item)=>item.advertiser || upstreamField(item,'advertiser')},
       {title:'BD',width:95,ellipsis:true,render:(_,item)=>item.bd || upstreamField(item,'bd')},

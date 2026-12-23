@@ -1,4 +1,4 @@
-const prefix = 'adx:read-cache:v2:';
+const prefix = 'adx:read-cache:v3:';
 const maxEntries = 8;
 // A preview lives inside an authenticated operations page. Keep its results
 // only for this page lifetime and key them by the selected publisher.
@@ -14,8 +14,7 @@ export function readCached(user, path) {
   const key = keyFor(user);
   if (!key) return null;
   try {
-    const entries = JSON.parse(sessionStorage.getItem(key) || '{}');
-    const entry = entries[path];
+    const entry = JSON.parse(sessionStorage.getItem(key + ':' + path) || 'null');
     return entry?.data?.ok === true ? entry : null;
   } catch { return null; }
 }
@@ -31,11 +30,12 @@ export function rememberRead(user, path, data) {
   const key = keyFor(user);
   if (!key || data?.ok !== true) return;
   try {
-    const entries = JSON.parse(sessionStorage.getItem(key) || '{}');
-    entries[path] = { savedAt: Date.now(), data };
-    const paths = Object.keys(entries).sort((a, b) => entries[a].savedAt - entries[b].savedAt);
-    for (const old of paths.slice(0, Math.max(0, paths.length - maxEntries))) delete entries[old];
-    sessionStorage.setItem(key, JSON.stringify(entries));
+    sessionStorage.removeItem(key.replace(prefix, 'adx:read-cache:v2:'));
+    const paths = JSON.parse(sessionStorage.getItem(key) || '[]').filter(item => item !== path);
+    paths.push(path);
+    while (paths.length > maxEntries) sessionStorage.removeItem(key + ':' + paths.shift());
+    sessionStorage.setItem(key, JSON.stringify(paths));
+    sessionStorage.setItem(key + ':' + path, JSON.stringify({ savedAt: Date.now(), data }));
   } catch { /* A full or disabled storage must not interrupt the report. */ }
 }
 
@@ -43,5 +43,9 @@ export function clearCachedUser(user) {
   previewEntries.clear();
   const key = keyFor(user);
   if (!key) return;
-  try { sessionStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
+  try {
+    for (const path of JSON.parse(sessionStorage.getItem(key) || '[]')) sessionStorage.removeItem(key + ':' + path);
+    sessionStorage.removeItem(key);
+    sessionStorage.removeItem(key.replace(prefix, 'adx:read-cache:v2:'));
+  } catch { /* Storage may be disabled. */ }
 }

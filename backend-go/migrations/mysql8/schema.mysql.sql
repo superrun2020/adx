@@ -87,6 +87,36 @@ CREATE TABLE `adx_monthly_bills` (
   UNIQUE KEY `sqlite_autoindex_adx_monthly_bills_1` (`bill_month`,`network_code`)
 ) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `adx_channel_monthly_bills`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `adx_channel_monthly_bills` (
+  `channel_id` bigint NOT NULL,
+  `bill_month` varchar(7) COLLATE utf8mb4_0900_bin NOT NULL,
+  `status` varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+    payout_currency VARCHAR(3) NOT NULL,
+    payout_amount VARCHAR(64) NOT NULL,
+    payout_usd VARCHAR(64) DEFAULT NULL,
+  `dispatched_by` varchar(320) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `dispatched_at` varchar(40) COLLATE utf8mb4_0900_bin DEFAULT NULL,
+  `invoice_file_name` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `invoice_content_type` varchar(100) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `invoice_sha256` char(64) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `invoice_data` mediumblob,
+  `invoice_uploaded_at` varchar(40) COLLATE utf8mb4_0900_bin DEFAULT NULL,
+  `paid_by` varchar(320) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `paid_at` varchar(40) COLLATE utf8mb4_0900_bin DEFAULT NULL,
+  `proof_file_name` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `proof_content_type` varchar(100) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `proof_sha256` char(64) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+  `proof_data` mediumblob,
+  `proof_uploaded_at` varchar(40) COLLATE utf8mb4_0900_bin DEFAULT NULL,
+  `created_at` varchar(40) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT (date_format(utc_timestamp(),_utf8mb4'%Y-%m-%d %H:%i:%s')),
+  `updated_at` varchar(40) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT (date_format(utc_timestamp(),_utf8mb4'%Y-%m-%d %H:%i:%s')),
+  PRIMARY KEY (`channel_id`,`bill_month`),
+  CONSTRAINT `adx_channel_monthly_bills_channel_fk` FOREIGN KEY (`channel_id`) REFERENCES `channels` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `adx_storage_state`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -378,6 +408,37 @@ CREATE TABLE `contract_signature_templates` (
   CONSTRAINT `contract_signature_templates_chk_1` CHECK ((`id` = 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE IF NOT EXISTS coverage_period_runs (
+ soap_account_id BIGINT NOT NULL, cadence VARCHAR(20) NOT NULL, period_end CHAR(10) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'waiting', last_attempt_at VARCHAR(40) NOT NULL, detail TEXT NOT NULL,
+ PRIMARY KEY(soap_account_id,cadence,period_end)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS coverage_period_alerts (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, soap_account_id BIGINT NOT NULL,
+ cadence VARCHAR(20) NOT NULL, period_start CHAR(10) NOT NULL, report_date CHAR(10) NOT NULL,
+ baseline_start CHAR(10) NOT NULL, baseline_end CHAR(10) NOT NULL, domain VARCHAR(253) NOT NULL, channel_id BIGINT NOT NULL,
+ baseline_requests BIGINT NOT NULL, baseline_matched BIGINT NOT NULL,
+ current_requests BIGINT NOT NULL, current_matched BIGINT NOT NULL,
+ status VARCHAR(30) NOT NULL DEFAULT 'pending', attempts BIGINT NOT NULL DEFAULT 0,
+ last_attempt_at VARCHAR(40), sent_at VARCHAR(40), error TEXT NOT NULL, created_at VARCHAR(40) NOT NULL,
+ UNIQUE KEY coverage_period_domain(soap_account_id,cadence,report_date,domain),
+ KEY idx_coverage_period_channel(soap_account_id,domain,id),
+ CONSTRAINT coverage_period_account FOREIGN KEY(soap_account_id) REFERENCES soap_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+CREATE TABLE IF NOT EXISTS coverage_unit_alerts (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, soap_account_id BIGINT NOT NULL,
+ cadence VARCHAR(20) NOT NULL, period_start CHAR(16) NOT NULL, period_end CHAR(16) NOT NULL, report_date CHAR(10) NOT NULL,
+ baseline_start CHAR(16) NOT NULL, baseline_end CHAR(16) NOT NULL, domain VARCHAR(253) NOT NULL,
+ ad_unit_id VARCHAR(128) NOT NULL DEFAULT '', ad_unit VARCHAR(255) NOT NULL DEFAULT '', channel_id BIGINT NOT NULL,
+ baseline_requests BIGINT NOT NULL, baseline_matched BIGINT NOT NULL,
+ current_requests BIGINT NOT NULL, current_matched BIGINT NOT NULL,
+ status VARCHAR(30) NOT NULL DEFAULT 'pending', attempts BIGINT NOT NULL DEFAULT 0,
+ last_attempt_at VARCHAR(40), sent_at VARCHAR(40), error TEXT NOT NULL, created_at VARCHAR(40) NOT NULL,
+ UNIQUE KEY coverage_unit_period_domain(soap_account_id,cadence,period_end,domain,ad_unit_id),
+ KEY idx_coverage_unit_channel(soap_account_id,domain,ad_unit_id,id),
+ CONSTRAINT coverage_unit_account FOREIGN KEY(soap_account_id) REFERENCES soap_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 DROP TABLE IF EXISTS `coverage_alerts`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -400,6 +461,7 @@ CREATE TABLE `coverage_alerts` (
   `created_at` varchar(40) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT (date_format(utc_timestamp(),_utf8mb4'%Y-%m-%d %H:%i:%s')),
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_coverage_alerts_1` (`soap_account_id`,`report_date`,`domain`),
+  KEY `idx_coverage_channel_domain` (`soap_account_id`,`domain`,`id`),
   CONSTRAINT `coverage_alerts_ibfk_1` FOREIGN KEY (`soap_account_id`) REFERENCES `soap_accounts` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=61 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -551,6 +613,16 @@ CREATE TABLE `import_runs` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE IF NOT EXISTS adx_payment_statements (
+  network_code VARCHAR(32) NOT NULL,
+  bill_month CHAR(7) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  gross DECIMAL(18,2) NOT NULL,
+  early_deduction DECIMAL(18,2) NOT NULL,
+  monthly_deduction DECIMAL(18,2) NOT NULL,
+  PRIMARY KEY(network_code,bill_month)
+);
+
 DROP TABLE IF EXISTS `link_metadata`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -564,6 +636,7 @@ CREATE TABLE `link_metadata` (
   `updated_by` longtext COLLATE utf8mb4_0900_bin NOT NULL,
   `updated_at` varchar(40) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT (date_format(utc_timestamp(),_utf8mb4'%Y-%m-%d %H:%i:%s')),
   `channel_assigned` bigint NOT NULL DEFAULT '0',
+  `channel_start_date` date DEFAULT NULL,
   `adx_txt` longtext COLLATE utf8mb4_0900_bin NOT NULL DEFAULT (_utf8mb4''),
   PRIMARY KEY (`network_code`,`domain`),
   KEY `channel_id` (`channel_id`),
@@ -647,6 +720,7 @@ CREATE TABLE `regression_events` (
   `alert_new_revenue` double DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_regression_events_filter` (`created_at`,`soap_account_id`,`cadence`,`domain`),
+  KEY `idx_regression_channel_domain` (`soap_account_id`,`domain`,`id`),
   KEY `soap_account_id` (`soap_account_id`),
   KEY `run_id` (`run_id`),
   CONSTRAINT `regression_events_ibfk_1` FOREIGN KEY (`soap_account_id`) REFERENCES `soap_accounts` (`id`) ON DELETE CASCADE,
@@ -896,4 +970,18 @@ CREATE TABLE `users` (
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+
+CREATE TABLE IF NOT EXISTS adx_gam_report_domains (
+  network_code VARCHAR(32) CHARACTER SET ascii NOT NULL,
+  domain VARCHAR(253) CHARACTER SET ascii NOT NULL,
+  PRIMARY KEY (network_code, domain)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS adx_bill_source_snapshots (
+    bill_id BIGINT NOT NULL PRIMARY KEY,
+    account_key VARCHAR(255) NOT NULL,
+    owner_stamp CHAR(64) NOT NULL,
+    facts LONGBLOB NOT NULL,
+    FOREIGN KEY (bill_id) REFERENCES adx_monthly_bills(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 

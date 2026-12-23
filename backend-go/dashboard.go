@@ -42,11 +42,17 @@ func upstreamShareSQL(alias string) string {
 }
 func channelRuleShareSQL(alias string) string {
 	domain := mappedDomainSQL(alias)
-	return "COALESCE(" +
+	rules := "COALESCE(" +
 		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id WHERE r.channel_id=" + alias + ".channel_id AND u.account_key=" + alias + ".account" + noCaseSQL + " AND (r.domain='' OR r.domain=" + domain + noCaseSQL + ") AND r.effective_from<=" + alias + ".report_date ORDER BY CASE WHEN r.domain='' THEN 1 ELSE 0 END,r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='ad_unit' AND r.scope_value=" + alias + ".ad_unit" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='account' AND r.scope_value=" + alias + ".account" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
-		effectiveShareSQL(alias) + ")"
+		effectiveShareSQL(alias) + ",0)"
+	owner := factSettlementOwnerSQL(alias)
+	// Sync-only owners have no share history. Their gross revenue still belongs in the dashboard.
+	return "CASE WHEN " + owner + "=0 THEN 0 ELSE " + strings.ReplaceAll(rules, alias+".channel_id", owner) + " END"
+}
+func factSettlementOwnerSQL(alias string) string {
+	return "COALESCE((SELECT CASE WHEN m.channel_start_date>" + alias + ".report_date THEN 0 ELSE COALESCE(m.channel_id,0) END FROM link_metadata m WHERE m.network_code=" + factNetworkSQL(alias) + " AND m.domain=" + alias + ".domain AND m.channel_assigned=1 LIMIT 1)," + alias + ".channel_id)"
 }
 func settledRevenueSQL(alias string) string {
 	return "(" + alias + ".revenue*(" + upstreamShareSQL(alias) + "/100.0)*(" + channelRuleShareSQL(alias) + "/100.0))"

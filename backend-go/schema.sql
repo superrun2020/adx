@@ -63,9 +63,19 @@ CREATE TABLE IF NOT EXISTS gam_ad_unit_creations (
   created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT,
   UNIQUE(network_code,ad_unit_code), FOREIGN KEY(gam_account_id) REFERENCES soap_accounts(id)
 );
+CREATE TABLE IF NOT EXISTS adx_payment_statements (
+  network_code VARCHAR(32) NOT NULL,
+  bill_month CHAR(7) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  gross DECIMAL(18,2) NOT NULL,
+  early_deduction DECIMAL(18,2) NOT NULL,
+  monthly_deduction DECIMAL(18,2) NOT NULL,
+  PRIMARY KEY(network_code,bill_month)
+);
+
 CREATE TABLE IF NOT EXISTS link_metadata (
   network_code TEXT NOT NULL, domain TEXT NOT NULL COLLATE NOCASE, is_manual INTEGER NOT NULL DEFAULT 0,
-  channel_assigned INTEGER NOT NULL DEFAULT 0, adx_txt TEXT NOT NULL DEFAULT '',
+  channel_assigned INTEGER NOT NULL DEFAULT 0, channel_start_date TEXT, adx_txt TEXT NOT NULL DEFAULT '',
   monitor_domains_json TEXT NOT NULL DEFAULT '[]', channel_id INTEGER, notes TEXT NOT NULL DEFAULT '',
   updated_by TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY(network_code,domain), FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE SET NULL
@@ -181,7 +191,7 @@ CREATE TABLE IF NOT EXISTS regression_settings (
 );
 CREATE TABLE IF NOT EXISTS bot_report_settings (
   id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0,
-  webhook_ciphertext TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  webhook_ciphertext TEXT NOT NULL DEFAULT '', suppressed_networks TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS bot_report_deliveries (
   report_date TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending',
@@ -235,6 +245,37 @@ CREATE TABLE IF NOT EXISTS coverage_alerts (
   UNIQUE(soap_account_id,report_date,domain),
   FOREIGN KEY(soap_account_id) REFERENCES soap_accounts(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS coverage_period_runs (
+ soap_account_id INTEGER NOT NULL, cadence TEXT NOT NULL, period_end TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'waiting', last_attempt_at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(soap_account_id,cadence,period_end)
+);
+CREATE TABLE IF NOT EXISTS coverage_period_alerts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, soap_account_id INTEGER NOT NULL,
+ cadence TEXT NOT NULL, period_start TEXT NOT NULL, report_date TEXT NOT NULL,
+ baseline_start TEXT NOT NULL, baseline_end TEXT NOT NULL, domain TEXT NOT NULL, channel_id INTEGER NOT NULL,
+ baseline_requests INTEGER NOT NULL, baseline_matched INTEGER NOT NULL,
+ current_requests INTEGER NOT NULL, current_matched INTEGER NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+ last_attempt_at TEXT, sent_at TEXT, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(soap_account_id,cadence,report_date,domain),
+ FOREIGN KEY(soap_account_id) REFERENCES soap_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_coverage_period_channel ON coverage_period_alerts(soap_account_id,domain,id);
+CREATE TABLE IF NOT EXISTS coverage_unit_alerts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, soap_account_id INTEGER NOT NULL,
+ cadence TEXT NOT NULL, period_start TEXT NOT NULL, period_end TEXT NOT NULL, report_date TEXT NOT NULL,
+ baseline_start TEXT NOT NULL, baseline_end TEXT NOT NULL, domain TEXT NOT NULL,
+ ad_unit_id TEXT NOT NULL DEFAULT '', ad_unit TEXT NOT NULL DEFAULT '', channel_id INTEGER NOT NULL,
+ baseline_requests INTEGER NOT NULL, baseline_matched INTEGER NOT NULL,
+ current_requests INTEGER NOT NULL, current_matched INTEGER NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+ last_attempt_at TEXT, sent_at TEXT, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(soap_account_id,cadence,period_end,domain,ad_unit_id),
+ FOREIGN KEY(soap_account_id) REFERENCES soap_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_coverage_unit_channel ON coverage_unit_alerts(soap_account_id,domain,ad_unit_id,id);
+
 CREATE TABLE IF NOT EXISTS gam_diagnostic_reports (
   account_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('device','browser','demand')),
   network_code TEXT NOT NULL, report_name TEXT NOT NULL DEFAULT '', last_synced_at TEXT,
@@ -253,6 +294,8 @@ CREATE INDEX IF NOT EXISTS idx_gam_diagnostic_lookup ON gam_diagnostic_facts(rep
 CREATE INDEX IF NOT EXISTS idx_regression_runs_due ON regression_runs(soap_account_id,cadence,finished_at);
 CREATE INDEX IF NOT EXISTS idx_regression_runs_retention ON regression_runs(cadence,finished_at);
 CREATE INDEX IF NOT EXISTS idx_regression_events_filter ON regression_events(created_at,soap_account_id,cadence,domain);
+CREATE INDEX IF NOT EXISTS idx_regression_channel_domain ON regression_events(soap_account_id,domain,id);
+CREATE INDEX IF NOT EXISTS idx_coverage_channel_domain ON coverage_alerts(soap_account_id,domain,id);
 CREATE INDEX IF NOT EXISTS idx_regression_daily_lookup ON regression_daily_snapshots(soap_account_id,report_date,domain,run_id DESC);
 CREATE INDEX IF NOT EXISTS idx_revenue_account_unit ON revenue_facts(account, ad_unit, report_date);
 CREATE INDEX IF NOT EXISTS idx_revenue_ad_unit_id ON revenue_facts(ad_unit_id, report_date);
@@ -295,6 +338,10 @@ CREATE TABLE IF NOT EXISTS adx_monthly_bills (
     UNIQUE (bill_month, network_code)
 );
 
+CREATE TABLE IF NOT EXISTS adx_bill_source_snapshots (
+    bill_id INTEGER PRIMARY KEY REFERENCES adx_monthly_bills(id) ON DELETE CASCADE,
+    account_key TEXT NOT NULL, owner_stamp TEXT NOT NULL, facts BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS adx_monthly_bill_links (
     bill_id INTEGER NOT NULL,
     domain TEXT COLLATE NOCASE NOT NULL,
@@ -311,7 +358,38 @@ CREATE TABLE IF NOT EXISTS adx_monthly_bill_links (
 
 CREATE INDEX IF NOT EXISTS adx_billing_channel ON adx_monthly_bill_links(channel_id,bill_id);
 
+CREATE TABLE IF NOT EXISTS adx_channel_monthly_bills (
+    channel_id INTEGER NOT NULL,
+    bill_month TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payout_currency TEXT NOT NULL,
+    payout_amount TEXT NOT NULL,
+    payout_usd TEXT,
+    dispatched_by TEXT NOT NULL DEFAULT '',
+    dispatched_at TEXT,
+    invoice_file_name TEXT NOT NULL DEFAULT '',
+    invoice_content_type TEXT NOT NULL DEFAULT '',
+    invoice_sha256 TEXT NOT NULL DEFAULT '',
+    invoice_data BLOB,
+    invoice_uploaded_at TEXT,
+    paid_by TEXT NOT NULL DEFAULT '',
+    paid_at TEXT,
+    proof_file_name TEXT NOT NULL DEFAULT '',
+    proof_content_type TEXT NOT NULL DEFAULT '',
+    proof_sha256 TEXT NOT NULL DEFAULT '',
+    proof_data BLOB,
+    proof_uploaded_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(channel_id,bill_month),
+    FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS adx_monthly_bill_reports (
     network_code TEXT PRIMARY KEY,
     report_name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS adx_gam_report_domains (
+    network_code TEXT NOT NULL, domain TEXT NOT NULL, PRIMARY KEY(network_code,domain)
 );

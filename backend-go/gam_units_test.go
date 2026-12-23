@@ -172,6 +172,15 @@ func TestGamSiteDomainsAreAccountScoped(t *testing.T) {
 				t.Fatalf("account %s domains=%v", item.id, result.Items)
 			}
 		}
+		second := httptest.NewRecorder()
+		err := a.gamAccountSiteDomains(second, func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.SetPathValue("id", item.id)
+			return r
+		}())
+		if err != nil || second.Body.String() != response.Body.String() {
+			t.Fatalf("persisted directory mismatch: %s %v", second.Body.String(), err)
+		}
 	}
 }
 
@@ -240,6 +249,9 @@ func TestGamCreateRetryReconcilesRemoteSuccess(t *testing.T) {
 		t.Fatal("child domain not stored with creation")
 	}
 	retry := httptest.NewRequest(http.MethodPost, "/api/admin/gam-ad-units/1/retry", nil)
+	if a.exists("SELECT 1 FROM link_metadata WHERE network_code='123456' AND domain='news.example.test'") {
+		t.Fatal("failed creation registered a link")
+	}
 	retry.Header.Set("Authorization", "Bearer test-session")
 	retried := httptest.NewRecorder()
 	a.routes().ServeHTTP(retried, retry)
@@ -248,6 +260,9 @@ func TestGamCreateRetryReconcilesRemoteSuccess(t *testing.T) {
 	}
 	if posts != 1 || !a.exists("SELECT id FROM gam_ad_unit_creations WHERE status='created' AND provider_id='networks/123456/adUnits/10'") {
 		t.Fatalf("posts=%d retry=%s", posts, retried.Body.String())
+	}
+	if !a.exists("SELECT 1 FROM link_metadata WHERE network_code='123456' AND domain='news.example.test' AND is_manual=1") {
+		t.Fatal("confirmed creation missing from link catalog")
 	}
 	plan["domain"] = "external.test"
 	plan["code"] = "external"

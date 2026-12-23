@@ -1,19 +1,81 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"net/http"
 	"strconv"
+	"strings"
 )
+
+// Resolve ownership once per registered link, then use indexed event lookups.
+func (a *app) channelAssignedScope(ctx context.Context, channelID int64, accountExpr, domainExpr, eventDate string) (string, []any, error) {
+	today := dbSQL("date('now','+8 hours')", "DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR)")
+	query := "WITH inventory AS (" +
+		"SELECT m.domain,s.id account_id,s.network_code,m.channel_start_date starts FROM link_metadata m JOIN soap_accounts s ON s.network_code=m.network_code WHERE s.status='active' " +
+		"UNION SELECT d.domain,s.id,s.network_code,NULL FROM channel_domains d JOIN soap_accounts s ON (d.gam_account_id IS NULL OR d.gam_account_id=s.id) WHERE s.status='active' " +
+		"AND NOT EXISTS (SELECT 1 FROM link_metadata m WHERE m.network_code=s.network_code AND m.domain=d.domain)) " +
+		"SELECT DISTINCT i.domain,i.account_id,i.starts FROM inventory i WHERE " +
+		channelDomainOwnerAtSQL("i.domain", today, "i.network_code") + "=? ORDER BY i.account_id,i.starts,i.domain"
+	rows, err := a.db.QueryContext(ctx, query, channelID)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	type scopeKey struct {
+		account int64
+		start   string
+	}
+	domains := map[scopeKey][]string{}
+	keys := []scopeKey{}
+	for rows.Next() {
+		var domain string
+		var account int64
+		var start sql.NullString
+		if err := rows.Scan(&domain, &account, &start); err != nil {
+			return "", nil, err
+		}
+		if !isInventorySubdomain(domain) {
+			continue
+		}
+		key := scopeKey{account, start.String}
+		if _, ok := domains[key]; !ok {
+			keys = append(keys, key)
+		}
+		domains[key] = append(domains[key], domain)
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	clauses, args := []string{}, []any{}
+	for _, key := range keys {
+		names := domains[key]
+		clause := "(" + accountExpr + "=? AND " + domainExpr + " IN (" + strings.TrimSuffix(strings.Repeat("?,", len(names)), ",") + ")"
+		args = append(args, key.account)
+		for _, name := range names {
+			args = append(args, name)
+		}
+		if key.start != "" {
+			clause += " AND " + eventDate + ">=?"
+			args = append(args, key.start)
+		}
+		clauses = append(clauses, clause+")")
+	}
+	if len(clauses) == 0 {
+		return "1=0", nil, nil
+	}
+	return "(" + strings.Join(clauses, " OR ") + ")", args, nil
+}
 
 func channelDomainOwnerAtSQL(domainExpr, dateExpr, networkExpr string) string {
 	domain := "LOWER(RTRIM(SUBSTR(" + domainExpr + ",1,INSTR(" + domainExpr + "||'/', '/')-1),'.'))"
 	if mysqlBackend {
 		domain = "LOWER(TRIM(TRAILING '.' FROM SUBSTRING_INDEX(" + domainExpr + ",'/',1)))"
 	}
-	return "(SELECT owner.channel_id FROM (" +
-		"SELECT m.channel_id,m.domain,3 priority,m.updated_at stamp,m.network_code network,m.channel_assigned explicit FROM link_metadata m WHERE m.channel_id IS NOT NULL " +
-		"UNION ALL SELECT d.channel_id,d.root_domain,2 priority,d.effective_from stamp,NULL network,0 explicit FROM gam_domain_channel_assignments d WHERE d.effective_from<=" + dateExpr + " " +
-		"UNION ALL SELECT cd.channel_id,cd.domain,1 priority,cd.created_at stamp,s.network_code network,0 explicit FROM channel_domains cd LEFT JOIN soap_accounts s ON s.id=cd.gam_account_id" +
+	return "(SELECT CASE WHEN owner.starts>" + dateExpr + " THEN 0 ELSE owner.channel_id END FROM (" +
+		"SELECT COALESCE(m.channel_id,0) channel_id,m.domain,3 priority,m.updated_at stamp,m.network_code network,m.channel_assigned explicit,m.channel_start_date starts FROM link_metadata m WHERE m.channel_assigned=1 OR m.channel_id IS NOT NULL " +
+		"UNION ALL SELECT d.channel_id,d.root_domain,2 priority,d.effective_from stamp,NULL network,0 explicit,NULL starts FROM gam_domain_channel_assignments d WHERE d.effective_from<=" + dateExpr + " " +
+		"UNION ALL SELECT cd.channel_id,cd.domain,1 priority,cd.created_at stamp,s.network_code network,0 explicit,NULL starts FROM channel_domains cd LEFT JOIN soap_accounts s ON s.id=cd.gam_account_id" +
 		") owner WHERE (owner.network IS NULL OR owner.network=" + networkExpr + ") AND (" + domain + "=LOWER(owner.domain) OR (owner.explicit=0 AND " + domain + " LIKE " + dbSQL("'%.'||LOWER(owner.domain)", "CONCAT('%.',LOWER(owner.domain))") + ")) " +
 		"ORDER BY LENGTH(owner.domain) DESC,owner.priority DESC,owner.stamp DESC LIMIT 1)"
 }
@@ -35,7 +97,12 @@ func channelRuleShareForSQL(alias string, channelID int64) string {
 }
 
 func channelRuleShareAtSQL(alias, id string) string {
-	domain := mappedDomainSQL(alias)
+	return channelRuleShareForDomainSQL(alias, id, mappedDomainSQL(alias))
+}
+func channelRuleShareForDomainSQL(alias, id, domain string) string {
+	return channelRuleShareWithFallbackSQL(alias, id, domain, "100")
+}
+func channelRuleShareWithFallbackSQL(alias, id, domain, fallback string) string {
 	return "COALESCE(" +
 		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id " +
 		"WHERE r.channel_id=" + id + " AND u.account_key=" + alias + ".account" + noCaseSQL + " " +
@@ -45,7 +112,7 @@ func channelRuleShareAtSQL(alias, id string) string {
 		"AND r.scope_value=" + alias + ".ad_unit" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + id + " AND r.scope_type='account' " +
 		"AND r.scope_value=" + alias + ".account" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
-		"(SELECT v.share_percent FROM channel_share_versions v WHERE v.channel_id=" + id + " AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1),100)"
+		"(SELECT v.share_percent FROM channel_share_versions v WHERE v.channel_id=" + id + " AND v.effective_from<=" + alias + ".report_date ORDER BY v.effective_from DESC,v.id DESC LIMIT 1)," + fallback + ")"
 }
 
 func settledRevenueForChannelSQL(alias string, channelID int64) string {

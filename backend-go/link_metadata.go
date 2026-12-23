@@ -11,9 +11,9 @@ import (
 func (a *app) listLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	fields := "m.network_code networkCode,m.domain,m.is_manual isManual,m.channel_id channelId,m.channel_assigned channelAssigned,m.adx_txt adxTxt"
 	if currentUser(r).canView("links") {
-		fields += ",m.monitor_domains_json monitorDomainsJson,COALESCE(c.name,'') channelName,m.notes"
+		fields += ",s.account_email accountEmail,s.name gamAccountName,m.monitor_domains_json monitorDomainsJson,COALESCE(c.name,'') channelName,m.notes"
 	}
-	items, err := queryMaps(a.db, "SELECT "+fields+" FROM link_metadata m LEFT JOIN channels c ON c.id=m.channel_id ORDER BY m.network_code,m.domain")
+	items, err := queryMaps(a.db, "SELECT "+fields+" FROM link_metadata m LEFT JOIN soap_accounts s ON s.network_code=m.network_code LEFT JOIN channels c ON c.id=m.channel_id WHERE m.notes NOT LIKE '"+deletedLinkMarker+"%' AND "+currentLinkSQL("m.network_code", "m.domain")+" ORDER BY m.network_code,m.domain")
 	if err != nil {
 		return err
 	}
@@ -21,7 +21,7 @@ func (a *app) listLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	assignments, err := queryMaps(a.db, `SELECT cd.domain,c.id channelId,c.name channelName FROM channel_domains cd
+	assignments, err := queryMaps(a.db, `SELECT cd.domain,cd.gam_account_id gamAccountId,c.id channelId,c.name channelName FROM channel_domains cd
         JOIN channels c ON c.id=cd.channel_id WHERE c.status='active' ORDER BY cd.domain`)
 	if err != nil {
 		return err
@@ -91,8 +91,17 @@ func (a *app) createLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=?", fields.network, fields.domain) {
+	if a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=? AND notes NOT LIKE '"+deletedLinkMarker+"%'", fields.network, fields.domain) {
 		return errors.New("link_already_exists")
+	}
+	if a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=? AND notes LIKE '"+deletedLinkMarker+"%'", fields.network, fields.domain) {
+		if _, err = a.db.Exec("UPDATE link_metadata SET is_manual=1,channel_assigned=1,monitor_domains_json=?,channel_id=?,notes=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE network_code=? AND domain=?", fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email, fields.network, fields.domain); err != nil {
+			return err
+		}
+		a.audit(currentUser(r).Email, "gam.link_create", "link", fields.network+":"+fields.domain, "{}", clientIP(r))
+		a.invalidateReportCache()
+		writeJSON(w, 201, map[string]any{"ok": true})
+		return nil
 	}
 	_, main, _ := domainInfo(fields.domain)
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -101,13 +110,13 @@ func (a *app) createLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	if main != fields.domain {
-		if _, err = tx.Exec(insertOnce(`INSERT INTO link_metadata(network_code,domain,is_manual,updated_by)
-            VALUES(?,?,1,?)`, "domain"), fields.network, main, currentUser(r).Email); err != nil {
+		if _, err = tx.Exec(insertOnce(`INSERT INTO link_metadata(network_code,domain,is_manual,channel_assigned,updated_by)
+            VALUES(?,?,1,1,?)`, "domain"), fields.network, main, currentUser(r).Email); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by)
-        VALUES(?,?,1,?,?,?,?)`, fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email)
+	_, err = tx.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,channel_assigned,monitor_domains_json,channel_id,notes,updated_by)
+        VALUES(?,?,1,1,?,?,?,?)`, fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email)
 	if err != nil {
 		if duplicateDatabaseKey(err) {
 			return errors.New("link_already_exists")
@@ -117,13 +126,22 @@ func (a *app) createLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if err = a.clearDeletedLink(r.Context(), fields.network, fields.domain); err != nil {
+		return err
+	}
 	a.audit(currentUser(r).Email, "gam.link_create", "link", fields.network+":"+fields.domain, "{}", clientIP(r))
+	a.invalidateReportCache()
 	response := map[string]any{"ok": true}
 	if sync, _ := input["syncToGam"].(bool); sync {
 		response["sync"] = a.linkSiteSyncResult(r, fields)
 	}
 	writeJSON(w, 201, response)
 	return nil
+}
+
+// Evaluate against the old owner before the MySQL upsert assigns channel_id.
+func linkStartDateSQL() string {
+	return "CASE WHEN link_metadata.channel_assigned=1 AND link_metadata.channel_id IS NULL THEN " + dbSQL("date('now','+8 hours')", "DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR)") + " ELSE link_metadata.channel_start_date END"
 }
 
 func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
@@ -161,8 +179,8 @@ func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 		if site["name"] != siteName || normalizedDomain(importString(site["url"])) != fields.domain {
 			return errors.New("invalid_gam_site_domain")
 		}
-		_, err = a.db.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,monitor_domains_json,channel_id,notes,updated_by)
-            VALUES(?,?,0,?,?,?,?)`+onConflictUpdate("network_code,domain", `is_manual=0,monitor_domains_json=excluded.monitor_domains_json,channel_id=excluded.channel_id,notes=excluded.notes,
+		_, err = a.db.Exec(`INSERT INTO link_metadata(network_code,domain,is_manual,channel_assigned,monitor_domains_json,channel_id,notes,updated_by)
+            VALUES(?,?,0,1,?,?,?,?)`+onConflictUpdate("network_code,domain", "channel_start_date="+linkStartDateSQL()+`,channel_assigned=1,is_manual=0,monitor_domains_json=excluded.monitor_domains_json,channel_id=excluded.channel_id,notes=excluded.notes,
             updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`),
 			fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email)
 	} else {
@@ -170,7 +188,7 @@ func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 			a.exists("SELECT 1 FROM link_metadata WHERE network_code=? AND domain=?", fields.network, fields.domain) {
 			return errors.New("link_already_exists")
 		}
-		_, err = a.db.Exec(`UPDATE link_metadata SET network_code=?,domain=?,monitor_domains_json=?,channel_id=?,
+		_, err = a.db.Exec("UPDATE link_metadata SET channel_start_date="+linkStartDateSQL()+`,channel_assigned=1,network_code=?,domain=?,monitor_domains_json=?,channel_id=?,
             notes=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE network_code=? AND domain=? AND is_manual=1`,
 			fields.network, fields.domain, fields.monitorJSON, fields.channel, fields.notes, currentUser(r).Email, originalNetwork, originalDomain)
 	}
@@ -180,7 +198,11 @@ func (a *app) updateLinkMetadata(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	if err = a.clearDeletedLink(r.Context(), fields.network, fields.domain); err != nil {
+		return err
+	}
 	a.audit(currentUser(r).Email, "gam.link_update", "link", fields.network+":"+fields.domain, "{}", clientIP(r))
+	a.invalidateReportCache()
 	writeJSON(w, 200, map[string]any{"ok": true})
 	return nil
 }
@@ -196,6 +218,13 @@ func (a *app) validateChannelLinkAssignment(r *http.Request, input map[string]an
 		return channelLinkAssignment{}, err
 	}
 	assignment := channelLinkAssignment{network: fields.network, domain: fields.domain}
+	hidden, err := a.observedElsewhere(r.Context(), fields.network)
+	if err != nil {
+		return channelLinkAssignment{}, err
+	}
+	if hidden[fields.domain] {
+		return channelLinkAssignment{}, errors.New("invalid_gam_site_domain")
+	}
 	if value, provided := input["adxTxt"]; provided {
 		txt, ok := value.(string)
 		if !ok || len(strings.TrimSpace(txt)) > 16000 {
@@ -266,20 +295,36 @@ func (a *app) assignChannelLink(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	actor := currentUser(r).Email
+	pendingOnly, _ := input["pendingOnly"].(bool)
 	for _, assignment := range assignments {
-		result, err := tx.ExecContext(r.Context(), `INSERT INTO link_metadata(network_code,domain,channel_id,channel_assigned,adx_txt,updated_by)
-			SELECT ?,?,c.id,1,COALESCE(?,''),? FROM channels c WHERE c.id=? AND c.status='active'`+onConflictUpdate("network_code,domain", `channel_id=excluded.channel_id,channel_assigned=1,
+		if pendingOnly {
+			result, err := tx.ExecContext(r.Context(), "UPDATE link_metadata SET channel_start_date="+linkStartDateSQL()+",channel_id=?,channel_assigned=1,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE network_code=? AND domain=? AND channel_assigned=1 AND channel_id IS NULL", channelID, actor, assignment.network, assignment.domain)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				writeError(w, 409, "link_already_assigned")
+				return nil
+			}
+		} else {
+			result, err := tx.ExecContext(r.Context(), `INSERT INTO link_metadata(network_code,domain,channel_id,channel_assigned,adx_txt,updated_by)
+			SELECT ?,?,c.id,1,COALESCE(?,''),? FROM channels c WHERE c.id=? AND c.status='active'`+onConflictUpdate("network_code,domain", "channel_start_date="+linkStartDateSQL()+`,channel_id=excluded.channel_id,channel_assigned=1,
 			adx_txt=COALESCE(?,link_metadata.adx_txt),updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`),
-			assignment.network, assignment.domain, assignment.txt, actor, channelID, assignment.txt)
-		if err != nil {
-			return err
-		}
-		written, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if written != 1 && !(mysqlBackend && written == 2) {
-			return errors.New("invalid_channel_id")
+				assignment.network, assignment.domain, assignment.txt, actor, channelID, assignment.txt)
+			if err != nil {
+				return err
+			}
+			written, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if written != 1 && !(mysqlBackend && written == 2) {
+				return errors.New("invalid_channel_id")
+			}
 		}
 		if _, err = tx.ExecContext(r.Context(), `INSERT INTO audit_logs(actor_email,action,target_type,target_id,detail,ip)
 			VALUES(?,'channel.link_assigned','channel',?,?,?)`, actor, channelID, assignment.network+":"+assignment.domain, clientIP(r)); err != nil {

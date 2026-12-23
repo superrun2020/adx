@@ -13,6 +13,17 @@ function nearestParent(domain, knownDomains) {
   }
   return '';
 }
+
+export function parseSubsiteList(input, parent) {
+  const domains = new Set(), invalid = [];
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  for (const line of input.split(/[\n,，;；]+/).map(value => value.trim()).filter(Boolean)) {
+    const host = line.toLowerCase().replace(/\.$/, '');
+    if (!parent || !host.endsWith('.' + parent) || host.length > 253 || !host.split('.').every(part => label.test(part))) invalid.push(line);
+    else domains.add(host);
+  }
+  return { domains: [...domains], invalid };
+}
 const multiPartSuffixes = new Set(['co.uk', 'com.cn', 'com.au', 'co.jp', 'co.kr']);
 
 function mainDomain(domain) {
@@ -34,23 +45,24 @@ export function catalogLinksForAccount(account, sites = []) {
     rows.set(domain, {
       key: account.id + ':' + domain, domain, type: parent ? 'sub' : inferredType,
       parentDomain: parent, accountId: account.id,
-      accountName: account.name, networkCode: account.networkCode,
+      accountName: account.accountEmail || account.name, networkCode: account.networkCode,
       approval: String(site.approvalStatus || 'UNKNOWN').toUpperCase(), source: 'GAM Sites', siteName: site.name
     });
   }
   return [...rows.values()].sort((a, b) => a.domain.localeCompare(b.domain));
 }
 
-export function catalogLinksWithManual(account, sites = [], manualDomains = [], reportedDomains = []) {
+export function catalogLinksWithManual(account, sites = [], manualDomains = [], reportedDomains = [], includeReportOnly = false) {
   const gamDomains = new Set(sites.map(site => hostname(site.url)).filter(Boolean));
   const manual = new Set(manualDomains.map(hostname).filter(Boolean));
   const reported = new Set(reportedDomains.map(hostname).filter(domain =>
-    domain && nearestParent(domain, gamDomains)));
+    domain && (nearestParent(domain, gamDomains) || (includeReportOnly && !/^\d+(?:\.\d+){3}$/.test(domain)))));
   const combined = [...manual].map(domain => ({ url: domain, name: '' }))
     .concat([...reported].map(domain => ({ url: domain, name: '' })), sites);
   return catalogLinksForAccount(account, combined).map(row => ({
-    ...row, source: gamDomains.has(row.domain) ? 'GAM Sites'
+    ...row, reported: reported.has(row.domain), source: gamDomains.has(row.domain) ? 'GAM Sites'
       : reported.has(row.domain) ? 'GAM 报表' : '本地新增',
+    reportOnly: !gamDomains.has(row.domain) && !manual.has(row.domain) && !nearestParent(row.domain, gamDomains),
     isManual: manual.has(row.domain) && !gamDomains.has(row.domain)
   }));
 }
@@ -58,4 +70,18 @@ export function catalogLinksWithManual(account, sites = [], manualDomains = [], 
 export function approvedLinksForAccount(account, sites = []) {
   return catalogLinksForAccount(account, sites)
     .filter(row => row.approval === 'APPROVED');
+}
+
+export function assignmentSiteStatus(row) {
+  if (row.source !== 'GAM Sites') return row.source;
+  const labels = {
+    APPROVED: '准备就绪',
+    UNCHECKED: '正在准备',
+    DISAPPROVED: '需要注意',
+    REQUIRES_REVIEW: '需要注意（需重新提交）',
+    DRAFT: '草稿',
+    UNKNOWN: '状态未知',
+    SITE_APPROVAL_STATUS_UNSPECIFIED: '状态未知'
+  };
+  return labels[row.approval] || row.approval;
 }

@@ -642,6 +642,7 @@ function serveReports(req, res, exportCsv = false) {
     return res.status(400).json({ ok:false, error:'invalid_report_page' });
   const pageSize = exportCsv ? 50001 : Math.min(200, requestedSize);
   const where = ['rf.report_date BETWEEN ? AND ?'];
+  let unitDetail = dimensions.some(key => key === 'adUnit' || key === 'adUnitId') || req.query.adUnit || req.query.adUnitId;
   const params = [start, end];
   const addExact = (expression, value) => {
     if (value !== undefined && value !== null && String(value).trim() !== '') {
@@ -695,11 +696,13 @@ function serveReports(req, res, exportCsv = false) {
           String(drill[key]).length > 500))
       return res.status(400).json({ ok:false, error:'invalid_report_drill' });
     for (const [key, value] of Object.entries(drill)) {
+      if (key === 'adUnit' || key === 'adUnitId') unitDetail = true;
       if (value === null) where.push(`${reportDimensionMap[key]} IS NULL`);
       else { where.push(`${reportDimensionMap[key]}=?`); params.push(value); }
     }
   }
   const select = dimensions.map(key => key === 'channel' ? 'rf.channel_id AS channelId,c.name AS channel' : `${reportDimensionMap[key]} AS ${key}`).join(',');
+  if (unitDetail) where.push("LOWER(TRIM(rf.ad_unit)) <> 'default'");
   const group = dimensions.map(key => reportDimensionMap[key]).join(',');
   const settled = settledRevenueSql('rf');
   const gross = 'grossRevenue', visible = isAdmin ? gross : 'channelRevenue';
@@ -1157,9 +1160,10 @@ app.get('/api/public/channel/revenue', (req,res)=>{
   const channel=db.prepare("SELECT * FROM channels WHERE api_secret_hash=?").get(sha256(secret)); if(!channel)return res.status(401).json({code:401,msg:'渠道密钥无效'}); if(channel.status!=='active')return res.status(403).json({code:403,msg:'渠道已被禁用'});
   if (apiRateLimited(req, channel.id)) return res.status(429).json({ code: 429, msg: '请求过于频繁' });
   const start=validDate(req.query.start_date)?req.query.start_date:new Date(Date.now()-2*86400000).toISOString().slice(0,10), end=validDate(req.query.end_date)?req.query.end_date:new Date().toISOString().slice(0,10); const page=Math.max(1,Number(req.query.page||1)),pageSize=Math.min(5000,Math.max(1,Number(req.query.page_size||500))); if(Date.parse(end)-Date.parse(start)>90*86400000)return res.status(400).json({code:400,msg:'日期跨度不能超过90天'});
-  const total=db.prepare('SELECT COUNT(*) n FROM revenue_facts WHERE channel_id=? AND report_date BETWEEN ? AND ?').get(channel.id,start,end).n;
+  const detailWhere="channel_id=? AND report_date BETWEEN ? AND ? AND LOWER(TRIM(ad_unit)) <> 'default'";
+  const total=db.prepare('SELECT COUNT(*) n FROM revenue_facts WHERE '+detailWhere).get(channel.id,start,end).n;
   const shareSql = effectiveShareSql('revenue_facts');
-  const rows=db.prepare(`SELECT report_date date,${mappedDomainSql('revenue_facts')} url,ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(${settledRevenueSql('revenue_facts')},6) revenue,CASE WHEN impressions>0 THEN ROUND(${settledRevenueSql('revenue_facts')}*1000.0/impressions,6) ELSE 0 END ecpm FROM revenue_facts WHERE channel_id=? AND report_date BETWEEN ? AND ? ORDER BY url,ad_unit LIMIT ? OFFSET ?`).all(channel.id,start,end,pageSize,(page-1)*pageSize);
+  const rows=db.prepare(`SELECT report_date date,${mappedDomainSql('revenue_facts')} url,ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(${settledRevenueSql('revenue_facts')},6) revenue,CASE WHEN impressions>0 THEN ROUND(${settledRevenueSql('revenue_facts')}*1000.0/impressions,6) ELSE 0 END ecpm FROM revenue_facts WHERE ${detailWhere} ORDER BY url,ad_unit LIMIT ? OFFSET ?`).all(channel.id,start,end,pageSize,(page-1)*pageSize);
   audit(channel.email,'api.revenue','channel',channel.id,JSON.stringify({start,end,page,pageSize}),'api'); res.json({code:0,msg:'ok',data:rows,meta:{total,page,page_size:pageSize}});
 });
 

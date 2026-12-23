@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -31,7 +33,7 @@ func (a *app) configureGam(ctx context.Context, account map[string]any, channelI
 		return nil, errors.New("gam_account_busy")
 	}
 	defer a.unlockGam(id)
-	if (divisor != 1 && divisor != 1000000) || !a.exists("SELECT id FROM channels WHERE id=? AND status='active'", channelID) || !a.exists("SELECT id FROM upstream_accounts WHERE id=? AND status='active' AND soap_account_id=?", upstreamID, id) {
+	if (divisor != 1 && divisor != 1000000) || !a.exists("SELECT id FROM channels WHERE id=? AND (status='active' OR (status='sync_only' AND internal_only=1 AND email='pending-gam@internal.invalid'))", channelID) || !a.exists("SELECT id FROM upstream_accounts WHERE id=? AND status='active' AND soap_account_id=?", upstreamID, id) {
 		return nil, errors.New("invalid_rest_report_mapping")
 	}
 	network, err := a.gamNetwork(ctx, account)
@@ -103,7 +105,7 @@ func (a *app) gamMapping(account map[string]any) (int64, string, error) {
 	if importString(account["rest_report_name"]) == "" || channelID == 0 || upstreamID == 0 || (divisor != 1 && divisor != 1000000) {
 		return 0, "", errors.New("rest_report_not_configured")
 	}
-	if !a.exists("SELECT id FROM channels WHERE id=? AND status='active'", channelID) {
+	if !a.exists("SELECT id FROM channels WHERE id=? AND (status='active' OR (status='sync_only' AND internal_only=1 AND email='pending-gam@internal.invalid'))", channelID) {
 		return 0, "", errors.New("rest_report_mapping_inactive")
 	}
 	upstream, err := firstMap(a.db, "SELECT account_key accountKey FROM upstream_accounts WHERE id=? AND soap_account_id=? AND status='active'", upstreamID, id)
@@ -206,6 +208,10 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			assigned = channelForGamDomainDate(domainAssignments, key.date, key.domain, channelForGamDate(assignments, key.date))
 			resolved[key] = assigned
 		}
+		// The raw fact needs a valid source channel FK even while settlement is pending.
+		if assigned == 0 {
+			assigned = channelForGamDate(assignments, key.date)
+		}
 		fact["channelId"] = assigned
 		affected[assigned] = true
 	}
@@ -223,7 +229,9 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if previousErr != nil {
 			return nil, previousErr
 		}
+		hadFacts := false
 		for previous.Next() {
+			hadFacts = true
 			var prior int64
 			if err = previous.Scan(&prior); err != nil {
 				break
@@ -238,11 +246,37 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if previousErr != nil {
 			return nil, previousErr
 		}
+		if len(facts) == 0 {
+			if hadFacts {
+				return nil, errors.New("empty_report_would_remove_facts")
+			}
+			if err = tx.Rollback(); err != nil {
+				return nil, err
+			}
+			if result.reportName != importString(account["rest_report_name"]) {
+				if _, err = a.db.ExecContext(ctx, "UPDATE soap_accounts SET rest_report_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", result.reportName, id); err != nil {
+					return nil, err
+				}
+			}
+			_, err = a.db.ExecContext(ctx, "UPDATE soap_sync_runs SET status='success',stage='complete',rows_written=0,timings_json=?,finished_at=CURRENT_TIMESTAMP WHERE id=?", marshalText(timings), runID)
+			return map[string]any{"rows": 0, "start": start, "end": end, "revenue": 0, "moneyDivisor": intMap(account, "rest_money_divisor"), "timingsMs": timings}, err
+		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
 		if err != nil {
 			return nil, err
 		}
 		if err = writeGamFacts(ctx, tx, facts); err != nil {
+			return nil, err
+		}
+		domains := make([]string, 0, len(resolved))
+		seenDomains := make(map[string]bool)
+		for key := range resolved {
+			if !seenDomains[key.domain] && len(key.domain) <= 253 && hostnamePattern.MatchString(key.domain) {
+				domains = append(domains, key.domain)
+				seenDomains[key.domain] = true
+			}
+		}
+		if err = storeGamDomains(ctx, tx, code, domains); err != nil {
 			return nil, err
 		}
 		if result.reportName != importString(account["rest_report_name"]) {
@@ -299,6 +333,59 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		output["sample"] = sample
 	}
 	return output, nil
+}
+
+func storeGamDomains(ctx context.Context, tx *sql.Tx, network string, domains []string) error {
+	if err := registerDiscoveredSubdomains(ctx, tx, network, domains); err != nil {
+		return err
+	}
+	sort.Strings(domains)
+	for len(domains) > 0 {
+		n := min(len(domains), 250)
+		args := make([]any, 0, n*2)
+		for _, domain := range domains[:n] {
+			args = append(args, network, domain)
+		}
+		statement := "INSERT INTO adx_gam_report_domains(network_code,domain) VALUES " + strings.TrimSuffix(strings.Repeat("(?,?),", n), ",")
+		if _, err := tx.ExecContext(ctx, insertOnce(statement, "domain"), args...); err != nil {
+			return err
+		}
+		domains = domains[n:]
+	}
+	return nil
+}
+
+// Only create missing inventory rows. A repeat discovery must preserve manual ownership.
+func isInventorySubdomain(domain string) bool {
+	if len(domain) > 253 || !hostnamePattern.MatchString(domain) || net.ParseIP(domain) != nil {
+		return false
+	}
+	parts := strings.Split(domain, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	suffix := strings.Join(parts[len(parts)-2:], ".")
+	return len(parts) != 3 || !(strings.Contains(" github.io pages.dev vercel.app netlify.app blogspot.com appspot.com ", " "+suffix+" ") || (len(parts[2]) == 2 && strings.Contains(" co com net org edu gov ac or ne ", " "+parts[1]+" ")))
+}
+
+func registerDiscoveredSubdomains(ctx context.Context, tx *sql.Tx, network string, domains []string) error {
+	args := make([]any, 0)
+	for _, raw := range domains {
+		domain := normalizedDomain(raw)
+		if !isInventorySubdomain(domain) {
+			continue
+		}
+		args = append(args, network, domain)
+	}
+	for len(args) > 0 {
+		n := min(len(args)/2, 250)
+		sqlText := "INSERT INTO link_metadata(network_code,domain,is_manual,channel_assigned,updated_by) VALUES " + strings.TrimSuffix(strings.Repeat("(?,?,1,1,'gam-discovery'),", n), ",")
+		if _, err := tx.ExecContext(ctx, insertOnce(sqlText, "domain"), args[:n*2]...); err != nil {
+			return err
+		}
+		args = args[n*2:]
+	}
+	return nil
 }
 
 // Preserve row order and the enclosing replacement transaction while amortizing SQL calls.
@@ -378,8 +465,17 @@ func (a *app) activateGam(account map[string]any, actor string) error {
 	if intMap(account, "enabled") != 1 {
 		return errors.New("invalid_gam_account_status")
 	}
-	if importString(account["rest_report_name"]) == "" || account["rest_last_preview_at"] == nil || intMap(account, "rest_last_preview_rows") < 1 {
+	if importString(account["rest_report_name"]) == "" || importString(account["rest_last_preview_at"]) == "" {
 		return errors.New("rest_preview_required")
+	}
+	if intMap(account, "rest_last_preview_rows") < 1 {
+		var hasHistory bool
+		if err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM soap_sync_runs WHERE soap_account_id=? AND rows_written>0)", id).Scan(&hasHistory); err != nil {
+			return err
+		}
+		if hasHistory {
+			return errors.New("rest_preview_required")
+		}
 	}
 	if _, _, err := a.gamMapping(account); err != nil {
 		return err
@@ -408,40 +504,36 @@ func (a *app) runScheduledGamSync() {
 	a.gamScheduled = true
 	a.gamMu.Unlock()
 	defer func() { a.gamMu.Lock(); a.gamScheduled = false; a.gamMu.Unlock() }()
-	accounts, err := queryMaps(a.db, "SELECT * FROM soap_accounts WHERE status='active' AND rest_sync_enabled=1 AND enabled=1")
+	accounts, err := queryMaps(a.db, "SELECT id FROM soap_accounts WHERE status='active' AND rest_sync_enabled=1 AND enabled=1 ORDER BY id")
 	if err != nil {
 		log.Printf("gam_rest_sync_accounts_failed: %v", err)
 		return
 	}
-	for offset := 0; offset < len(accounts); offset += 2 {
-		end := offset + 2
-		if end > len(accounts) {
-			end = len(accounts)
+	var synced []int64
+	for _, account := range accounts {
+		id := intMap(account, "id")
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		result, err := a.executeGam(ctx, account, "", "", true)
+		cancel()
+		if err != nil {
+			log.Printf("gam_rest_sync_failed account=%d error=%v", id, err)
+			continue
 		}
-		group := accounts[offset:end]
-		done := make(chan struct{}, len(group))
-		for _, account := range group {
-			go func(account map[string]any) {
-				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
-				defer cancel()
-				result, err := a.executeGam(ctx, account, "", "", true)
-				if err != nil {
-					log.Printf("gam_rest_sync_failed account=%d error=%v", intMap(account, "id"), err)
-				} else {
-					log.Printf("gam_rest_sync_complete account=%d timings=%s", intMap(account, "id"), marshalText(result["timingsMs"]))
-					if refreshed, loadErr := a.gamAccount(intMap(account, "id")); loadErr == nil {
-						if coverageErr := a.runCoverageAlertsAt(ctx, refreshed, time.Now(), postFeishu); coverageErr != nil {
-							log.Printf("coverage_alert_check_failed account=%d error=%v", intMap(account, "id"), coverageErr)
-						}
-						a.runRegressionForAccount(ctx, refreshed)
-					}
-				}
-				done <- struct{}{}
-			}(account)
+		log.Printf("gam_rest_sync_complete account=%d timings=%s", id, marshalText(result["timingsMs"]))
+		synced = append(synced, id)
+	}
+	for _, id := range synced {
+		account, err := a.gamAccount(id)
+		if err != nil {
+			log.Printf("gam_alert_account_failed account=%d error=%v", id, err)
+			continue
 		}
-		for range group {
-			<-done
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		if err := a.runCoverageAlertsAt(ctx, account, time.Now(), postFeishu); err != nil {
+			log.Printf("coverage_alert_check_failed account=%d error=%v", id, err)
 		}
+		a.runRegressionForAccount(ctx, account)
+		cancel()
 	}
 	a.warmDefaultReports()
 }

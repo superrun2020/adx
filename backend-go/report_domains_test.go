@@ -12,6 +12,46 @@ import (
 	"testing"
 )
 
+func TestDefaultHiddenOnlyInUnitDetail(t *testing.T) {
+	a := testApp(t)
+	if _, err := a.db.Exec("INSERT INTO channels(id,name,email,share_percent) VALUES(1,'One','one@test.invalid',100)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range []string{"Default", "domain-banner1", "domain-ANC", "default-banner"} {
+		if _, err := a.db.Exec("INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,requests,source_file) VALUES(1,'2026-11-30','example.com','example.com','acct',?,1,'gam-rest:123:test')", unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		query    string
+		count    int
+		requests float64
+	}{
+		{"dimensions=url,adUnit", 3, 1}, {"dimensions=url", 1, 4}, {"dimensions=url&adUnit=Default", 0, 0},
+		{"dimensions=url&drill=" + url.QueryEscape(`{"adUnit":"Default"}`), 0, 0},
+	} {
+		req := httptest.NewRequest("GET", "/api/reports?start=2026-11-30&end=2026-11-30&"+c.query, nil)
+		req = req.WithContext(context.WithValue(req.Context(), userKey{}, user{ID: 1, Role: "admin"}))
+		res := httptest.NewRecorder()
+		a.reports(res, req)
+		var body struct {
+			Total int
+			Items []struct {
+				AdUnit   string
+				Requests float64
+			}
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != 200 || body.Total != c.count || len(body.Items) != c.count {
+			t.Fatalf("%s: %s", c.query, res.Body.String())
+		}
+		for _, r := range body.Items {
+			if r.AdUnit == "Default" || r.Requests != c.requests {
+				t.Fatalf("%s: %+v", c.query, r)
+			}
+		}
+	}
+}
+
 func TestReportMultipleDomains(t *testing.T) {
 	a := testApp(t)
 	if _, err := a.db.Exec("INSERT INTO channels(id,name,email,share_percent) VALUES(1,'Test','channel@example.test',100)"); err != nil {

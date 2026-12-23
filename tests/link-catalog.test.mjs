@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { approvedLinksForAccount, catalogLinksForAccount, catalogLinksWithManual, hostname } from '../src/link-catalog.mjs';
+import { approvedLinksForAccount, assignmentSiteStatus, catalogLinksForAccount, catalogLinksWithManual, hostname } from '../src/link-catalog.mjs';
 
 const account = { id: 7, name: 'GAM A', networkCode: '123456' };
 const site = (url, approvalStatus, id = 1) => ({ name: 'networks/123456/sites/' + id, url, approvalStatus });
+
+test('assignment catalog includes every Google review state and labels report-only sites by source', () => {
+  const statuses = ['APPROVED','UNCHECKED','DISAPPROVED','REQUIRES_REVIEW','DRAFT'];
+  const sites = statuses.map((s,i)=>site('s'+i+'.example.com',s,i+1));
+  const rows = catalogLinksWithManual(account,sites,[],['z.example.net'],true);
+  assert.deepEqual(rows.map(assignmentSiteStatus),['准备就绪','正在准备','需要注意','需要注意（需重新提交）','草稿','GAM 报表']);
+});
 
 test('normalizes domains from GAM URLs and rejects invalid hosts', () => {
   assert.equal(hostname('HTTPS://News.Example.com/path'), 'news.example.com');
@@ -60,6 +67,14 @@ test('a standalone GAM child site has no invented parent row', () => {
   ]);
 });
 
+test('operations can inspect report-only domains without adding IPs or changing the assignment catalog', () => {
+  const sites = [site('example.com', 'APPROVED')];
+  const reported = ['new.example.com', 'standalone.net', 'standalone.net', '127.0.0.1'];
+  const all = catalogLinksWithManual(account, sites, [], reported, true);
+  assert.deepEqual(all.filter(row => row.reportOnly).map(row => row.domain), ['standalone.net']);
+  assert.equal(catalogLinksWithManual(account, sites, [], reported).some(row => row.reportOnly), false);
+});
+
 test('manual links join GAM Sites without hiding registered domains', () => {
   const rows = catalogLinksWithManual(account, [site('example.com', 'DRAFT')],
     ['example.com', 'news.example.com']);
@@ -78,4 +93,16 @@ test('report SITE subdomains join the matching GAM parent without inventing appr
   ]);
   assert.equal(rows[1].siteName, '');
   assert.notEqual(rows[1].approval, 'APPROVED');
+});
+import { parseSubsiteList } from '../src/link-catalog.mjs';
+import { gamSiteTargets } from '../src/gam-unit-plan.mjs';
+
+test('console subsites are deduplicated, belong to their parent and can be targeted before traffic', () => {
+  const root = '200mbti.com';
+  const sites = [site(root, 'DRAFT')];
+  const { domains, invalid } = parseSubsiteList('NEWS1.200MBTI.COM\nnews2.200mbti.com\nnews1.200mbti.com.\nfoo200mbti.com\n-foo.200mbti.com', root);
+  assert.deepEqual(domains, ['news1.200mbti.com', 'news2.200mbti.com']);
+  assert.deepEqual(invalid, ['foo200mbti.com', '-foo.200mbti.com']);
+  const targets = gamSiteTargets(sites, domains);
+  for (const domain of domains) assert.equal(targets.get(domain), sites[0]);
 });

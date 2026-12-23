@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 func (a *app) channelPreview(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +31,8 @@ func (a *app) channelPreview(w http.ResponseWriter, r *http.Request) {
 		handler = a.listMonthlyBills
 	case "/api/channel/domains":
 		handler = a.channelDomains
+	case "/api/channel/reports/ad-units":
+		handler = a.channelReportAdUnits
 	case "/api/channel/contract":
 		handler = a.channelContract
 	case "/api/channel/contract/pdf":
@@ -41,8 +44,14 @@ func (a *app) channelPreview(w http.ResponseWriter, r *http.Request) {
 	case "/api/public/channel-contract":
 		handler = a.publicChannelContract
 	default:
-		writeError(w, http.StatusNotFound, "channel_preview_path_unavailable")
-		return
+		parts := strings.Split(strings.TrimPrefix(path, "/api/channel/billing/"), "/")
+		if !strings.HasPrefix(path, "/api/channel/billing/") || len(parts) != 3 || parts[1] != "files" || !validBillMonth(parts[0]) {
+			writeError(w, http.StatusNotFound, "channel_preview_path_unavailable")
+			return
+		}
+		r.SetPathValue("month", parts[0])
+		r.SetPathValue("kind", parts[2])
+		handler = a.sendBillDocument
 	}
 
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

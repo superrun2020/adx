@@ -18,7 +18,7 @@ type gamDomainChannelAssignment struct {
 }
 
 func (a *app) gamDomainChannelAssignments(end string, accountID int64) ([]gamDomainChannelAssignment, error) {
-	rows, err := a.db.Query("SELECT root_domain,effective_from,channel_id,0 FROM gam_domain_channel_assignments WHERE effective_from<=? UNION ALL SELECT m.domain,'1900-01-01',m.channel_id,1 FROM link_metadata m JOIN soap_accounts s ON s.network_code=m.network_code WHERE m.channel_assigned=1 AND m.channel_id IS NOT NULL AND s.id=?", end, accountID)
+	rows, err := a.db.Query("SELECT root_domain,effective_from,channel_id,0 FROM gam_domain_channel_assignments WHERE effective_from<=? UNION ALL SELECT m.domain,COALESCE(m.channel_start_date,'1900-01-01'),COALESCE(m.channel_id,0),1 FROM link_metadata m JOIN soap_accounts s ON s.network_code=m.network_code WHERE m.channel_assigned=1 AND s.id=?", end, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +42,9 @@ func channelForGamDomainDate(assignments []gamDomainChannelAssignment, date, dom
 		root := strings.ToLower(item.RootDomain)
 		if item.Exact {
 			if domain == root {
+				if date < item.Date {
+					return 0
+				}
 				return item.ChannelID
 			}
 			continue

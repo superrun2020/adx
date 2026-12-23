@@ -35,6 +35,13 @@ func groupedReportSource(q url.Values, dimensions []string, start, end string) (
 	if q.Get("source") == "rest" {
 		filters = append(filters, "source_file LIKE 'gam-rest:%'")
 	}
+	// Filter before aggregating all countries/hours. Keep mapped units for
+	// the definitive outer domain check, even if their raw SITE differs.
+	if condition, values, err := reportDomainCondition(q.Get("domain"), q.Get("domainMatch")); err == nil && condition != "" {
+		raw := strings.ReplaceAll(condition, mappedDomainSQL("rf"), "domain")
+		filters = append(filters, "("+raw+" OR ad_unit"+noCaseSQL+" IN (SELECT ad_unit FROM ad_unit_domains))")
+		args = append(args, values...)
+	}
 	account := q.Get("account")
 	if account == "" {
 		account = q.Get("upstreamAccount")

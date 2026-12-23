@@ -69,4 +69,12 @@ func TestLinkMetadataCreateAndEdit(t *testing.T) {
 	if moved := call(http.MethodPut, `{"originalNetworkCode":"123456","originalDomain":"example.com","gamAccountId":1,"domain":"other.com","siteName":"networks/123456/sites/1"}`); moved.Code != 400 {
 		t.Fatalf("GAM move %d %s", moved.Code, moved.Body.String())
 	}
+	deleted := call(http.MethodDelete, `{"networkCode":"999999","domain":"blog.example.com"}`)
+	if deleted.Code != 200 || !a.exists("SELECT 1 FROM link_metadata WHERE network_code='999999' AND domain='blog.example.com' AND notes LIKE '"+deletedLinkMarker+"%'") {
+		t.Fatalf("delete %d %s", deleted.Code, deleted.Body.String())
+	}
+	recreated := call(http.MethodPost, `{"gamAccountId":2,"domain":"blog.example.com"}`)
+	if recreated.Code != 201 || a.exists("SELECT 1 FROM link_metadata WHERE network_code='999999' AND domain='blog.example.com' AND notes LIKE '"+deletedLinkMarker+"%'") {
+		t.Fatalf("recreate %d %s", recreated.Code, recreated.Body.String())
+	}
 }

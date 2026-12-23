@@ -103,8 +103,9 @@ func (a *app) ensureSchema() error {
 		{"soap_sync_runs", "stage", "TEXT NOT NULL DEFAULT ''"}, {"soap_sync_runs", "timings_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"users", "is_super_admin", "INTEGER NOT NULL DEFAULT 0"}, {"users", "sidebar_permissions", "TEXT"},
 		{"users", "company_name", "TEXT NOT NULL DEFAULT ''"},
-		{"link_metadata", "channel_assigned", "INTEGER NOT NULL DEFAULT 0"}, {"link_metadata", "adx_txt", "TEXT NOT NULL DEFAULT ''"},
+		{"link_metadata", "channel_assigned", "INTEGER NOT NULL DEFAULT 0"}, {"link_metadata", "channel_start_date", "TEXT"}, {"link_metadata", "adx_txt", "TEXT NOT NULL DEFAULT ''"},
 		{"adx_monthly_bills", "fx_date", "TEXT NOT NULL DEFAULT ''"},
+		{"adx_channel_monthly_bills", "payout_usd", "TEXT"},
 		{"channel_domains", "gam_account_id", "INTEGER"}, {"channel_domains", "adx_txt", "TEXT NOT NULL DEFAULT ''"},
 		{"channel_registrations", "updated_at", "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"},
 		{"channel_registration_contracts", "counter_signer_title", "TEXT NOT NULL DEFAULT ''"},
@@ -119,6 +120,7 @@ func (a *app) ensureSchema() error {
 		{"regression_settings", "coverage_drop_points", "REAL NOT NULL DEFAULT 30"},
 		{"regression_settings", "coverage_min_requests", "INTEGER NOT NULL DEFAULT 100"},
 		{"regression_settings", "coverage_feishu_enabled", "INTEGER NOT NULL DEFAULT 1"},
+		{"bot_report_settings", "suppressed_networks", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err = a.ensureColumn(item.table, item.column, item.definition); err != nil {
 			return fmt.Errorf("schema_column_%s_%s: %w", item.table, item.column, err)

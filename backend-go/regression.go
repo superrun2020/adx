@@ -291,8 +291,8 @@ func regressionTestMessage(now time.Time) string {
 		{Domain: "finance.example.com", DetectedAtUTC: stamp, Old: regressionMeasure{Revenue: 80}, New: regressionMeasure{Revenue: 60}},
 	}
 	window := regressionWindow{Cadence: "day", Start: date, End: date}
-	coverageDate := now.In(location).AddDate(0, 0, -1).Format("2006-01-02")
-	coverage := coverageAlertMessage(account, "示例渠道", date, coverageDate, zone, 10, now,
+	coverageWindow, _, _ := coverageWindowAt(zone, now, "day", "", "")
+	coverage := coverageAlertMessage(account, "示例渠道", zone, coverageWindow, now,
 		[]coverageNotice{{Domain: "news.example.com", Before: coverageCount{Requests: 1000, Matched: 990}, After: coverageCount{Requests: 1200, Matched: 120}}})
 	return "【手动测试｜以下均为示例数据，不代表真实告警】\n" +
 		regressionAlertMessage(account, "示例渠道", zone, now.In(location).Format("2006-01-02 15:04"), window, "单日快照", alerts) + "\n\n" + coverage
@@ -325,7 +325,38 @@ func (a *app) regressionEvents(w http.ResponseWriter, r *http.Request) {
 	a.listRegressionEvents(w, r, 0)
 }
 
+func (a *app) regressionChannels(w http.ResponseWriter, r *http.Request) {
+	a.sendItems(w, "SELECT id,name FROM channels WHERE status NOT IN ('deleted','sync_only') ORDER BY name,id")
+}
+
+func adminRegressionChannelFilter(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.URL.Query().Get("channelId")
+	if raw == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, 400, "invalid_channel_id")
+		return 0, false
+	}
+	return id, true
+}
+
+func regressionEventChannelExpr() string {
+	return `COALESCE(
+	(SELECT CASE WHEN m.channel_start_date>e.period_end THEN 0 ELSE COALESCE(m.channel_id,0) END FROM link_metadata m
+	 WHERE m.network_code=s.network_code AND m.domain=e.domain AND m.channel_assigned=1),
+	(SELECT d.channel_id FROM gam_domain_channel_assignments d
+	 WHERE d.effective_from<=e.period_end AND (d.root_domain=e.domain OR e.domain LIKE ` + dbSQL("'%.'||d.root_domain", "CONCAT('%.',d.root_domain)") + `)
+	 ORDER BY LENGTH(d.root_domain) DESC,d.effective_from DESC LIMIT 1),
+	(SELECT g.channel_id FROM gam_channel_assignments g WHERE g.soap_account_id=e.soap_account_id
+	 AND g.effective_from<=e.period_end ORDER BY g.effective_from DESC LIMIT 1),s.rest_channel_id)`
+}
+
 func (a *app) listRegressionEvents(w http.ResponseWriter, r *http.Request, channelID int64) {
+	if channelID > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	q := r.URL.Query()
 	start, end, cadence := q.Get("start"), q.Get("end"), q.Get("cadence")
 	if (start != "" && !validDate(start)) || (end != "" && !validDate(end)) || (start != "" && end != "" && start > end) {
@@ -374,8 +405,22 @@ func (a *app) listRegressionEvents(w http.ResponseWriter, r *http.Request, chann
 		args = append(args, id)
 	}
 	if channelID > 0 {
-		where = append(where, channelDomainOwnerAtSQL("e.domain", "e.period_end", "(SELECT network_code FROM soap_accounts WHERE id=e.soap_account_id)")+"=?")
-		args = append(args, channelID)
+		scope, scopeArgs, err := a.channelAssignedScope(r.Context(), channelID, "e.soap_account_id", "e.domain", "e.period_end")
+		if err != nil {
+			writeError(w, 500, "regression_events_unavailable")
+			return
+		}
+		where = append(where, scope)
+		args = append(args, scopeArgs...)
+	} else {
+		filter, ok := adminRegressionChannelFilter(w, r)
+		if !ok {
+			return
+		}
+		if filter > 0 {
+			where = append(where, regressionEventChannelExpr()+"=?")
+			args = append(args, filter)
+		}
 	}
 	if domain := strings.TrimSpace(q.Get("domain")); domain != "" {
 		if len(domain) > 200 {
@@ -397,7 +442,7 @@ func (a *app) listRegressionEvents(w http.ResponseWriter, r *http.Request, chann
 	}
 	condition := strings.Join(where, " AND ")
 	var total int64
-	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM regression_events e WHERE "+condition, args...).Scan(&total); err != nil {
+	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM regression_events e JOIN soap_accounts s ON s.id=e.soap_account_id WHERE "+condition, args...).Scan(&total); err != nil {
 		writeError(w, 500, "regression_events_unavailable")
 		return
 	}
@@ -423,31 +468,134 @@ func (a *app) regressionRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) regressionDue(accountID int64, window regressionWindow) bool {
-	if window.Cadence == "three_days" || window.Cadence == "week" {
-		var status, finished string
-		err := a.db.QueryRow("SELECT status,finished_at FROM regression_runs WHERE soap_account_id=? AND cadence=? AND period_start=? AND period_end=? AND status IN ('success','skipped') ORDER BY id DESC LIMIT 1", accountID, window.Cadence, window.Start, window.End).Scan(&status, &finished)
-		if err == sql.ErrNoRows {
-			return true
-		}
-		if err != nil || status == "success" {
-			return false
-		}
-		last, parseErr := time.ParseInLocation("2006-01-02 15:04:05", finished, time.UTC)
-		return parseErr != nil || !last.After(time.Now().Add(-24*time.Hour+time.Minute))
-	}
-	var latest sql.NullString
-	query := "SELECT MAX(finished_at) FROM regression_runs WHERE soap_account_id=? AND cadence=? AND status IN ('success','skipped')"
+	query := "SELECT status,finished_at,detail FROM regression_runs WHERE soap_account_id=? AND cadence=?"
 	args := []any{accountID, window.Cadence}
-	if window.Cadence == "day" {
+	fixed := window.Cadence == "three_days" || window.Cadence == "week"
+	switch {
+	case fixed:
+		query += " AND period_start=? AND period_end=?"
+		args = append(args, window.Start, window.End)
+	case window.Cadence == "day":
 		query += " AND period_start=?"
 		args = append(args, window.Start)
 	}
-	err := a.db.QueryRow(query, args...).Scan(&latest)
-	if err != nil || !latest.Valid {
+	var status, finished, detail string
+	err := a.db.QueryRow(query+" ORDER BY id DESC LIMIT 1", args...).Scan(&status, &finished, &detail)
+	if err == sql.ErrNoRows {
 		return true
 	}
-	last, err := time.ParseInLocation("2006-01-02 15:04:05", latest.String, time.UTC)
-	return err != nil || !last.After(time.Now().Add(-window.Interval+time.Minute))
+	if err != nil || (fixed && status == "success") {
+		return false
+	}
+	last, err := time.Parse(time.DateTime, finished)
+	interval := window.Interval
+	if window.Cadence != "day" && status != "success" {
+		// An oversized report from the old comparison path can be retried locally.
+		if detail == "rest_report_too_large" {
+			return true
+		}
+		return err != nil || time.Since(last) >= time.Hour
+	}
+	return err != nil || !last.After(time.Now().Add(-interval+time.Minute))
+}
+
+// Require both domain facts and an import started after the local day closed.
+func (a *app) regressionMissingDays(ctx context.Context, account map[string]any, start, end string) ([]string, error) {
+	_, key, err := a.gamMapping(account)
+	if err != nil {
+		return nil, err
+	}
+	location, err := time.LoadLocation(importString(account["rest_network_timezone"]))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := a.db.QueryContext(ctx, "SELECT DISTINCT report_date FROM "+dbSQL("revenue_facts", "adx_unit_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ?", key, start, end, "gam-rest:"+importString(account["network_code"])+":%")
+	if err != nil {
+		return nil, err
+	}
+	dates := make(map[string]bool)
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		dates[date] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	imports, err := a.db.QueryContext(ctx, "SELECT window_start,window_end,MAX(started_at) FROM soap_sync_runs WHERE soap_account_id=? AND status='success' AND window_start<=? AND window_end>=? GROUP BY window_start,window_end", intMap(account, "id"), end, start)
+	if err != nil {
+		return nil, err
+	}
+	defer imports.Close()
+	type completedImport struct{ start, end, newest string }
+	var completed []completedImport
+	for imports.Next() {
+		var item completedImport
+		if err := imports.Scan(&item.start, &item.end, &item.newest); err != nil {
+			return nil, err
+		}
+		completed = append(completed, item)
+	}
+	if err = imports.Err(); err != nil {
+		return nil, err
+	}
+	first, err := time.ParseInLocation(time.DateOnly, start, location)
+	if err != nil {
+		return nil, err
+	}
+	last, err := time.ParseInLocation(time.DateOnly, end, location)
+	if err != nil || last.Before(first) {
+		return nil, errors.New("invalid_regression_range")
+	}
+	var missing []string
+	for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		closed := day.AddDate(0, 0, 1).UTC().Format(time.DateTime)
+		confirmed := false
+		for _, item := range completed {
+			if item.start <= date && item.end >= date && item.newest >= closed {
+				confirmed = true
+				break
+			}
+		}
+		if confirmed && dates[date] {
+			continue
+		}
+		missing = append(missing, date)
+	}
+	return missing, nil
+}
+
+// Repair at most one missing closed date per account and per hour, including
+// across cadences. Zero-traffic dates can be checked again the next day.
+func (a *app) backfillRegressionDate(ctx context.Context, account map[string]any, missing []string) (bool, error) {
+	var newest sql.NullString
+	accountID := intMap(account, "id")
+	err := a.db.QueryRowContext(ctx, "SELECT MAX(started_at) FROM soap_sync_runs WHERE soap_account_id=? AND window_start=window_end AND started_at>=?", accountID, time.Now().UTC().Add(-time.Hour).Format(time.DateTime)).Scan(&newest)
+	if err != nil || newest.Valid {
+		return false, err
+	}
+	for _, date := range missing {
+		var attempted int
+		err = a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM soap_sync_runs WHERE soap_account_id=? AND window_start=? AND window_end=? AND started_at>=?", accountID, date, date, time.Now().UTC().Add(-24*time.Hour).Format(time.DateTime)).Scan(&attempted)
+		if err != nil {
+			return false, err
+		}
+		if attempted == 0 {
+			backfillCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			_, err = a.executeGam(backfillCtx, account, date, date, true)
+			if err != nil {
+				return true, fmt.Errorf("GAM 单日补拉 %s: %w", date, err)
+			}
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (a *app) regressionFacts(ctx context.Context, account map[string]any, start, end string) (map[string]regressionMeasure, error) {
@@ -455,7 +603,7 @@ func (a *app) regressionFacts(ctx context.Context, account map[string]any, start
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.QueryContext(ctx, "SELECT domain,SUM(revenue),SUM(requests),SUM(impressions),SUM(clicks) FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ? GROUP BY domain", key, start, end, "gam-rest:"+importString(account["network_code"])+":%")
+	rows, err := a.db.QueryContext(ctx, "SELECT domain,SUM(revenue),SUM(requests),SUM(impressions),SUM(clicks) FROM "+dbSQL("revenue_facts", "adx_unit_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ? GROUP BY domain", key, start, end, "gam-rest:"+importString(account["network_code"])+":%")
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +685,7 @@ func (a *app) pausedAdUnitRevenue(ctx context.Context, account map[string]any, w
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.QueryContext(ctx, "SELECT domain,ad_unit_id,SUM(CASE WHEN report_date BETWEEN ? AND ? THEN revenue ELSE 0 END),SUM(CASE WHEN report_date BETWEEN ? AND ? THEN revenue ELSE 0 END) FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND ad_unit_id<>'' AND source_file LIKE ? GROUP BY domain,ad_unit_id", window.BaselineStart, window.BaselineEnd, window.Start, window.End, key, window.BaselineStart, window.End, "gam-rest:"+network+":%")
+	rows, err := a.db.QueryContext(ctx, "SELECT domain,ad_unit_id,SUM(CASE WHEN report_date BETWEEN ? AND ? THEN revenue ELSE 0 END),SUM(CASE WHEN report_date BETWEEN ? AND ? THEN revenue ELSE 0 END) FROM "+dbSQL("revenue_facts", "adx_report_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND ad_unit_id<>'' AND source_file LIKE ? GROUP BY domain,ad_unit_id", window.BaselineStart, window.BaselineEnd, window.Start, window.End, key, window.BaselineStart, window.End, "gam-rest:"+network+":%")
 	if err != nil {
 		return nil, err
 	}
@@ -573,7 +721,7 @@ func (a *app) regressionDailyFacts(ctx context.Context, account map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.QueryContext(ctx, "SELECT report_date,domain,SUM(revenue),SUM(requests),SUM(impressions),SUM(clicks) FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ? GROUP BY report_date,domain", key, start, end, "gam-rest:"+importString(account["network_code"])+":%")
+	rows, err := a.db.QueryContext(ctx, "SELECT report_date,domain,SUM(revenue),SUM(requests),SUM(impressions),SUM(clicks) FROM "+dbSQL("revenue_facts", "adx_unit_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ? GROUP BY report_date,domain", key, start, end, "gam-rest:"+importString(account["network_code"])+":%")
 	if err != nil {
 		return nil, err
 	}
@@ -626,16 +774,6 @@ func firstRegressionDropDate(domain string, window regressionWindow, newer, prev
 		}
 	}
 	return first
-}
-
-func (a *app) regressionCoveredDays(ctx context.Context, account map[string]any, start, end string) (int, error) {
-	_, key, err := a.gamMapping(account)
-	if err != nil {
-		return 0, err
-	}
-	var days int
-	err = a.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT report_date) FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND domain<>'' AND source_file LIKE ?", key, start, end, "gam-rest:"+importString(account["network_code"])+":%").Scan(&days)
-	return days, err
 }
 
 func (a *app) previousDailySnapshot(accountID int64, window regressionWindow) (map[string]regressionMeasure, error) {
@@ -842,56 +980,40 @@ func (a *app) runRegressionWindow(ctx context.Context, account map[string]any, d
 	if !a.regressionDue(intMap(account, "id"), window) {
 		return
 	}
-	if days == 1 {
-		available, err := a.regressionFacts(ctx, account, window.Start, window.End)
-		if err != nil {
-			a.recordRegressionFailure(account, window, err)
-			return
-		}
-		if len(available) == 0 {
-			return
-		}
-	}
 	var old map[string]regressionMeasure
 	var err error
 	if days == 1 {
 		old, err = a.previousDailySnapshot(intMap(account, "id"), window)
 	} else {
-		var result map[string]any
-		result, err = a.executeGam(ctx, account, window.BaselineStart, window.BaselineEnd, true)
-		var covered int
-		if err == nil && result["rows"].(int) > 0 {
-			covered, err = a.regressionCoveredDays(ctx, account, window.BaselineStart, window.BaselineEnd)
-		}
-		if err == nil && covered == days {
-			old, err = a.regressionFacts(ctx, account, window.BaselineStart, window.BaselineEnd)
-		}
-		if err == nil && len(old) == 0 {
-			_, err = a.saveRegressionRun(ctx, account, window, "skipped", "基准时间段没有完整的逐日域名数据", nil, nil)
-		}
-		if err == nil && len(old) == 0 {
+		missing, checkErr := a.regressionMissingDays(ctx, account, window.BaselineStart, window.End)
+		if checkErr != nil {
+			a.recordRegressionFailure(account, window, checkErr)
 			return
 		}
+		if len(missing) > 0 {
+			if attempted, fetchErr := a.backfillRegressionDate(ctx, account, missing); fetchErr != nil {
+				a.recordRegressionFailure(account, window, fetchErr)
+				return
+			} else if attempted && len(missing) == 1 {
+				missing, checkErr = a.regressionMissingDays(ctx, account, window.BaselineStart, window.End)
+				if checkErr != nil {
+					a.recordRegressionFailure(account, window, checkErr)
+					return
+				}
+			}
+		}
+		if len(missing) > 0 {
+			detail := fmt.Sprintf("有 %d 天尚无完整的收盘报表，首个缺失日 %s", len(missing), missing[0])
+			if _, saveErr := a.saveRegressionRun(ctx, account, window, "skipped", detail, nil, nil); saveErr != nil {
+				log.Printf("regression_save_failed account=%d cadence=%s error=%v", intMap(account, "id"), window.Cadence, saveErr)
+			}
+			return
+		}
+		old, err = a.regressionFacts(ctx, account, window.BaselineStart, window.BaselineEnd)
 	}
 	if err != nil {
 		a.recordRegressionFailure(account, window, err)
 		return
-	}
-	if days > 1 {
-		result, fetchErr := a.executeGam(ctx, account, window.Start, window.End, true)
-		if fetchErr != nil {
-			a.recordRegressionFailure(account, window, fetchErr)
-			return
-		}
-		covered, coverageErr := a.regressionCoveredDays(ctx, account, window.Start, window.End)
-		if coverageErr != nil {
-			a.recordRegressionFailure(account, window, coverageErr)
-			return
-		}
-		if result["rows"].(int) == 0 || covered != days {
-			_, _ = a.saveRegressionRun(ctx, account, window, "skipped", "当前时间段没有完整的逐日域名数据", nil, nil)
-			return
-		}
 	}
 	newer, err := a.regressionFacts(ctx, account, window.Start, window.End)
 	if err != nil {
@@ -899,7 +1021,9 @@ func (a *app) runRegressionWindow(ctx context.Context, account map[string]any, d
 		return
 	}
 	if len(newer) == 0 {
-		_, _ = a.saveRegressionRun(ctx, account, window, "skipped", "当前时间段没有可比较的域名数据", nil, nil)
+		if days > 1 {
+			_, _ = a.saveRegressionRun(ctx, account, window, "skipped", "当前时间段没有可比较的域名数据", nil, nil)
+		}
 		return
 	}
 	alerts, err := a.saveRegressionRun(ctx, account, window, "success", "", old, newer, priorRunCutoff)

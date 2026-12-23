@@ -130,7 +130,7 @@ func assignChannelAccounts(tx *sql.Tx, channelID int64, ids []int64, effective, 
 		if _, err = tx.Exec("UPDATE soap_accounts SET rest_channel_id=?,channel_locked_to_account=1,updated_at=CURRENT_TIMESTAMP WHERE id=?", channelID, id); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec("UPDATE link_metadata SET channel_id=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE network_code=?", channelID, actor, network); err != nil {
+		if _, err = tx.Exec("UPDATE link_metadata SET channel_id=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE network_code=? AND channel_assigned=0 AND channel_id IS NOT NULL", channelID, actor, network); err != nil {
 			return nil, err
 		}
 	}

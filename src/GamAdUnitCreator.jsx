@@ -57,6 +57,8 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const [filterDomain, setFilterDomain] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [unitKeyword, setUnitKeyword] = useState('');
+  const [listPage, setListPage] = useState(1);
   const [queried, setQueried] = useState(false), [remoteUnits, setRemoteUnits] = useState([]);
   const [lastQuery, setLastQuery] = useState(null), [listBusy, setListBusy] = useState(false);
   const [listError, setListError] = useState(''), [selectedUnits, setSelectedUnits] = useState([]);
@@ -72,10 +74,16 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const [domainSearch, setDomainSearch] = useState('');
   const [inventoryBusy, setInventoryBusy] = useState(false), [inventoryError, setInventoryError] = useState('');
   const [domainsBusy, setDomainsBusy] = useState(false), [domainsError, setDomainsError] = useState('');
+  const catalogs = useRef(new Map());
   const [inventoryVersion, setInventoryVersion] = useState(0);
   const [batchRows, setBatchRows] = useState(initialBatch);
-  const siteTargets = useMemo(() => gamSiteTargets(sites, [...knownDomains, ...selectedDomains]),
-    [sites, knownDomains, selectedDomains]);
+
+  const selectedNetwork = activeAccounts.find(item => item.id === accountId)?.networkCode;
+  const [domainMap, setDomainMap] = useState([]);
+  const siteTargets = useMemo(() => {
+    const mapped = domainMap.filter(row => String(row.networkCode) === String(selectedNetwork)).map(row => row.domain);
+    return gamSiteTargets(sites, [...knownDomains, ...mapped, ...selectedDomains]);
+  }, [sites, knownDomains, selectedDomains, selectedNetwork, domainMap]);
   const typedDomain = siteDomain(domainSearch);
   const manualTarget = typedDomain && (!mainDomain || belongsToSite(typedDomain, mainDomain)) &&
     !siteTargets.has(typedDomain) && gamSiteTargets(sites, [typedDomain]).has(typedDomain);
@@ -85,11 +93,9 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     .sort().map(domain => ({ value: domain, label: domain }));
   if (manualTarget) websiteOptions.unshift({ value: typedDomain, label: typedDomain + '（手动输入）' });
   const targetDomains = selectedDomains.length ? selectedDomains : mainDomain ? [mainDomain] : [];
-  const selectedNetwork = activeAccounts.find(item => item.id === accountId)?.networkCode;
   const [description, setDescription] = useState(''), [adsenseEnabled, setAdsenseEnabled] = useState(false);
   const [targetWindow, setTargetWindow] = useState('TOP');
   const [creations, setCreations] = useState([]), [results, setResults] = useState([]);
-  const [domainMap, setDomainMap] = useState([]);
   const [bulkOpen, setBulkOpen] = useState(false), [bulkInput, setBulkInput] = useState('');
   const [bulkAction, setBulkAction] = useState('archive');
   const [bulkPreview, setBulkPreview] = useState(null), [bulkBusy, setBulkBusy] = useState(false);
@@ -109,48 +115,55 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const withDomain = row => ({ ...row, ...resolveAdUnitDomain(row,
     creationByResource.get(String(row.networkCode) + ':' + row.name)) });
   const unitByName = useMemo(() => new Map(remoteUnits.map(row => [row.name, row])), [remoteUnits]);
-  const displayedUnits = useMemo(() => filterGamUnits(remoteUnits.filter(row => Boolean(row.parentAdUnit)).map(withDomain), lastQuery || {}),
-    [remoteUnits, creationByResource, lastQuery]);
+  const inventoryUnits = useMemo(() => remoteUnits.filter(row => Boolean(row.parentAdUnit)).map(withDomain),
+    [remoteUnits, creationByResource]);
+  const displayedUnits = useMemo(() => filterGamUnits(inventoryUnits, { ...lastQuery, name: unitKeyword }),
+    [inventoryUnits, lastQuery, unitKeyword]);
+  const updateUnitKeyword = value => {
+    setUnitKeyword(value);
+    setListPage(1);
+    setSelectedUnits([]);
+  };
+  // The picker never waits for ad sizes, creation history or other networks.
   useEffect(() => {
-    if (!open || !accountId) return;
+    if (!open || !accountId || !selectedNetwork) return;
     const controller = new AbortController();
+    const options = { signal: controller.signal, cache: 'no-store' };
+    const key = accountId + ':' + selectedNetwork;
+    const snapshot = catalogs.current.get(key) || {};
+    catalogs.current.set(key, snapshot);
+    const base = '/api/admin/gam-accounts/' + accountId;
     setInventoryBusy(true); setInventoryError('');
+    setDomainsBusy(true); setDomainsError('');
     (async () => {
       const items = [], seen = new Set();
       let pageToken = '';
       do {
-        const params = new URLSearchParams({ refresh: '1' });
+        const params = new URLSearchParams();
+        if (inventoryVersion) params.set('refresh', '1');
         if (pageToken) params.set('pageToken', pageToken);
-        const result = await api('/api/admin/gam-accounts/' + accountId + '/sites?' + params,
-          { signal: controller.signal, cache: 'no-store' });
+        const result = await api(base + '/sites?' + params, options);
+        if (controller.signal.aborted) return;
         items.push(...(result.items || []));
         pageToken = result.nextPageToken || '';
         if (pageToken && seen.has(pageToken)) throw new Error('GAM 网站分页重复');
         seen.add(pageToken);
-      } while (pageToken && !controller.signal.aborted);
-      if (!controller.signal.aborted) setSites(items);
+        if (pageToken && !snapshot.sites?.length) setSites([...items]);
+      } while (pageToken);
+      snapshot.sites = items;
+      setSites(items);
     })().catch(error => { if (!controller.signal.aborted) setInventoryError(error.message); })
       .finally(() => { if (!controller.signal.aborted) setInventoryBusy(false); });
-    return () => controller.abort();
-  }, [open, accountId, inventoryVersion]);
-  useEffect(() => {
-    if (!open || !accountId) return;
-    const controller = new AbortController();
-    const options = { signal: controller.signal, cache: 'no-store' };
-    setDomainsBusy(true); setDomainsError('');
-    Promise.allSettled([
-      api('/api/admin/gam-accounts/' + accountId + '/site-domains?refresh=1', options),
-      api('/api/admin/gam-ad-units/domain-map', options),
-      api('/api/admin/link-metadata', options)
-    ]).then(([reported, mapped, links]) => {
+    api(base + '/site-domains?includeLinks=1&refresh=1', options).then(result => {
       if (controller.signal.aborted) return;
-      const linkedDomains = result => (result.value?.items || [])
-        .filter(row => String(row.networkCode) === String(selectedNetwork)).map(row => row.domain);
-      setKnownDomains([...(reported.value?.items || []), ...linkedDomains(mapped), ...linkedDomains(links)]);
-      if (reported.status === 'rejected' || mapped.status === 'rejected') setDomainsError('部分子域名读取失败，可刷新重试');
-    }).finally(() => { if (!controller.signal.aborted) setDomainsBusy(false); });
+      snapshot.domains = result.items || [];
+      setKnownDomains(snapshot.domains);
+    }).catch(() => { if (!controller.signal.aborted) setDomainsError('部分子域名读取失败，可刷新重试'); })
+      .finally(() => { if (!controller.signal.aborted) setDomainsBusy(false); });
     return () => controller.abort();
-  }, [open, accountId, mainDomain, inventoryVersion, selectedNetwork]);
+  }, [open, accountId, selectedNetwork, inventoryVersion]);
+  const blockCreation = inventoryBusy || Boolean(inventoryError) ||
+    (!selectedDomains.length && (domainsBusy || Boolean(domainsError)));
   useEffect(() => {
     if (!open || !accountId) return;
     let current = true;
@@ -174,33 +187,30 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     return () => { current = false; };
   }, [open, accountId]);
 
-  const searchUnits = async (query = { accountId: filterAccountId, name: filterName, domain: filterDomain, status: filterStatus }) => {
-    const domain = String(query.domain || '').trim();
-    if (domain && (!siteDomain(domain) || /\s/.test(domain))) return message.warning('请输入完整主域名或子域名');
-    query = { ...query, domain: domain ? siteDomain(domain) : '', name: String(query.name || '').trim() };
+  const searchUnits = async (query = {}) => {
     const chosen = query.accountId ? listAccounts.filter(item => item.id === query.accountId) : listAccounts;
     if (!chosen.length) return message.warning('暂无可查询的 GAM 账号');
     const generation = ++listGeneration.current;
+    setListPage(1);
     setRemoteUnits([]); setSelectedUnits([]); setQueried(true); setListBusy(true); setListError(''); setLastQuery(query);
     const results = await Promise.allSettled(chosen.map(async account => {
-      let pageToken = '', count = 0;
+      let pageToken = '';
       const seen = new Set();
       do {
         // Scan every GAM page, then match both display name and code locally.
         const params = new URLSearchParams({ statuses: query.status || '' });
+        if(query.includeHistorical) params.set('includeHistorical','1');
         if (pageToken) params.set('pageToken', pageToken);
         const result = await api('/api/admin/gam-accounts/' + account.id + '/ad-units?' + params);
         if (generation !== listGeneration.current) return;
         const rows = (result.items || []).map(row => ({ ...row, gamAccountId: account.id,
           accountName: account.name, networkCode: account.networkCode, accountEnabled: Boolean(account.enabled) }));
         setRemoteUnits(previous => [...previous, ...rows]);
-        count += rows.length;
         const next = result.nextPageToken || '';
         if (next && seen.has(next)) throw new Error('GAM 广告单元分页重复');
         seen.add(next);
         pageToken = next;
-      } while (pageToken && count < 10000);
-      if (pageToken) throw new Error('该账号广告单元超过 10000 个，请缩小筛选范围');
+      } while (pageToken);
     }));
     if (generation !== listGeneration.current) return;
     const failed = results.map((result, index) => result.status === 'rejected'
@@ -210,13 +220,16 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   };
   const openFilter = () => {
     setFilterAccountId(lastQuery?.accountId ?? null);
-    setFilterName(lastQuery?.name || '');
+    setFilterName(unitKeyword);
     setFilterDomain(lastQuery?.domain || '');
     setFilterStatus(lastQuery?.status || '');
     setFilterOpen(true);
   };
   const applyFilters = () => {
-    void searchUnits({ accountId: filterAccountId, name: filterName, domain: filterDomain, status: filterStatus });
+    const domain = filterDomain.trim();
+    if (domain && (!siteDomain(domain) || /\s/.test(domain))) return message.warning('请输入完整主域名或子域名');
+    updateUnitKeyword(filterName.trim());
+    void searchUnits({ accountId: filterAccountId, domain: domain ? siteDomain(domain) : '', status: filterStatus,includeHistorical:lastQuery?.includeHistorical });
     setFilterOpen(false);
   };
   const clearFilters = () => {
@@ -226,11 +239,14 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     setFilterStatus('');
   };
   useEffect(() => {
-    if (accountListKey) searchUnits({ accountId: null, name: '', status: '' });
+    if (accountListKey) searchUnits();
     return () => { listGeneration.current += 1; };
   }, [accountListKey]);
   const chooseAccount = value => {
-    setAccountId(value); setSites([]); setKnownDomains([]); setNetworkSizes([]); setSizeError('');
+    const network = activeAccounts.find(item => item.id === value)?.networkCode;
+    const saved = catalogs.current.get(value + ':' + network);
+    setInventoryVersion(0);
+    setAccountId(value); setSites(saved?.sites || []); setKnownDomains(saved?.domains || []); setNetworkSizes([]); setSizeError('');
     setMainDomain(''); setSelectedDomains([]); setDomainSearch(''); setInventoryError(''); setDomainsError('');
     setInventoryBusy(false); setDomainsBusy(false);
   };
@@ -248,7 +264,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     }));
   };
   const publish = async () => {
-    if (publishing || inventoryBusy || domainsBusy || previewError || !previewItems.length) return;
+    if (publishing || blockCreation || previewError || !previewItems.length) return;
     const items = previewItems;
     setPublishing(true);
     try {
@@ -258,7 +274,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       });
       const rows = (result.results || []).map(row => ({ ...row, domain: items[row.index]?.domain || '' }));
       setResults(rows); setOpen(false); await loadCreations();
-      if (!lastQuery?.accountId || lastQuery.accountId === accountId) await searchUnits(lastQuery || { accountId: null, name: '', domain: '', status: '' });
+      if (!lastQuery?.accountId || lastQuery.accountId === accountId) await searchUnits(lastQuery || {});
       const failures = rows.filter(row => row.status === 'failed').length;
       if (failures) message.warning('已创建 ' + (rows.length - failures) + ' 个，失败 ' + failures + ' 个；请查看下方逐条错误');
       else message.success('已同步 ' + rows.length + ' 个广告单元到 GAM');
@@ -300,7 +316,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       await api('/api/admin/gam-accounts/' + row.gamAccountId + '/ad-units/' + row.name.split('/').at(-1),
         { method: 'PATCH', body: JSON.stringify(changes) });
       setEditing(null); message.success('已同步修改到 GAM');
-      await searchUnits(lastQuery || { accountId: null, name: '', domain: '', status: '' });
+      await searchUnits(lastQuery || {});
       await loadCreations().catch(() => {});
     } catch (error) { message.error('修改失败：' + duplicateMessage(error.message)); }
     finally { setSavingEdit(false); }
@@ -318,7 +334,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         ? batches[index][1].length : 0), 0);
       const failed = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
       setSelectedUnits([]);
-      await searchUnits(lastQuery || { accountId: null, name: '', domain: '', status: '' });
+      await searchUnits(lastQuery || {});
       return { updated, failed };
     } finally {
       if (action === 'activate') setBatchActivating(false);
@@ -351,7 +367,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       const byResource = new Map(current.map(row => [row.gamAccountId + ':' + row.name, row]));
       const fresh = rows.map(row => byResource.get(row.gamAccountId + ':' + row.name));
       if (fresh.some(row => !row || !row.parentAdUnit || !row.accountEnabled || !['ARCHIVED', 'INACTIVE'].includes(row.status))) {
-        await searchUnits(lastQuery || { accountId: null, name: '', domain: '', status: '' });
+        await searchUnits(lastQuery || {});
         return message.warning('GAM 状态已变化，请核对更新后的广告单元并重新选择。');
       }
       const { updated, failed } = await updateUnitRows(fresh, 'activate');
@@ -488,13 +504,17 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   return <Space direction="vertical" size={16} style={{ width: '100%' }}>
     <div className="page-heading"><div><Title level={2}>广告单元</Title><Text type="secondary">各 GAM 账号的系统根单元（例如 Default）不列入；直接挂在根单元下的广告位显示为“顶级”</Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={openCreator}>新建广告单元</Button></div>
     <Card className="gam-inventory-toolbar">
-      <Space wrap>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <Input aria-label="搜索广告单元" placeholder="搜索名称、代码或域名" prefix={<SearchOutlined/>}
+          style={{ width: 'min(320px, 100%)' }} allowClear value={unitKeyword}
+          onChange={event => updateUnitKeyword(event.target.value)}/>
         <Button icon={<FilterOutlined/>} onClick={openFilter}>筛选</Button>
+        <Space size={6}><Switch size="small" disabled={listBusy} checked={Boolean(lastQuery?.includeHistorical)}
+          onChange={includeHistorical=>searchUnits({...lastQuery,includeHistorical})}/>包含旧账号库存</Space>
         {lastQuery?.accountId && <Tag>{listAccounts.find(item => item.id === lastQuery.accountId)?.name || 'GAM 账号'}</Tag>}
         {lastQuery?.domain && <Tag>{lastQuery.domain}</Tag>}
-        {lastQuery?.name && <Tag>{lastQuery.name}</Tag>}
         {lastQuery?.status && <Tag>{lastQuery.status === 'ACTIVE' ? '激活' : lastQuery.status === 'INACTIVE' ? '停用' : '已归档'}</Tag>}
-      </Space>
+      </div>
       <div className="gam-inventory-batch">
       <div className="inventory-row-actions">
       <Text type="secondary"><span>已选</span> {selectedUnits.length}</Text>
@@ -520,7 +540,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
           value={filterAccountId ?? 'all'} onChange={value => setFilterAccountId(value === 'all' ? null : value)} options={listAccountOptions}/></label>
         <label>域名<Input style={{ marginTop: 6 }} placeholder="完整主域名或子域名" value={filterDomain} allowClear
           onChange={event => setFilterDomain(event.target.value)} onPressEnter={applyFilters}/></label>
-        <label>广告单元<Input style={{ marginTop: 6 }} placeholder="名称或代码" value={filterName} allowClear
+        <label>广告单元<Input style={{ marginTop: 6 }} placeholder="搜索名称、代码或域名" value={filterName} allowClear
           onChange={event => setFilterName(event.target.value)} onPressEnter={applyFilters}/></label>
         <label>状态<Select aria-label="状态" style={{ width: '100%', marginTop: 6 }} value={filterStatus}
           onChange={setFilterStatus} options={[{ value: '', label: '全部状态' }, { value: 'ACTIVE', label: '激活' },
@@ -535,7 +555,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         rowSelection={{ selectedRowKeys: selectedUnits, onChange: setSelectedUnits,
           getCheckboxProps: row => ({ disabled: !row.parentAdUnit || !row.accountEnabled ||
             !['ACTIVE', 'INACTIVE', 'ARCHIVED'].includes(row.status) }) }}
-        pagination={{ pageSize: 20, hideOnSinglePage:true }} locale={{ emptyText: <Empty description={queried ? '没有匹配的广告单元' : '正在读取 GAM 广告单元'}/> }}/>
+        pagination={{ current: listPage, pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, onChange: setListPage }} locale={{ emptyText: <Empty description={queried ? '没有匹配的广告单元' : '正在读取 GAM 广告单元'}/> }}/>
     </Card>
     {results.length > 0 && <Alert type={results.some(row => row.status === 'failed') ? 'warning' : 'success'} showIcon
       message={'本次同步：成功 ' + results.filter(row => row.status === 'created').length + ' 个，失败 ' + results.filter(row => row.status === 'failed').length + ' 个'}
@@ -588,7 +608,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     <Modal title="新建广告单元" open={open} width={680} onCancel={() => { if (!publishing) setOpen(false); }}
       maskClosable={!publishing} closable={!publishing} onOk={publish} okText="创建广告单元" cancelText="取消"
       confirmLoading={publishing} cancelButtonProps={{ disabled: publishing }}
-      okButtonProps={{ disabled: inventoryBusy || domainsBusy || Boolean(previewError) || !previewItems.length }}>
+      okButtonProps={{ disabled: blockCreation || Boolean(previewError) || !previewItems.length }}>
       <Space direction="vertical" size={14} style={{ width: '100%' }}>
         <Row gutter={[16, 12]}>
           <Col xs={24} sm={10}><label>GAM 账号<Select aria-label="创建账号" showSearch optionFilterProp="label"
@@ -597,7 +617,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
           <Col xs={24} sm={14}><label>主域名<Space.Compact block style={{ marginTop: 6 }}>
             <Select aria-label="主域名" showSearch allowClear optionFilterProp="label" placeholder="选择主域名"
               style={{ width: '100%' }} value={mainDomain || undefined} options={mainDomainOptions}
-              loading={inventoryBusy} disabled={!accountId || publishing || inventoryBusy}
+              loading={inventoryBusy && !sites.length} disabled={!accountId || publishing || !sites.length}
               onChange={value => { setMainDomain(value || ''); setSelectedDomains([]); setDomainSearch(''); }}/>
             <Button icon={<ReloadOutlined/>} title="刷新网站目录" aria-label="刷新网站目录"
               loading={inventoryBusy || domainsBusy} disabled={!accountId || publishing}
@@ -608,7 +628,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
             style={{ width: '100%', marginTop: 6 }} maxTagCount="responsive"
             placeholder={mainDomain ? '选择子域名，留空时使用 ' + mainDomain : '搜索主域名或子域名'} value={selectedDomains}
             searchValue={domainSearch} onSearch={setDomainSearch} onChange={value => { setSelectedDomains(value); setDomainSearch(''); }}
-            loading={inventoryBusy || domainsBusy} disabled={!accountId || publishing || inventoryBusy || domainsBusy}
+            loading={(inventoryBusy || domainsBusy) && !websiteOptions.length} disabled={!accountId || publishing || !sites.length}
             options={websiteOptions}/></label></Col>
         </Row>
         {inventoryError && <Alert type="error" showIcon message={'GAM 目录加载失败：' + inventoryError}

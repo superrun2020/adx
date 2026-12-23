@@ -35,6 +35,9 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := a.db.Exec("INSERT INTO users(email,name,password_hash,role,channel_id,status) VALUES('pub@example.test','Publisher','fixture','channel',8,'active')"); err != nil {
+		t.Fatal(err)
+	}
 	admin := user{Role: "admin", Email: "billing@example.test"}
 	channel := user{Role: "channel", ChannelID: sql.NullInt64{Int64: 8, Valid: true}}
 	in := billInput{Month: "2026-10", GAMAccountID: 1, SettlementAccount: "Test", Currency: "USD", SettlementDate: "2026-11-20", FXRate: "1", Gross: "100", Upstream: "85", Links: []billLinkInput{{"one.example.com", 7, "70", "60"}, {"two.example.com", 8, "90", "40"}}}
@@ -57,21 +60,26 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	}
 	call("POST", admin, 200)
 	call("POST", admin, 409)
-	checkLine := func(body, list, rateKey, usdKey string, fields int) {
-		t.Helper()
-		var result map[string]json.RawMessage
-		var rows []map[string]any
-		if json.Unmarshal([]byte(body), &result) != nil || json.Unmarshal(result[list], &rows) != nil || len(rows) != 1 {
-			t.Fatal(body)
-		}
-		row := rows[0]
-		if len(row) != fields || row["domain"] != "two.example.com" || row["currency"] != "USD" || row[rateKey] != "1" || row["payout"] != "30.6" || row[usdKey] != "30.6" {
-			t.Fatal(body)
-		}
+	in.Revision = 1
+	in.Links[1].Gross = "39.99"
+	call("PUT", admin, 400)
+	in.Links[1].Gross = "40"
+	in.Links[1].SharePercent = "75"
+	call("PUT", admin, 200)
+	call("PUT", admin, 409)
+	if _, err := a.db.Exec("INSERT INTO adx_payment_statements VALUES('123456','2026-10','USD',110,2,10)"); err != nil {
+		t.Fatal(err)
+	}
+	dispatch := httptest.NewRequest(http.MethodPost, "/api/admin/billing/channels/8/dispatch?month=2026-10", nil)
+	dispatch.SetPathValue("id", "8")
+	dispatch = dispatch.WithContext(context.WithValue(dispatch.Context(), userKey{}, admin))
+	dispatched := httptest.NewRecorder()
+	a.dispatchChannelBill(dispatched, dispatch)
+	if dispatched.Code != http.StatusOK {
+		t.Fatal(dispatched.Body.String())
 	}
 	channelBody := call("GET", channel, 200)
-	checkLine(channelBody, "items", "fxRate", "payoutUsd", 6)
-	if !strings.Contains(channelBody, `"byCurrency":{"USD":"30.6"}`) {
+	if !strings.Contains(channelBody, `"amount":{"currency":"USD","value":"25.5"}`) || strings.Contains(channelBody, "two.example.com") {
 		t.Fatal(channelBody)
 	}
 	public := func(query, key string, status int) string {
@@ -87,8 +95,7 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 		return w.Body.String()
 	}
 	publicBody := public("month=2026-10", "bill-key", 200)
-	checkLine(publicBody, "data", "fx_rate", "payout_usd", 5)
-	if !strings.Contains(publicBody, `"by_currency":{"USD":"30.6"}`) {
+	if !strings.Contains(publicBody, `"data":[{"currency":"USD","value":"25.5","amountUsd":"25.5","status":"pending_invoice"}]`) {
 		t.Fatal(publicBody)
 	}
 	if body := public("month=2026-09", "bill-key", 200); !strings.Contains(body, `"data":[]`) {
@@ -97,20 +104,7 @@ func TestMonthlyBillingOwnershipAndRevision(t *testing.T) {
 	public("month=2026-10&channel_id=7", "bill-key", 403)
 	public("month=2026-10", "missing", 401)
 	public("month=2026-99", "bill-key", 400)
-	if body := call("GET", admin, 200); !strings.Contains(body, `"retainedUsd":"18.7"`) || !strings.Contains(body, `"settlementDate":"2026-11-20"`) {
-		t.Fatal(body)
-	}
-	in.Revision = 1
-	in.Links[1].Gross = "39.99"
-	call("PUT", admin, 400)
-	in.Links[1].Gross = "40"
-	in.Links[1].SharePercent = "75"
-	call("PUT", admin, 200)
-	call("PUT", admin, 409)
-	if body := call("GET", channel, 200); !strings.Contains(body, `"payout":"25.5"`) {
-		t.Fatal(body)
-	}
-	if body := public("month=2026-10", "bill-key", 200); !strings.Contains(body, `"payout_usd":"25.5"`) {
+	if body := call("GET", admin, 200); !strings.Contains(body, `"retainedUsd":"23.8"`) || !strings.Contains(body, `"settlementDate":"2026-11-20"`) {
 		t.Fatal(body)
 	}
 }

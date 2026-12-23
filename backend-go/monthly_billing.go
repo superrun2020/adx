@@ -178,26 +178,22 @@ type monthlyBillOwner struct {
 	channelID    int64
 }
 
-// Apply the same domain, owner and effective share lookups as the live channel report.
-func monthlyBillAllocations(ctx context.Context, tx *sql.Tx, facts []monthlyRevenueFact, network, account string, defaults map[string]int64) (monthlyBillAmounts, map[monthlyBillOwner]monthlyBillAmounts, error) {
+func monthlyBillAllocations(ctx context.Context, tx *sql.Tx, facts []monthlyRevenueFact, account string, owners billingOwners) (monthlyBillAmounts, map[monthlyBillOwner]monthlyBillAmounts, error) {
 	var total monthlyBillAmounts
 	lines := make(map[monthlyBillOwner]monthlyBillAmounts)
 	textParam := dbSQL("CAST(? AS TEXT)", "CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_bin")
 	row := "SELECT ?," + textParam + "," + textParam + "," + textParam + ",?"
-	ownerSQL := channelDomainOwnerAtSQL("mapped.domain", "mapped.report_date", "config.network")
-	querySuffix := "), config AS (SELECT " + textParam + " account," + textParam + " network), " +
-		"mapped AS (SELECT i.idx,i.report_date,i.ad_unit,i.fallback," + mappedDomainSQL("i") + " domain FROM input i), " +
-		"scoped AS (SELECT mapped.*,config.account,COALESCE(" + ownerSQL + ",mapped.fallback) channel_id FROM mapped CROSS JOIN config) " +
-		"SELECT rf.idx,rf.domain,COALESCE(c.id,0),COALESCE(c.name,'')," + upstreamShareSQL("rf") + "," + channelRuleShareAtSQL("rf", "rf.channel_id") +
+	querySuffix := "), scoped AS (SELECT input.*," + textParam + " account FROM input) " +
+		"SELECT rf.idx,rf.domain,COALESCE(c.id,0),COALESCE(c.name,'')," + upstreamShareSQL("rf") + "," + channelRuleShareForDomainSQL("rf", "rf.channel_id", "rf.domain") +
 		" FROM scoped rf LEFT JOIN channels c ON c.id=rf.channel_id AND c.internal_only=0 AND c.status<>'deleted'"
 	for start := 0; start < len(facts); start += 150 {
 		batch := facts[start:min(start+150, len(facts))]
 		args := make([]any, 0, len(batch)*5+2)
 		for idx, fact := range batch {
-			args = append(args, idx, fact.date, fact.domain, fact.unit, defaults[fact.date])
+			args = append(args, idx, fact.date, fact.domain, fact.unit, owners.ownerAt(fact.domain, fact.date))
 		}
-		args = append(args, account, network)
-		query := "WITH input(idx,report_date,domain,ad_unit,fallback) AS (" + row + strings.Repeat(" UNION ALL "+row, len(batch)-1) + querySuffix
+		args = append(args, account)
+		query := "WITH input(idx,report_date,domain,ad_unit,channel_id) AS (" + row + strings.Repeat(" UNION ALL "+row, len(batch)-1) + querySuffix
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return total, nil, err
@@ -265,7 +261,7 @@ func populateMonthlyBill(bill *monthlyBill, totals monthlyBillAmounts, lines map
 func (a *app) generateMonthlyBill(ctx context.Context, account map[string]any, month, end time.Time, quote monthlyFXQuote) error {
 	start, through := month.Format(time.DateOnly), end.Format(time.DateOnly)
 	network, accountID := importString(account["network_code"]), intMap(account, "id")
-	fallback, accountKey, err := a.gamMapping(account)
+	_, accountKey, err := a.gamMapping(account)
 	if err != nil {
 		return err
 	}
@@ -284,25 +280,23 @@ func (a *app) generateMonthlyBill(ctx context.Context, account map[string]any, m
 	if !dateRangeMatches(result.dateRanges[0], start, through) {
 		return errors.New("monthly_billing_report_range_mismatch")
 	}
+	if len(result.rows) == 0 {
+		return nil
+	}
 	facts, err := monthlyRevenueFacts(result.rows, start, through, intMap(account, "rest_money_divisor"))
 	if err != nil {
 		return err
-	}
-	assignments, err := a.gamChannelAssignments(accountID, fallback, through)
-	if err != nil {
-		return err
-	}
-	defaults := make(map[string]int64)
-	for day := month; !day.After(end); day = day.AddDate(0, 0, 1) {
-		date := day.Format(time.DateOnly)
-		defaults[date] = channelForGamDate(assignments, date)
 	}
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	totals, lines, err := monthlyBillAllocations(ctx, tx, facts, network, accountKey, defaults)
+	owners, err := readBillingOwners(ctx, tx, network)
+	if err != nil {
+		return err
+	}
+	totals, lines, err := monthlyBillAllocations(ctx, tx, facts, accountKey, owners)
 	if err != nil {
 		return err
 	}
@@ -319,6 +313,13 @@ func (a *app) generateMonthlyBill(ctx context.Context, account map[string]any, m
 		return err
 	}
 	if err = insertMonthlyBillLinks(ctx, tx, id, bill.Links); err != nil {
+		return err
+	}
+	payload, err := encodeBillSnapshot(facts)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO adx_bill_source_snapshots(bill_id,account_key,owner_stamp,facts) VALUES(?,?,?,?)", id, accountKey, billOwnerStamp(owners), payload); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

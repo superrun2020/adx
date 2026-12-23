@@ -203,7 +203,7 @@ func (a *app) gamAdUnitCreations(w http.ResponseWriter, r *http.Request) {
 	a.sendItems(w, "SELECT "+gamCreationColumns+" FROM gam_ad_unit_creations ORDER BY id DESC LIMIT 1000")
 }
 func (a *app) gamAdUnitDomainMap(w http.ResponseWriter, r *http.Request) {
-	a.sendItems(w, "SELECT network_code networkCode,site_url siteUrl,domain,provider_id providerId,status FROM gam_ad_unit_creations WHERE status='created' AND provider_id IS NOT NULL AND provider_id<>'' ORDER BY id DESC")
+	a.sendItems(w, "SELECT network_code networkCode,site_url siteUrl,domain,provider_id providerId,status FROM gam_ad_unit_creations g WHERE status='created' AND provider_id IS NOT NULL AND provider_id<>'' AND "+currentLinkSQL("g.network_code", "g.domain")+" ORDER BY id DESC")
 }
 func (a *app) saveGamCreated(row, remote map[string]any, actor, ip string) (map[string]any, error) {
 	network := importString(row["network_code"])
@@ -217,8 +217,23 @@ func (a *app) saveGamCreated(row, remote map[string]any, actor, ip string) (map[
 		return nil, errors.New("created_ad_unit_mismatch")
 	}
 	id := intMap(row, "id")
-	_, err := a.db.Exec("UPDATE gam_ad_unit_creations SET status='created',provider_id=?,publish_error='',published_at=CURRENT_TIMESTAMP WHERE id=?", remote["name"], id)
+	tx, err := a.db.Begin()
 	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec("UPDATE gam_ad_unit_creations SET status='created',provider_id=?,publish_error='',published_at=CURRENT_TIMESTAMP WHERE id=?", remote["name"], id)
+	if err != nil {
+		return nil, err
+	}
+	domain := importString(row["domain"])
+	if domain != "" && domain != normalizedDomain(importString(row["site_url"])) {
+		_, err = tx.Exec("INSERT INTO link_metadata(network_code,domain,is_manual,channel_assigned,updated_by) VALUES(?,?,1,1,?)"+onConflictUpdate("network_code,domain", "is_manual=1"), network, domain, actor)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	a.audit(actor, "gam.ad_unit_create", "gam_ad_unit_creation", id, marshalText(map[string]any{"networkCode": network, "siteName": row["site_name"], "parentAdUnit": row["parent_ad_unit"], "remoteName": remote["name"]}), ip)
@@ -364,6 +379,13 @@ func (a *app) createGamDirect(r *http.Request, input map[string]any, actor, ip, 
 	domain, err := gamSelectedSiteDomain(importString(site["url"]), fieldString(input, "domain"))
 	if err != nil {
 		return nil, err
+	}
+	hidden, err := a.observedElsewhere(r.Context(), network)
+	if err != nil {
+		return nil, err
+	}
+	if hidden[domain] {
+		return nil, errors.New("invalid_gam_site_domain")
 	}
 	code, releaseCode, err := a.reserveGamCreationCode(r, network, token, code)
 	if err != nil {

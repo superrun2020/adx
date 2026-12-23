@@ -5,7 +5,7 @@ import NumericSortableTable from './NumericSortableTable.jsx';
 import { sessionFetch } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
-const money = value => '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
+const money = value => value == null ? '—' : '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
 
 async function api(path, options = {}) {
   const response = await sessionFetch(path, { credentials:'include', ...options,
@@ -74,6 +74,7 @@ export default function BotReport() {
         {preview?.rows > 0 ? <Row gutter={[16,16]}>
           <Col span={12}><Statistic title="流水（USD）" value={money(preview.revenue)}/></Col>
           <Col span={12}><Statistic title="上游应结算（USD）" value={preview.upstreamSettlement == null ? '—' : money(preview.upstreamSettlement)}/></Col>
+          <Col span={12}><Statistic title="上游结算比例（加权）" value={Number(preview.upstreamSharePercent || 0).toFixed(2)} suffix="%"/></Col>
           <Col span={12}><Statistic title="平台留存（USD）" value={money(preview.profit)}/></Col>
           <Col span={12}><Statistic title="渠道结算（USD）" value={preview.channelRevenue == null ? '—' : money(preview.channelRevenue)}/></Col>
         </Row>
@@ -84,16 +85,18 @@ export default function BotReport() {
     </Row>
         <Card title="各 GAM 账号当地日期">
           <NumericSortableTable size="small" rowKey={row => row.networkCode + ':' + row.channelName + ':' + row.date} style={{marginTop:8}}
-            dataSource={preview?.accounts || []} numericKeys={['rows','revenue','upstreamSettlement','profit','channelRevenue']}
+            dataSource={preview?.accounts || []} numericKeys={['rows','revenue','upstreamSharePercent','upstreamSettlement','profit','channelRevenue']}
             columns={[
               {title:'账号 / 渠道',width:250,render:(_,row)=><div className="table-identity"><strong>{row.name}</strong><span>{row.channelName}</span></div>},
               {title:'统计日期',width:160,render:(_,row)=><div className="table-identity"><span>{row.date}</span><span>{row.timeZone}</span></div>},
+              {title:'同步状态',width:200,render:(_,row)=><Text type={row.syncHealth?.status==='failed'?'danger':'secondary'}>{row.syncHealth?.message || '—'}</Text>},
               {title:'明细',dataIndex:'rows',width:90,align:'right'},
               {title:'流水',dataIndex:'revenue',align:'right',render:money},
+              {title:'上游比例',dataIndex:'upstreamSharePercent',align:'right',render:value => value == null ? '—' : `${Number(value).toFixed(2)}%`},
               {title:'上游应结算',dataIndex:'upstreamSettlement',align:'right',render:value => value == null ? '—' : money(value)},
               {title:'渠道结算',dataIndex:'channelRevenue',align:'right',render:value => value == null ? '—' : money(value)},
               {title:'利润',dataIndex:'profit',align:'right',render:money}]}
-            scroll={{x:900}} pagination={false}/>
+            scroll={{x:980}} pagination={false}/>
         </Card>
     <Card title="最近一次自动汇报"><Space wrap>
       <Tag color={last?.status === 'sent' ? 'green' : last?.status === 'failed' ? 'red' : 'default'}>

@@ -37,7 +37,7 @@ function AccountDomains({ user }) {
   };
   useEffect(() => { void load(); }, []);
   return <Space direction="vertical" size={16} className="page-stack">
-    <div className="page-heading"><div><Title level={2}>我的链接</Title><Text type="secondary">仅显示后台已分配到本渠道的网站与对应账号 TXT</Text></div><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></div>
+    <div className="page-heading"><Title level={2}>我的链接</Title><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></div>
     <Card className="publisher-site-list" title={<Space><LinkOutlined/>已分配网站<Tag>{items.length}</Tag></Space>}
       extra={<Input.Search allowClear placeholder="搜索网站或账号" value={search} onChange={e=>setSearch(e.target.value)}/>}>
       <Table size="middle" loading={loading && !items.length} rowKey={row=>row.networkCode+':'+row.domain}
@@ -47,7 +47,6 @@ function AccountDomains({ user }) {
         columns={[
           {title:'网站域名',dataIndex:'domain',render:value=><Text strong copyable>{value}</Text>},
           {title:'GAM 账号',render:(_,row)=><Space direction="vertical" size={0}><Text>{row.accountName||'—'}</Text><Text type="secondary">{row.networkCode}</Text></Space>},
-          {title:'网站广告授权 TXT',dataIndex:'adxTxt',render:value=>value?<Text className="publisher-txt" copyable={{text:value}}>{value}</Text>:<Text type="secondary">待录入</Text>},
           {title:'分配时间',dataIndex:'assignedAt'}
         ]}/>
     </Card>

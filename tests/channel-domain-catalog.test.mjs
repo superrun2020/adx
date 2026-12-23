@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { channelGAMDomains, matchingDomainAssignment, resolveChannelAssignment } from '../src/channel-domain-catalog.mjs';
+import { channelCatalogRows, groupCatalogRows, channelGAMDomains, matchingDomainAssignment, resolveChannelAssignment } from '../src/channel-domain-catalog.mjs';
+
+test('channel directory includes assigned subdomains without traffic and excludes root domains and account defaults', () => {
+  const accounts=[account,{...account,id:2,networkCode:'999'}];
+  const names=['root.test','live.root.test','idle.root.test','unassigned.root.test','shop.co.uk'];
+  const sites={1:names.map(site),2:[site('live.root.test')]};
+  const meta=names.filter(domain=>domain!=='unassigned.root.test').map(domain=>({domain,networkCode:'123456',channelAssigned:1,channelId:9}));
+  const rows=channelCatalogRows(accounts,sites,{1:['live.root.test','unassigned.root.test'],2:['live.root.test']},meta,[]);
+  const groups=groupCatalogRows(rows,true);
+  assert.deepEqual(groups.get(9).map(r=>r.key),['1:idle.root.test','1:live.root.test']);
+  assert.equal(groups.size,1);
+});
 
 test('account-bound channels own every site despite older per-domain assignments', () => {
   const assigned = resolveChannelAssignment({ channelId: 2, channelLocked: 1 },
@@ -30,14 +41,22 @@ test('channels-only administrator can read domain sources but cannot modify link
   assert.equal(allowedAdminRequest(user, '/api/admin/gam-accounts', 'POST'), false);
 });
 
-test('channel domains come only from the correct GAM Network and report children', () => {
+test('channel catalog includes registered, manual and verified report domains under the account', () => {
   const grouped = channelGAMDomains([account], { 1: [site('example.com')] },
     { 1: ['news.example.com', 'other.net'] },
     [{ networkCode: '123456', domain: 'manual.example.com', channelId: 7, isManual: 1 }], []);
   assert.deepEqual(grouped.get(7).map(row => [row.domain, row.source]), [
-    ['example.com', 'GAM Sites'], ['news.example.com', 'GAM 报表']
+    ['manual.example.com', '本地新增'], ['news.example.com', 'GAM 报表'], ['other.net', 'GAM 报表']
   ]);
-  assert.equal(grouped.get(7)[0].assignmentSource, '账号同步映射');
+  assert.equal(grouped.get(7)[0].assignmentSource, '链接管理');
+});
+
+test('a pending registered domain stays unassigned despite traffic, account and root rules', () => {
+  const grouped=channelGAMDomains([account],{1:[site('example.com')]},{1:['child.example.com']},
+    [{domain:'child.example.com',networkCode:'123456',channelId:null,channelAssigned:1}],
+    [],[{rootDomain:'example.com',effectiveFrom:'2020-01-01',channelId:9}]);
+  assert.deepEqual(grouped.get(9).map(row=>row.domain),['example.com']);
+  assert.equal(grouped.get(7),undefined);
 });
 
 test('explicit link and domain assignments override account channel', () => {
@@ -49,6 +68,15 @@ test('explicit link and domain assignments override account channel', () => {
   assert.equal(grouped.get(7), undefined);
   assert.equal(grouped.get(9)[0].assignmentSource, '链接管理');
   assert.equal(grouped.get(10)[0].assignmentSource, '域名归属');
+});
+
+test('an explicitly assigned local subsite appears under its channel and network', () => {
+  const other = { ...account, id: 2, networkCode: '999999' };
+  const grouped = channelGAMDomains([account, other], { 1: [site('example.com')] }, {}, [
+    { networkCode: '123456', domain: 'new.example.com', channelId: 9, channelAssigned: 1, isManual: 1 }
+  ], []);
+  assert.deepEqual(grouped.get(9).map(row => [row.domain, row.networkCode, row.source]),
+    [['new.example.com', '123456', '本地新增']]);
 });
 
 test('link channel resolution matches channel management when metadata has no channel', () => {
@@ -74,10 +102,10 @@ test('link assignment is scoped by GAM Network before domain fallback', () => {
   assert.equal(grouped.get(10)[0].networkCode, '999999');
 });
 
-test('report-only domains without a GAM parent and disconnected accounts are omitted', () => {
+test('active accounts include report-only domains and disconnected accounts are omitted', () => {
   const grouped = channelGAMDomains([{ ...account, status: 'untested' }],
     { 1: [site('example.com')] }, { 1: ['news.example.com'] }, [], []);
   assert.equal(grouped.size, 0);
   const orphan = channelGAMDomains([account], { 1: [] }, { 1: ['news.example.com'] }, [], []);
-  assert.equal(orphan.size, 0);
+  assert.deepEqual(orphan.get(7).map(row => row.domain), ['news.example.com']);
 });

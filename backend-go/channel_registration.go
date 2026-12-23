@@ -289,7 +289,7 @@ func (a *app) channelRegistrations(w http.ResponseWriter, r *http.Request) {
 			item["domains"] = []any{}
 			continue
 		}
-		domains, queryErr := queryMaps(a.db, "SELECT d.id,d.domain,d.adx_txt adxTxt,d.status,d.gam_account_id gamAccountId,COALESCE(s.name,'') accountName,COALESCE(lm.channel_id,cd.channel_id) currentChannelId,COALESCE(c.name,'') currentChannelName FROM channel_registration_domains d LEFT JOIN soap_accounts s ON s.id=d.gam_account_id LEFT JOIN link_metadata lm ON lower(lm.domain)=lower(d.domain) LEFT JOIN channel_domains cd ON lower(cd.domain)=lower(d.domain) LEFT JOIN channels c ON c.id=COALESCE(lm.channel_id,cd.channel_id) WHERE d.registration_id=? ORDER BY d.domain", item["id"])
+		domains, queryErr := queryMaps(a.db, "SELECT d.id,d.domain,d.adx_txt adxTxt,d.status,d.gam_account_id gamAccountId,COALESCE(s.name,'') accountName,COALESCE(lm.channel_id,cd.channel_id) currentChannelId,COALESCE(c.name,'') currentChannelName FROM channel_registration_domains d LEFT JOIN soap_accounts s ON s.id=d.gam_account_id LEFT JOIN link_metadata lm ON lm.network_code=s.network_code AND lower(lm.domain)=lower(d.domain) LEFT JOIN channel_domains cd ON (cd.gam_account_id=d.gam_account_id OR cd.gam_account_id IS NULL) AND lower(cd.domain)=lower(d.domain) LEFT JOIN channels c ON c.id=COALESCE(lm.channel_id,cd.channel_id) WHERE d.registration_id=? ORDER BY d.domain", item["id"])
 		if queryErr != nil {
 			writeError(w, 500, "channel_registration_domains_unavailable")
 			return

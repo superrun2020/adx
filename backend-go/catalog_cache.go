@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,7 +33,7 @@ func (a *app) cachedCatalog(next func(http.ResponseWriter, *http.Request) error)
 		q := r.URL.Query()
 		force := q.Get("refresh") == "1"
 		q.Del("refresh")
-		key := r.URL.Path + "?" + q.Encode() + ":" + sha256Hex(importString(account["credential_ciphertext"])+":"+importString(account["updated_at"])+":"+importString(account["network_code"]))
+		key := catalogKey(account, r.URL.Path, q)
 		cache := &a.catalogCache
 		for {
 			cache.mu.Lock()
@@ -77,7 +81,7 @@ func (a *app) cachedCatalog(next func(http.ResponseWriter, *http.Request) error)
 			if err == nil && recorder.Code == http.StatusOK && recorder.Body.Len() <= 2<<20 {
 				entry.body = append([]byte(nil), recorder.Body.Bytes()...)
 				entry.saved = time.Now()
-			} else {
+			} else if cache.entries[key] == entry {
 				delete(cache.entries, key)
 			}
 			close(entry.ready)
@@ -91,6 +95,51 @@ func (a *app) cachedCatalog(next func(http.ResponseWriter, *http.Request) error)
 			w.WriteHeader(recorder.Code)
 			_, err = w.Write(recorder.Body.Bytes())
 			return err
+		}
+	}
+}
+
+func catalogKey(account map[string]any, path string, q url.Values) string {
+	return path + "?" + q.Encode() + ":" + sha256Hex(importString(account["credential_ciphertext"])+":"+importString(account["updated_at"])+":"+importString(account["network_code"]))
+}
+
+// The scheduled scan already fetched these pages. Reuse them only for this
+// network and credential, without replacing a newer interactive refresh.
+func (a *app) warmSitesPage(account map[string]any, token string, page map[string]any, since time.Time) {
+	body, err := json.Marshal(page)
+	if err != nil || len(body) > 2<<20 {
+		return
+	}
+	path := fmt.Sprintf("/api/admin/gam-accounts/%d/sites", intMap(account, "id"))
+	q := url.Values{}
+	if token != "" {
+		q.Set("pageToken", token)
+	}
+	key := catalogKey(account, path, q)
+	c := &a.catalogCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]*catalogCacheEntry)
+	}
+	if old := c.entries[key]; old != nil {
+		if old.ready != nil || old.saved.After(since) {
+			return
+		}
+	} else if len(c.entries) >= 128 {
+		return
+	}
+	c.entries[key] = &catalogCacheEntry{body: body, saved: time.Now()}
+}
+
+func (a *app) invalidateSites(id int64) {
+	prefix := fmt.Sprintf("/api/admin/gam-accounts/%d/sites?", id)
+	c := &a.catalogCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.entries {
+		if strings.HasPrefix(key, prefix) {
+			delete(c.entries, key)
 		}
 	}
 }

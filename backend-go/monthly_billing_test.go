@@ -25,7 +25,7 @@ func TestMonthlyBillingUsesDateEffectiveRulesAndSeparatesSiteOwners(t *testing.T
 		}
 	}
 	facts := []monthlyRevenueFact{
-		{date: "2026-10-01", domain: "news.example.test", revenue: decimal.NewFromInt(100)},
+		{date: "2026-10-01", domain: "first.example.test", revenue: decimal.NewFromInt(100)},
 		{date: "2026-10-02", domain: "news.example.test", revenue: decimal.NewFromInt(100)},
 		{date: "2026-10-02", domain: "", revenue: decimal.NewFromInt(5)},
 	}
@@ -35,7 +35,8 @@ func TestMonthlyBillingUsesDateEffectiveRulesAndSeparatesSiteOwners(t *testing.T
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	total, lines, err := monthlyBillAllocations(ctx, tx, facts, "123456", "gam", map[string]int64{"2026-10-01": 3, "2026-10-02": 3})
+	owners := billingOwners{account: 1, locked: true, explicit: map[string]int64{"news.example.test": 2}}
+	total, lines, err := monthlyBillAllocations(ctx, tx, facts, "gam", owners)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +60,47 @@ func TestMonthlyBillingUsesDateEffectiveRulesAndSeparatesSiteOwners(t *testing.T
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := a.channelBillPayouts(ctx, 2, "2026-10")
-	if err != nil || len(rows) != 1 || rows[0].PayoutUSD.String() != "48" || rows[0].FXDate != "2026-10-30" {
-		t.Fatalf("publisher bill: %+v %v", rows, err)
+	var payout, fxDate string
+	err = a.db.QueryRowContext(ctx, "SELECT l.payout_usd,b.fx_date FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id WHERE l.channel_id=2").Scan(&payout, &fxDate)
+	if err != nil || payout != "48" || fxDate != "2026-10-30" {
+		t.Fatalf("stored payout=%s fx date=%s error=%v", payout, fxDate, err)
 	}
+}
+
+func TestPendingDomainTransferKeepsIssuedBill(t *testing.T) {
+	a := testApp(t)
+	run := func(q string, args ...any) {
+		t.Helper()
+		if _, err := a.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("INSERT INTO channels(id,name,email) VALUES(1,'A','a@test'),(2,'B','b@test')")
+	run("INSERT INTO soap_accounts(name,network_code,credential_ciphertext,created_by,status,rest_channel_id,channel_locked_to_account) VALUES('test','123456','fixture','test','active',1,1)")
+	run("INSERT INTO adx_monthly_bills(id,bill_month,gam_account_id,network_code,gam_account_name,settlement_account,currency,settlement_date,fx_rate,gross,upstream,upstream_percent,updated_by) VALUES(1,'2026-11',1,'123456','test','test','USD','2026-11-30','1','100','100','100','gam-monthly-billing')")
+	facts := []monthlyRevenueFact{{date: "2026-11-01", domain: "news.example.org", revenue: decimal.NewFromInt(100)}}
+	raw, err := encodeBillSnapshot(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("INSERT INTO adx_bill_source_snapshots VALUES(1,'test','',?)", raw)
+	check := func(want int) {
+		t.Helper()
+		if err := a.refreshBillMonth(context.Background(), "2026-11"); err != nil {
+			t.Fatal(err)
+		}
+		var id, count int
+		var amount string
+		if err := a.db.QueryRow("SELECT COUNT(*),MAX(channel_id),MAX(payout_usd) FROM adx_monthly_bill_links").Scan(&count, &id, &amount); err != nil || count != 1 || want != id || amount != "100" {
+			t.Fatalf("count=%d owner=%d amount=%s err=%v", count, id, amount, err)
+		}
+	}
+	check(1)
+	run("INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES('example.org',2,'2026-11-01','test')")
+	check(2)
+	run("INSERT INTO adx_channel_monthly_bills(channel_id,bill_month,status,payout_currency,payout_amount) VALUES(2,'2026-11','paid','USD','100')")
+	run("DELETE FROM gam_domain_channel_assignments WHERE root_domain='example.org'")
+	check(2)
 }
 
 func TestMonthlyFXSelectsLatestAvailableQuoteAtMonthEnd(t *testing.T) {

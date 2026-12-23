@@ -51,6 +51,46 @@ func TestRegressionEventsDateFilterIncludesOverlappingWindow(t *testing.T) {
 	check("2026-11-08", 0)
 }
 
+func TestAdminRegressionChannelFilter(t *testing.T) {
+	a := testApp(t)
+	for _, statement := range []string{
+		"INSERT INTO channels(id,name,email,share_percent) VALUES(111,'Alpha','alpha@example.test',75),(222,'Beta','beta@example.test',75)",
+		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by,rest_channel_id) VALUES(1,'GAM','123456','test','admin',222)",
+		"INSERT INTO gam_channel_assignments(soap_account_id,channel_id,effective_from,created_by) VALUES(1,111,'2026-11-01','admin'),(1,222,'2026-11-09','admin')",
+		"INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES('special.test',222,'2026-11-03','admin')",
+		"INSERT INTO link_metadata(network_code,domain,channel_id,channel_assigned,updated_by) VALUES('123456','exact.special.test',111,1,'admin')",
+		"INSERT INTO regression_runs(id,soap_account_id,cadence,period_start,period_end,baseline_start,baseline_end,status) VALUES(1,1,'week','2026-11-01','2026-11-07','2026-10-25','2026-10-31','success')",
+		`INSERT INTO regression_events(run_id,soap_account_id,cadence,period_start,period_end,domain,old_revenue,new_revenue,old_requests,new_requests,old_impressions,new_impressions,old_clicks,new_clicks,alert_status)
+		 VALUES(1,1,'week','2026-11-01','2026-11-07','base.test',100,80,100,80,100,80,10,8,'sent'),
+		       (1,1,'week','2026-11-01','2026-11-07','news.special.test',100,80,100,80,100,80,10,8,'sent'),
+		       (1,1,'week','2026-11-01','2026-11-07','exact.special.test',100,80,100,80,100,80,10,8,'sent')`,
+		`INSERT INTO coverage_alerts(soap_account_id,report_date,report_hour,domain,channel_id,baseline_requests,baseline_matched,current_requests,current_matched)
+		 VALUES(1,'2026-11-07',9,'base.test',222,100,80,100,35),(1,'2026-11-07',9,'other.test',111,100,80,100,35)`,
+	} {
+		if _, err := a.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	a.regressionEvents(w, httptest.NewRequest("GET", "/api/admin/regression/events?channelId=111&accountId=1&start=2026-11-04&end=2026-11-04&cadence=week&alertsOnly=1", nil))
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `"total":2`) || !strings.Contains(body, "base.test") ||
+		!strings.Contains(body, "exact.special.test") || strings.Contains(body, "news.special.test") {
+		t.Fatalf("filtered regression events: %d %s", w.Code, body)
+	}
+	w = httptest.NewRecorder()
+	a.coverageEvents(w, httptest.NewRequest("GET", "/api/admin/regression/coverage-events?channelId=222&accountId=1&domain=.test", nil))
+	body = w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "base.test") || strings.Contains(body, "other.test") {
+		t.Fatalf("filtered coverage events: %d %s", w.Code, body)
+	}
+	w = httptest.NewRecorder()
+	a.coverageEvents(w, httptest.NewRequest("GET", "/api/admin/regression/coverage-events?channelId=-1", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid channel filter: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestRegressionWindowsAndThresholds(t *testing.T) {
 	instant := time.Date(2026, 11, 4, 1, 30, 0, 0, time.UTC)
 	day, err := regressionWindowAt("America/Los_Angeles", instant, "day")
@@ -354,7 +394,7 @@ func TestRegressionSnapshotAndNotificationDedup(t *testing.T) {
 	}
 }
 
-func TestRegressionCoverageRequiresEveryDateFromGAM(t *testing.T) {
+func TestRegressionRequiresClosedDatesFromGAM(t *testing.T) {
 	t.Setenv("ADX_DB_PATH", filepath.Join(t.TempDir(), "adx.sqlite"))
 	a, err := newApp(t.TempDir())
 	if err != nil {
@@ -364,11 +404,12 @@ func TestRegressionCoverageRequiresEveryDateFromGAM(t *testing.T) {
 	defer a.reportCache.close()
 	for _, statement := range []string{
 		"INSERT INTO channels(name,email) VALUES('channel','channel@example.test')",
-		"INSERT INTO soap_accounts(name,network_code,credential_ciphertext,created_by,rest_report_name,rest_channel_id,rest_upstream_account_id,rest_money_divisor) VALUES('GAM','123456','test','admin','networks/123456/reports/1',1,1,1)",
+		"INSERT INTO soap_accounts(name,network_code,credential_ciphertext,created_by,rest_report_name,rest_channel_id,rest_upstream_account_id,rest_money_divisor,rest_network_timezone) VALUES('GAM','123456','test','admin','networks/123456/reports/1',1,1,1,'Asia/Singapore')",
 		"INSERT INTO upstream_accounts(account_key,name,soap_account_id) VALUES('upstream','upstream',1)",
 		"INSERT INTO revenue_facts(channel_id,report_date,domain,account,source_file) VALUES(1,'2026-11-02','example.com','upstream','gam-rest:123456:test')",
 		"INSERT INTO revenue_facts(channel_id,report_date,domain,account,source_file) VALUES(1,'2026-11-03','example.com','upstream','gam-rest:123456:test')",
 		"INSERT INTO revenue_facts(channel_id,report_date,domain,account,source_file) VALUES(1,'2026-11-04','example.com','upstream','manual-import')",
+		"INSERT INTO soap_sync_runs(soap_account_id,window_start,window_end,status,started_at) VALUES(1,'2026-11-02','2026-11-04','success','2026-11-03 15:59:59'),(1,'2026-11-02','2026-11-04','failed','2026-11-04 16:00:00'),(1,'2026-11-04','2026-11-04','success','2026-11-04 16:00:00')",
 	} {
 		if _, err = a.db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -378,17 +419,53 @@ func TestRegressionCoverageRequiresEveryDateFromGAM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	days, err := a.regressionCoveredDays(context.Background(), account, "2026-11-02", "2026-11-04")
-	if err != nil || days != 2 {
-		t.Fatalf("incomplete coverage days=%d error=%v", days, err)
+	missing, err := a.regressionMissingDays(context.Background(), account, "2026-11-02", "2026-11-04")
+	if err != nil || strings.Join(missing, ",") != "2026-11-03,2026-11-04" {
+		t.Fatalf("missing days=%v error=%v", missing, err)
 	}
 	_, err = a.db.Exec("UPDATE revenue_facts SET source_file='gam-rest:123456:test' WHERE report_date='2026-11-04'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	days, err = a.regressionCoveredDays(context.Background(), account, "2026-11-02", "2026-11-04")
-	if err != nil || days != 3 {
-		t.Fatalf("complete coverage days=%d error=%v", days, err)
+	_, err = a.db.Exec("INSERT INTO soap_sync_runs(soap_account_id,window_start,window_end,status,started_at) VALUES(1,'2026-11-03','2026-11-03','success','2026-11-03 16:00:00')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err = a.regressionMissingDays(context.Background(), account, "2026-11-02", "2026-11-04")
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("missing days=%v error=%v", missing, err)
+	}
+}
+
+func TestRegressionRetryCooldown(t *testing.T) {
+	t.Setenv("ADX_DB_PATH", filepath.Join(t.TempDir(), "adx.sqlite"))
+	a, err := newApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.db.Close()
+	defer a.reportCache.close()
+	if _, err = a.db.Exec("INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by) VALUES(1,'GAM','123456','test','admin')"); err != nil {
+		t.Fatal(err)
+	}
+	window := regressionWindow{Cadence: "week", Start: "2026-11-25", End: "2026-12-01", Interval: 7 * 24 * time.Hour}
+	for _, test := range []struct {
+		status, detail string
+		elapsed        time.Duration
+		due            bool
+	}{
+		{"failed", "rest_report_too_large", time.Minute, true},
+		{"failed", "GAM 单日补拉 2026-11-27: rest_report_too_large", time.Minute, false},
+		{"skipped", "missing date", 59 * time.Minute, false},
+		{"skipped", "missing date", 61 * time.Minute, true},
+		{"success", "", 12 * time.Hour, false},
+	} {
+		if _, err = a.db.Exec("INSERT INTO regression_runs(soap_account_id,cadence,period_start,period_end,status,detail,finished_at) VALUES(1,?,?,?,?,?,?)", window.Cadence, window.Start, window.End, test.status, test.detail, time.Now().UTC().Add(-test.elapsed).Format(time.DateTime)); err != nil {
+			t.Fatal(err)
+		}
+		if due := a.regressionDue(1, window); due != test.due {
+			t.Errorf("status=%s detail=%q elapsed=%v due=%t, want %t", test.status, test.detail, test.elapsed, due, test.due)
+		}
 	}
 }
 

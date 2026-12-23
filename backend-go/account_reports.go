@@ -9,17 +9,30 @@ import (
 )
 
 func (a *app) reportFilterOptions(w http.ResponseWriter, r *http.Request) {
-	accounts, err := queryMaps(a.db, "SELECT account_key accountKey,name,advertiser,soap_account_id gamAccountId FROM upstream_accounts ORDER BY name")
+	_, end := reportRange(r)
+	accounts, err := queryMaps(a.db, `SELECT u.account_key accountKey,u.name,u.advertiser,u.soap_account_id gamAccountId,s.network_code networkCode,
+        (SELECT r.finished_at FROM soap_sync_runs r WHERE r.soap_account_id=s.id AND r.status='success' AND r.window_start<=? AND r.window_end>=? ORDER BY r.id DESC LIMIT 1) syncedAt
+        FROM upstream_accounts u LEFT JOIN soap_accounts s ON s.id=u.soap_account_id ORDER BY u.name`, end, end)
 	if err != nil {
 		writeError(w, 500, "report_options_unavailable")
 		return
 	}
-	channels, err := queryMaps(a.db, "SELECT id,name FROM channels ORDER BY name")
+	channels, err := queryMaps(a.db, "SELECT id,name FROM channels WHERE status NOT IN ('deleted','sync_only') ORDER BY name")
 	if err != nil {
 		writeError(w, 500, "report_options_unavailable")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "accounts": accounts, "channels": channels})
+	// Registration precedes delivery. Keep pending links searchable without fabricating any facts.
+	links, err := queryMaps(a.db, `SELECT l.network_code networkCode,l.domain FROM (SELECT network_code,domain FROM link_metadata WHERE notes NOT LIKE '`+deletedLinkMarker+`%'
+        UNION SELECT network_code,domain FROM adx_gam_report_domains WHERE domain<>''
+        UNION SELECT network_code,domain FROM gam_ad_unit_creations WHERE status='created' AND domain<>''
+        UNION SELECT s.network_code,d.domain FROM channel_domains d JOIN soap_accounts s ON s.id=d.gam_account_id
+        ) l WHERE `+currentLinkSQL("l.network_code", "l.domain")+` ORDER BY l.domain,l.network_code`)
+	if err != nil {
+		writeError(w, 500, "report_options_unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "accounts": accounts, "channels": channels, "links": links})
 }
 
 func (a *app) accountReport(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +41,7 @@ func (a *app) accountReport(w http.ResponseWriter, r *http.Request) {
 	args := []any{start, end}
 	channelID, _ := strconv.ParseInt(r.URL.Query().Get("channelId"), 10, 64)
 	if channelID != 0 {
-		filters = append(filters, "rf.channel_id=?")
+		filters = append(filters, "c.id=?")
 		args = append(args, channelID)
 	}
 	account := strings.TrimSpace(r.URL.Query().Get("account"))
@@ -63,13 +76,13 @@ func (a *app) accountReport(w http.ResponseWriter, r *http.Request) {
 		channelAverage = weightedShareSQL(channelRuleShareSQL("rf"))
 	}
 	query := "SELECT rf.account account,COALESCE(NULLIF(MAX(ua.name),''),rf.account) accountName," +
-		"COUNT(DISTINCT rf.channel_id) channelCount,COUNT(DISTINCT rf.ad_unit) adUnitCount,COUNT(DISTINCT " + mappedDomainSQL("rf") + ") domainCount," +
+		"COUNT(DISTINCT c.id) channelCount,COUNT(DISTINCT rf.ad_unit) adUnitCount,COUNT(DISTINCT " + mappedDomainSQL("rf") + ") domainCount," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
 		"ROUND(SUM(rf.revenue),6) revenue,ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
 		"ROUND(SUM(" + settledRevenueSQL("rf") + "),6) channelRevenue,ROUND(" + upstreamAverage + ",2) upstreamSharePercent," +
 		"ROUND(" + channelAverage + ",2) channelSharePercent FROM " + source + " " +
 		"LEFT JOIN upstream_accounts ua ON lower(ua.account_key)=lower(rf.account) AND ua.status='active' " +
-		"LEFT JOIN channels c ON c.id=rf.channel_id WHERE " + strings.Join(filters, " AND ") + " GROUP BY rf.account ORDER BY revenue DESC,rf.account LIMIT 5000"
+		"LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted') WHERE " + strings.Join(filters, " AND ") + " GROUP BY rf.account ORDER BY revenue DESC,rf.account LIMIT 5000"
 	resultRows, err := a.db.QueryContext(r.Context(), query, args...)
 	var rows []map[string]any
 	if err == nil {
@@ -176,7 +189,7 @@ func (a *app) publicAccountReport(w http.ResponseWriter, r *http.Request) {
 	}
 	channelID, _ := strconv.ParseInt(r.URL.Query().Get("channelId"), 10, 64)
 	if channelID != 0 {
-		filters = append(filters, "rf.channel_id=?")
+		filters = append(filters, "c.id=?")
 		args = append(args, channelID)
 	}
 	upstream := upstreamShareSQL("rf")

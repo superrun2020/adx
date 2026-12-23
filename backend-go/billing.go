@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,24 +50,26 @@ type billLink struct {
 }
 
 type monthlyBill struct {
-	GrossUSD          decimal.Decimal `json:"grossUsd"`
-	UpstreamUSD       decimal.Decimal `json:"upstreamUsd"`
-	RetainedUSD       decimal.Decimal `json:"retainedUsd"`
-	ID                int64           `json:"id"`
-	Month             string          `json:"month"`
-	GAMAccountID      int64           `json:"gamAccountId"`
-	NetworkCode       string          `json:"networkCode"`
-	GAMAccountName    string          `json:"gamAccountName"`
-	SettlementAccount string          `json:"settlementAccount"`
-	Currency          string          `json:"currency"`
-	SettlementDate    string          `json:"settlementDate"`
-	FXRate            decimal.Decimal `json:"fxRate"`
-	FXDate            string          `json:"fxDate,omitempty"`
-	Gross             decimal.Decimal `json:"gross"`
-	Upstream          decimal.Decimal `json:"upstream"`
-	UpstreamPercent   decimal.Decimal `json:"upstreamPercent"`
-	Revision          int64           `json:"revision"`
-	Links             []billLink      `json:"links"`
+	AfterDeduction    *afterDeduction   `json:"afterDeduction,omitempty"`
+	PaymentStatement  *paymentStatement `json:"paymentStatement,omitempty"`
+	GrossUSD          decimal.Decimal   `json:"grossUsd"`
+	UpstreamUSD       decimal.Decimal   `json:"upstreamUsd"`
+	RetainedUSD       decimal.Decimal   `json:"retainedUsd"`
+	ID                int64             `json:"id"`
+	Month             string            `json:"month"`
+	GAMAccountID      int64             `json:"gamAccountId"`
+	NetworkCode       string            `json:"networkCode"`
+	GAMAccountName    string            `json:"gamAccountName"`
+	SettlementAccount string            `json:"settlementAccount"`
+	Currency          string            `json:"currency"`
+	SettlementDate    string            `json:"settlementDate"`
+	FXRate            decimal.Decimal   `json:"fxRate"`
+	FXDate            string            `json:"fxDate,omitempty"`
+	Gross             decimal.Decimal   `json:"gross"`
+	Upstream          decimal.Decimal   `json:"upstream"`
+	UpstreamPercent   decimal.Decimal   `json:"upstreamPercent"`
+	Revision          int64             `json:"revision"`
+	Links             []billLink        `json:"links"`
 }
 
 var billNumber = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,8})?$`)
@@ -230,28 +233,24 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if u.Role == "channel" {
 		w.Header().Set("Cache-Control", "no-store")
-		payouts, totals, err := a.channelBillPayouts(ctx, u.ChannelID.Int64, month)
+		workflow, exists, err := a.channelBillWorkflow(ctx, u.ChannelID.Int64, month)
 		if err != nil {
 			a.billingError(w, err)
 			return
 		}
-		type channelBillLine struct {
-			BillID    int64           `json:"billId"`
-			Domain    string          `json:"domain"`
-			Currency  string          `json:"currency"`
-			FXRate    decimal.Decimal `json:"fxRate"`
-			FXDate    string          `json:"fxDate,omitempty"`
-			Payout    decimal.Decimal `json:"payout"`
-			PayoutUSD decimal.Decimal `json:"payoutUsd"`
+		var published any
+		if workflow != nil {
+			if workflow.Amount == nil {
+				published = map[string]any{"status": workflow.Status, "month": workflow.Month}
+			} else {
+				published = map[string]any{"status": workflow.Status, "month": workflow.Month, "amount": workflow.Amount, "amountUsd": workflow.AmountUSD, "invoiceFileName": workflow.InvoiceFileName, "proofFileName": workflow.ProofFileName, "paidAt": workflow.PaidAt, "dispatchedAt": workflow.DispatchedAt, "invoiceUploadedAt": workflow.InvoiceUploaded, "proofUploadedAt": workflow.ProofUploaded}
+			}
 		}
-		items := make([]channelBillLine, 0, len(payouts))
-		for _, row := range payouts {
-			items = append(items, channelBillLine{
-				BillID: row.BillID, Domain: row.Domain, Currency: row.Currency, FXRate: row.FXRate, FXDate: row.FXDate,
-				Payout: row.Payout, PayoutUSD: row.PayoutUSD,
-			})
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "items": items, "totals": map[string]any{"byCurrency": totals.ByCurrency, "usd": totals.PayoutUSD.Round(2)}})
+		writeJSON(w, 200, map[string]any{"ok": true, "workflow": published, "hasBill": exists})
+		return
+	}
+	if err := a.refreshBillMonth(ctx, month); err != nil {
+		a.billingError(w, err)
 		return
 	}
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -312,7 +311,98 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		items[i].convertTotals()
 	}
+	stmts, err := tx.QueryContext(ctx, "SELECT network_code,currency,gross,early_deduction,monthly_deduction FROM adx_payment_statements WHERE bill_month=?", month)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	defer stmts.Close()
+	for stmts.Next() {
+		var network, currency string
+		var statement paymentStatement
+		if err := stmts.Scan(&network, &currency, &statement.Gross, &statement.Early, &statement.Monthly); err != nil {
+			a.billingError(w, err)
+			return
+		}
+		for i := range items {
+			if items[i].NetworkCode == network && items[i].Currency == currency {
+				items[i].PaymentStatement = &statement
+				items[i].AfterDeduction = items[i].afterDeduction(statement)
+			}
+		}
+	}
+	if err := stmts.Err(); err != nil {
+		a.billingError(w, err)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "items": items})
+}
+
+type paymentStatement struct {
+	Gross   string `json:"gross"`
+	Early   string `json:"early"`
+	Monthly string `json:"monthly"`
+}
+
+type afterDeduction struct {
+	Upstream decimal.Decimal `json:"upstream"`
+	Retained decimal.Decimal `json:"retained"`
+	Channel  decimal.Decimal `json:"channel"`
+}
+
+func (bill monthlyBill) afterDeduction(statement paymentStatement) *afterDeduction {
+	gross, err := decimal.NewFromString(statement.Gross)
+	if err != nil || !gross.IsPositive() {
+		return nil
+	}
+	deduction, err := decimal.NewFromString(statement.Monthly)
+	if err != nil || deduction.IsNegative() || deduction.GreaterThan(gross) {
+		return nil
+	}
+	net := gross.Sub(deduction)
+	upstream := net.Mul(bill.UpstreamPercent).DivRound(billHundred, 2)
+	channel := decimal.Zero
+	if bill.Upstream.IsPositive() {
+		for _, link := range bill.Links {
+			channel = channel.Add(link.Payout)
+		}
+		channel = upstream.Mul(channel).DivRound(bill.Upstream, 2)
+	} else if upstream.IsPositive() {
+		return nil
+	}
+	return &afterDeduction{Upstream: upstream, Channel: channel, Retained: upstream.Sub(channel)}
+}
+
+func (a *app) savePaymentStatement(w http.ResponseWriter, r *http.Request) {
+	var input paymentStatement
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input); err != nil {
+		writeError(w, 400, "invalid_payment_statement")
+		return
+	}
+	gross, gerr := billDecimal(input.Gross, 2)
+	early, eerr := billDecimal(input.Early, 2)
+	monthly, merr := billDecimal(input.Monthly, 2)
+	if gerr != nil || eerr != nil || merr != nil || gross.IsZero() || monthly.GreaterThan(gross) {
+		writeError(w, 400, "invalid_payment_statement")
+		return
+	}
+	var network, month, currency string
+	err := a.db.QueryRowContext(r.Context(), "SELECT network_code,bill_month,currency FROM adx_monthly_bills WHERE id=?", pathID(r)).Scan(&network, &month, &currency)
+	if err == sql.ErrNoRows {
+		writeError(w, 404, "bill_not_found")
+		return
+	}
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	_, err = a.db.ExecContext(r.Context(), "INSERT INTO adx_payment_statements(network_code,bill_month,currency,gross,early_deduction,monthly_deduction) VALUES(?,?,?,?,?,?)"+onConflictUpdate("network_code,bill_month", "currency=excluded.currency,gross=excluded.gross,early_deduction=excluded.early_deduction,monthly_deduction=excluded.monthly_deduction"), network, month, currency, gross, early, monthly)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	a.audit(currentUser(r).Email, "billing.payment_statement", "bill", strconv.FormatInt(pathID(r), 10), marshalText(input), clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (a *app) billingError(w http.ResponseWriter, err error) {
@@ -479,5 +569,5 @@ func (a *app) billDomains(network, month string) ([]map[string]any, error) {
 		return nil, err
 	}
 	prefix := "gam-rest:" + network
-	return queryMaps(a.db, "SELECT domain FROM link_metadata WHERE network_code=? UNION SELECT cd.domain FROM channel_domains cd JOIN soap_accounts s ON s.id=cd.gam_account_id WHERE s.network_code=? UNION SELECT "+mappedDomainSQL("rf")+" domain FROM revenue_facts rf WHERE rf.report_date>=? AND rf.report_date<? AND rf.source_file>=? AND rf.source_file<? AND rf.domain<>'' ORDER BY domain", network, network, date.Format("2006-01-02"), date.AddDate(0, 1, 0).Format("2006-01-02"), prefix+":", prefix+";")
+	return queryMaps(a.db, "SELECT m.domain FROM link_metadata m WHERE m.network_code=? AND m.notes NOT LIKE '"+deletedLinkMarker+"%' AND "+currentLinkSQL("m.network_code", "m.domain")+" UNION SELECT cd.domain FROM channel_domains cd JOIN soap_accounts s ON s.id=cd.gam_account_id WHERE s.network_code=? UNION SELECT "+mappedDomainSQL("rf")+" domain FROM revenue_facts rf WHERE rf.report_date>=? AND rf.report_date<? AND rf.source_file>=? AND rf.source_file<? AND rf.domain<>'' AND (rf.revenue<>0 OR "+currentLinkSQL(factNetworkSQL("rf"), "rf.domain")+") ORDER BY domain", network, network, date.Format("2006-01-02"), date.AddDate(0, 1, 0).Format("2006-01-02"), prefix+":", prefix+";")
 }

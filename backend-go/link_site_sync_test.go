@@ -54,3 +54,23 @@ func TestLinkSiteSyncDistinguishesParentDuplicate(t *testing.T) {
 		t.Fatalf("unexpected create attempts: %d", posts)
 	}
 }
+
+func TestImportSiteProtectsExistingOwners(t *testing.T) {
+	a := testApp(t)
+	account := map[string]any{"network_code": "123456"}
+	sites := []any{map[string]any{"name": "networks/123456/sites/1", "url": "news.example.org"}, map[string]any{"name": "networks/456999/sites/2", "url": "wrong.example.org"}, map[string]any{"name": "networks/123456/sites/3", "url": "child.example.org", "childNetworkCode": "999000"}}
+	for i := 0; i < 2; i++ {
+		n, err := a.syncGamSiteRows(t.Context(), account, sites)
+		if n != 1 || err != nil {
+			t.Fatal(n, err)
+		}
+		var assigned int
+		var notes string
+		if err = a.db.QueryRow("SELECT channel_assigned,notes FROM link_metadata WHERE network_code='123456' AND domain='news.example.org' AND channel_id IS NULL").Scan(&assigned, &notes); err != nil || assigned != 1 || i == 1 && notes != "manual" {
+			t.Fatal(assigned, notes, err)
+		}
+		if _, err = a.db.Exec("UPDATE link_metadata SET notes='manual' WHERE network_code='123456' AND domain='news.example.org'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

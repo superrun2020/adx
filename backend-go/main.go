@@ -32,6 +32,7 @@ type app struct {
 	apiQueryLocks  [64]sync.Mutex
 	apiQuerySlots  chan struct{}
 	gamMu          sync.Mutex
+	gamSetupMu     sync.Mutex
 	gamTokens      map[int64]*gamTokenEntry
 	gamBusy        map[int64]bool
 	gamCreating    map[string]bool
@@ -80,6 +81,10 @@ func newApp(root string) (*app, error) {
 		return nil, err
 	}
 	if err := a.checkPlatformSchema(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := a.ensureLinkDeletionTable(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -133,10 +138,19 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("PUT /api/admin/domain-share-rules/{id}", a.auth("admin", a.updateDomainShareRule))
 	mux.HandleFunc("GET /api/admin/channels", a.auth("admin", a.channels))
 	mux.HandleFunc("GET /api/admin/billing", a.auth("admin", a.listMonthlyBills))
+	mux.HandleFunc("GET /api/admin/billing/current-links", a.auth("admin", a.listCurrentBillingLinks))
+	mux.HandleFunc("PUT /api/admin/billing/{id}/payment-statement", a.auth("admin", a.savePaymentStatement))
+	mux.HandleFunc("GET /api/admin/billing/channels", a.auth("admin", a.listChannelBillWorkflows))
+	mux.HandleFunc("POST /api/admin/billing/channels/{id}/dispatch", a.auth("admin", a.dispatchChannelBill))
+	mux.HandleFunc("POST /api/admin/billing/channels/{id}/paid", a.auth("admin", a.markChannelBillPaid))
+	mux.HandleFunc("POST /api/admin/billing/channels/{id}/proof", a.auth("admin", a.uploadChannelBillProof))
+	mux.HandleFunc("GET /api/admin/billing/channels/{id}/files/{kind}", a.auth("admin", a.sendBillDocument))
 	mux.HandleFunc("POST /api/admin/billing", a.auth("admin", a.saveMonthlyBill))
 	mux.HandleFunc("PUT /api/admin/billing/{id}", a.auth("admin", a.saveMonthlyBill))
 	mux.HandleFunc("GET /api/admin/billing/accounts/{id}/links", a.auth("admin", a.billingLinkOptions))
 	mux.HandleFunc("GET /api/channel/billing", a.auth("channel", a.listMonthlyBills))
+	mux.HandleFunc("POST /api/channel/billing/{month}/invoice", a.auth("channel", a.uploadChannelInvoice))
+	mux.HandleFunc("GET /api/channel/billing/{month}/files/{kind}", a.auth("channel", a.sendBillDocument))
 	mux.HandleFunc("GET /api/admin/contract-signature", a.auth("admin", a.getContractSignatureTemplate))
 	mux.HandleFunc("PUT /api/admin/contract-signature", a.auth("admin", a.updateContractSignatureTemplate))
 	mux.HandleFunc("GET /api/admin/channel-preview/{id}/{path...}", a.auth("admin", a.channelPreview))
@@ -147,6 +161,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/channel-registrations/{id}/approve", a.auth("admin", a.approveChannelRegistration))
 	mux.HandleFunc("POST /api/admin/channel-registrations/{id}/reject", a.auth("admin", a.rejectChannelRegistration))
 	mux.HandleFunc("GET /api/channel/domains", a.auth("channel", a.channelDomains))
+	mux.HandleFunc("GET /api/channel/reports/ad-units", a.auth("channel", a.channelReportAdUnits))
 	mux.HandleFunc("GET /api/channel/contract", a.auth("channel", a.channelContract))
 	mux.HandleFunc("GET /api/channel/contract/pdf", a.auth("channel", a.channelContractPDF))
 	mux.HandleFunc("POST /api/channel/contract/sign", a.auth("channel", a.signChannelContract))
@@ -197,6 +212,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/regression/events", a.auth("admin", a.regressionEvents))
 	mux.HandleFunc("GET /api/admin/regression/coverage-events", a.auth("admin", a.coverageEvents))
 	mux.HandleFunc("GET /api/admin/regression/runs", a.auth("admin", a.regressionRuns))
+	mux.HandleFunc("GET /api/admin/regression/channels", a.auth("admin", a.regressionChannels))
 	mux.HandleFunc("GET /api/admin/bot-report/settings", a.auth("admin", a.botReportSettings))
 	mux.HandleFunc("PUT /api/admin/bot-report/settings", a.auth("admin", gamRoute(a.updateBotReportSettings)))
 	mux.HandleFunc("POST /api/admin/bot-report/test", a.auth("admin", a.testBotReport))
@@ -205,13 +221,14 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/admin/gam-accounts/{id}/ad-units/{unitId}", a.auth("admin", gamRoute(a.updateGamAdUnit)))
 	mux.HandleFunc("POST /api/admin/gam-accounts/{id}/ad-units/batch-archive", a.auth("admin", gamRoute(a.archiveGamAdUnits)))
 	mux.HandleFunc("POST /api/admin/gam-accounts/{id}/ad-units/batch-activate", a.auth("admin", gamRoute(a.activateGamAdUnits)))
-	mux.HandleFunc("GET /api/admin/gam-accounts/{id}/ad-unit-sizes", a.auth("admin", gamRoute(a.listGamAccountAdUnitSizes)))
+	mux.HandleFunc("GET /api/admin/gam-accounts/{id}/ad-unit-sizes", a.auth("admin", gamRoute(a.cachedCatalog(a.listGamAccountAdUnitSizes))))
 	mux.HandleFunc("GET /api/admin/gam-accounts/{id}/sites", a.auth("admin", gamRoute(a.cachedCatalog(a.listGamAccountSites))))
-	mux.HandleFunc("GET /api/admin/gam-accounts/{id}/site-domains", a.auth("admin", gamRoute(a.cachedCatalog(a.gamAccountSiteDomains))))
+	mux.HandleFunc("GET /api/admin/gam-accounts/{id}/site-domains", a.auth("admin", gamRoute(a.gamAccountSiteDomains)))
 	mux.HandleFunc("GET /api/admin/link-metadata", a.auth("admin", gamRoute(a.listLinkMetadata)))
 	mux.HandleFunc("POST /api/admin/link-metadata/sync", a.auth("admin", gamRoute(a.retryLinkSiteSync)))
 	mux.HandleFunc("POST /api/admin/link-metadata", a.auth("admin", gamRoute(a.createLinkMetadata)))
 	mux.HandleFunc("PUT /api/admin/link-metadata", a.auth("admin", gamRoute(a.updateLinkMetadata)))
+	mux.HandleFunc("DELETE /api/admin/link-metadata", a.auth("admin", gamRoute(a.deleteLinkMetadata)))
 	mux.HandleFunc("GET /api/admin/gam-ad-units", a.auth("admin", a.gamAdUnitCreations))
 	mux.HandleFunc("GET /api/admin/gam-ad-units/domain-map", a.auth("admin", a.gamAdUnitDomainMap))
 	mux.HandleFunc("POST /api/admin/gam-ad-units", a.auth("admin", gamRoute(a.createGamAdUnit)))
@@ -289,6 +306,12 @@ func main() {
 		}()
 		go func() {
 			a.warmDefaultReports()
+			go func() {
+				for {
+					a.runScheduledGamSiteSync()
+					time.Sleep(5 * time.Minute)
+				}
+			}()
 			go a.runScheduledDiagnostics()
 			if os.Getenv("ADX_SYNC_ON_START") == "true" {
 				a.runScheduledGamSync()
@@ -372,7 +395,7 @@ func (a *app) static(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		http.ServeFile(w, r, requested)
 		return

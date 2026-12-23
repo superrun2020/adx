@@ -30,7 +30,7 @@ func (a *app) publicChannelBills(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	data, totals, err := a.channelBillPayouts(ctx, channelID, month)
+	workflow, _, err := a.channelBillWorkflow(ctx, channelID, month)
 	if err != nil {
 		if ctx.Err() != nil {
 			channelAPIError(w, http.StatusGatewayTimeout, "bill_query_timeout")
@@ -40,46 +40,17 @@ func (a *app) publicChannelBills(w http.ResponseWriter, r *http.Request) {
 		channelAPIError(w, http.StatusServiceUnavailable, "bills_unavailable")
 		return
 	}
+	type publishedBill struct {
+		billAmount
+		AmountUSD *decimal.Decimal `json:"amountUsd,omitempty"`
+		Status    string           `json:"status"`
+	}
+	data := []publishedBill{}
+	if workflow != nil && workflow.Amount != nil {
+		data = append(data, publishedBill{billAmount: *workflow.Amount, AmountUSD: workflow.AmountUSD, Status: workflow.Status})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"code": 0, "msg": "ok", "data": data, "summary": totals,
+		"code": 0, "msg": "ok", "data": data,
 		"meta": map[string]any{"month": month, "total": len(data), "revenue_basis": "monthly_bill"},
 	})
-}
-
-type channelBillPayout struct {
-	BillID    int64           `json:"-"`
-	Currency  string          `json:"currency"`
-	FXDate    string          `json:"fx_date,omitempty"`
-	FXRate    decimal.Decimal `json:"fx_rate"`
-	Domain    string          `json:"domain"`
-	Payout    decimal.Decimal `json:"payout"`
-	PayoutUSD decimal.Decimal `json:"payout_usd"`
-}
-
-type channelBillPayoutTotals struct {
-	ByCurrency map[string]decimal.Decimal `json:"by_currency"`
-	PayoutUSD  decimal.Decimal            `json:"payout_usd"`
-}
-
-func (a *app) channelBillPayouts(ctx context.Context, channelID int64, month string) ([]channelBillPayout, channelBillPayoutTotals, error) {
-	items := []channelBillPayout{}
-	totals := channelBillPayoutTotals{ByCurrency: map[string]decimal.Decimal{}, PayoutUSD: decimal.Zero}
-	const query = `SELECT b.id,b.currency,b.fx_date,b.fx_rate,l.domain,l.payout,l.payout_usd
-		FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id
-		WHERE l.channel_id=? AND b.bill_month=? ORDER BY l.domain,b.id`
-	rows, err := a.db.QueryContext(ctx, query, channelID, month)
-	if err != nil {
-		return nil, totals, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var item channelBillPayout
-		if err := rows.Scan(&item.BillID, &item.Currency, &item.FXDate, &item.FXRate, &item.Domain, &item.Payout, &item.PayoutUSD); err != nil {
-			return nil, totals, err
-		}
-		items = append(items, item)
-		totals.ByCurrency[item.Currency] = totals.ByCurrency[item.Currency].Add(item.Payout)
-		totals.PayoutUSD = totals.PayoutUSD.Add(item.PayoutUSD)
-	}
-	return items, totals, rows.Err()
 }

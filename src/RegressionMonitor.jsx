@@ -8,7 +8,8 @@ import { monitorTime } from './monitorTime.js';
 import { sessionFetch } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
-const cadenceNames = { day: '单日 · 同日上次快照', three_days: '每 3 天 · 前 3 天', week: '每 7 天 · 前 7 天', month: '近 30 天 · 前 30 天' };
+const cadenceNames = { two_hours:'2小时', six_hours:'6小时', twelve_hours:'12小时', day:'24小时', three_days:'3天', week:'一周', month:'近30天（历史）' };
+const coverageCadences = {two_hours:'2小时',six_hours:'6小时',twelve_hours:'12小时',day:'24小时',three_days:'3天',week:'一周',month:'30天（历史）',hour:'历史小时'};
 import { money } from './formatAmounts.js';
 const signedMoney = value => (Number(value) > 0 ? '+' : Number(value) < 0 ? '-' : '') + money(Math.abs(Number(value || 0)));
 const signed = (value, suffix = '') => (Number(value) > 0 ? '+' : '') + Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: suffix ? 2 : 0 }) + suffix;
@@ -24,16 +25,19 @@ async function api(path, options = {}) {
 export default function RegressionMonitor({ channelMode = false }) {
   const [settings, setSettings] = useState(null);
   const [accounts, setAccounts] = useState([]);
+  const [channels, setChannels] = useState([]);
   const [runs, setRuns] = useState([]);
   const [rows, setRows] = useState([]);
   const [coverageRows, setCoverageRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [coverageLoading,setCoverageLoading]=useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [modal, setModal] = useState(false);
   const [range, setRange] = useState(null);
   const [accountId, setAccountId] = useState(null);
+  const [channelId, setChannelId] = useState(null);
   const [cadence, setCadence] = useState(null);
   const [domain, setDomain] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
@@ -41,43 +45,52 @@ export default function RegressionMonitor({ channelMode = false }) {
   const [sort, setSort] = useState(null);
   const [form] = Form.useForm();
   const requestId = useRef(0);
+  const eventRequest=useRef(null);
 
   const loadEvents = async () => {
     const id = ++requestId.current;
+    eventRequest.current?.abort();
+    const controller=new AbortController();
+    eventRequest.current=controller;
     setLoading(true);
+    setCoverageLoading(true);
     try {
       const q = new URLSearchParams({ page: String(page) });
       if (range?.[0] && range?.[1]) { q.set('start', range[0].format('YYYY-MM-DD')); q.set('end', range[1].format('YYYY-MM-DD')); }
       if (accountId) q.set('accountId', String(accountId));
+      if (!channelMode && channelId) q.set('channelId', String(channelId));
       if (cadence) q.set('cadence', cadence);
       if (domain.trim()) q.set('domain', domain.trim());
       if (alertsOnly) q.set('alertsOnly', '1');
       if (sort) { q.set('sortBy', sort.key); q.set('sortDir', sort.direction); }
       const prefix = channelMode ? '/api/channel/regression/' : '/api/admin/regression/';
-      const [revenue, coverage] = await Promise.allSettled([
-        api(prefix + 'events?' + q), api(prefix + 'coverage-events?' + q)
+      await Promise.all([
+        api(prefix+'events?'+q,{signal:controller.signal,cache:'no-store'})
+          .then(result=>{if(id===requestId.current){setRows(result.items||[]);setTotal(result.total||0);}})
+          .catch(error=>{if(id===requestId.current&&!controller.signal.aborted){setRows([]);setTotal(0);message.error('收入监测记录读取失败：'+error.message);}})
+          .finally(()=>{if(id===requestId.current)setLoading(false);}),
+        api(prefix+'coverage-events?'+q,{signal:controller.signal,cache:'no-store'})
+          .then(result=>{if(id===requestId.current)setCoverageRows(result.items||[]);})
+          .catch(error=>{if(id===requestId.current&&!controller.signal.aborted){setCoverageRows([]);message.error('覆盖率告警记录读取失败：'+error.message);}})
+          .finally(()=>{if(id===requestId.current)setCoverageLoading(false);})
       ]);
-      if (id === requestId.current) {
-        if (revenue.status === 'fulfilled') { setRows(revenue.value.items || []); setTotal(revenue.value.total || 0); }
-        else { setRows([]); setTotal(0); message.error('收入监测记录读取失败：' + revenue.reason.message); }
-        if (coverage.status === 'fulfilled') setCoverageRows(coverage.value.items || []);
-        else { setCoverageRows([]); message.error('覆盖率告警记录读取失败：' + coverage.reason.message); }
-      }
     } catch (error) { if (id === requestId.current) message.error('监测记录读取失败：' + error.message); }
-    finally { if (id === requestId.current) setLoading(false); }
+    finally { if (id === requestId.current) {setLoading(false);setCoverageLoading(false);} }
   };
   const loadMeta = async () => {
-    if (channelMode) { setSettings(null); setAccounts([]); setRuns([]); return; }
+    if (channelMode) { setSettings(null); setAccounts([]); setChannels([]); setRuns([]); return; }
     const results = await Promise.allSettled([
-      api('/api/admin/regression/settings'), api('/api/admin/gam-accounts'), api('/api/admin/regression/runs')
+      api('/api/admin/regression/settings'), api('/api/admin/gam-accounts'), api('/api/admin/regression/runs'),
+      api('/api/admin/regression/channels')
     ]);
     if (results[0].status === 'fulfilled') setSettings(results[0].value.settings);
     if (results[1].status === 'fulfilled') setAccounts(results[1].value.items || []);
     if (results[2].status === 'fulfilled') setRuns(results[2].value.items || []);
+    if (results[3].status === 'fulfilled') setChannels(results[3].value.items || []);
     if (results.some(result => result.status === 'rejected')) message.error('部分监测信息读取失败，请刷新重试');
   };
   useEffect(() => { void loadMeta(); }, [channelMode]);
-  useEffect(() => { const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; }; }, [page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, cadence, domain, alertsOnly, sort]);
+  useEffect(() => { const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, cadence, domain, alertsOnly, sort]);
   const updateFilter = setter => value => { setPage(1); setter(value); };
   const openSettings = () => {
     form.setFieldsValue({ feishuEnabled: Boolean(settings?.feishuEnabled),
@@ -143,17 +156,22 @@ export default function RegressionMonitor({ channelMode = false }) {
     </Space>}
   ];
   const coverageColumns = [
-    {title:'数据小时',width:210,render:(_,row)=>row.reportDate + ' ' + String(row.reportHour).padStart(2,'0') + ':00（' + (row.timeZone || 'UTC') + '）'},
+    {title:'周期 / 比较区间',width:270,render:(_,row)=><Space direction="vertical" size={2}>
+      <Tag>{coverageCadences[row.cadence]||'历史小时'}</Tag>
+      <Text>{row.cadence==='hour' ? row.reportDate+' '+String(row.reportHour).padStart(2,'0')+':00' : row.periodStart+' – '+(row.periodEnd||row.reportDate)}</Text>
+      {row.baselineStart&&<Text type="secondary"><span>对比</span> {row.baselineStart} – {row.baselineEnd}</Text>}
+      <Text type="secondary">{row.timeZone||'UTC'}</Text>
+    </Space>},
     {title:'账号',dataIndex:'accountName',width:170},
     {title:'渠道',dataIndex:'channelName',width:120,render:value=>value || '未关联渠道'},
-    {title:'域名',dataIndex:'domain',width:245},
+    {title:'子域名 / 广告单元',width:300,render:(_,row)=><Space direction="vertical" size={2}><Text strong>{row.domain}</Text>{row.adUnit&&<Text type="secondary">广告单元：{row.adUnit}{row.adUnitId&&`（ID ${row.adUnitId}）`}</Text>}</Space>},
     {title:'覆盖率',width:175,align:'right',sorter:(a,b)=>Number(a.currentCoverage)-Number(b.currentCoverage),
       render:(_,row)=>Number(row.baselineCoverage || 0).toFixed(2) + '% → ' + Number(row.currentCoverage || 0).toFixed(2) + '%'},
     {title:'下降',width:120,align:'right',sorter:(a,b)=>(a.baselineCoverage-a.currentCoverage)-(b.baselineCoverage-b.currentCoverage),
       render:(_,row)=>(Number(row.baselineCoverage || 0)-Number(row.currentCoverage || 0)).toFixed(2) + ' 个百分点'},
     {title:'请求数',width:160,align:'right',sorter:(a,b)=>a.currentRequests-b.currentRequests,
       render:(_,row)=>Number(row.baselineRequests).toLocaleString() + ' → ' + Number(row.currentRequests).toLocaleString()},
-    {title:'通知',dataIndex:'status',width:100,render:value=><Tag color={value==='sent'?'green':value==='failed'?'red':'default'}>{({sent:'已发送',failed:'发送失败',pending:'待发送',recovered:'已恢复'})[value] || value}</Tag>}
+    {title:'通知',dataIndex:'status',width:100,render:value=><Tag color={value==='sent'?'green':value==='failed'?'red':'default'}>{({sent:'已发送',failed:'发送失败',pending:'待发送',recovered:'已恢复',suppressed:'已跳过',hourly_disabled:'已停用'})[value] || value}</Tag>}
   ];
   const latest = runs.find(run => run.status === 'success');
   return <Space direction="vertical" size={16} className="page-stack regression-monitor">
@@ -163,32 +181,33 @@ export default function RegressionMonitor({ channelMode = false }) {
         {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} onClick={openSettings}>通知条件设置</Button>}</Space></div>
     {!channelMode&&<Alert showIcon type="info" message={
       '收入告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
-    } description={'收入条件：原收入 > ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率=匹配请求÷广告请求；与昨日同小时相比下降 ≥ ' + Number(settings?.minCoverageDropPoints ?? 30).toFixed(2) + ' 个百分点，且两小时各有 ≥ ' + Number(settings?.minCoverageRequests ?? 100) + ' 次请求时报警。覆盖率每 15 分钟同步后检测，同域名每天最多推送一次，后台归档单元不计入。收入回退仍在美国西海岸 01:00–02:00 发送（北京时间夏令时 16:00–17:00、冬令时 17:00–18:00）。'}/>}
+    } description={'收入条件：原收入 > ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，下降 ≥ ' + Number(settings?.minCoverageDropPoints ?? 30).toFixed(2) + ' 个百分点，且两个周期各有 ≥ ' + Number(settings?.minCoverageRequests ?? 100) + ' 次请求时报警。周期按账号时区计算，完整数据同步后按子域名和广告单元发送，归档单元不计入。'}/>}
     {!channelMode&&latest && <Text type="secondary">最近完成：{latest.accountName} · {cadenceNames[latest.cadence]} · {monitorTime(latest.finishedAt, latest.timeZone).text}（{monitorTime(latest.finishedAt, latest.timeZone).zone}）</Text>}
     {runs[0]?.status === 'failed' && <Alert type="warning" showIcon message={'最近一次监测失败：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '请检查 GAM 账号同步状态'} />}
     {runs[0]?.status === 'skipped' && <Alert type="info" showIcon message={'最近一次监测暂未比较：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '等待 GAM 返回可比较的完整数据'} />}
     <Card className="regression-filters"><Space wrap size={12}>
       <ReportDateFilter value={range} onChange={updateFilter(setRange)} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
+      {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
       <Select allowClear placeholder="全部时间段" style={{width:190}} value={cadence} onChange={updateFilter(setCadence)} options={Object.entries(cadenceNames).map(([value,label]) => ({value,label}))}/>
       <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => {setPage(1); setDomain(event.target.value);}} onPressEnter={loadEvents}/>
       <Button onClick={() => {setPage(1); loadEvents();}}>搜索</Button>
       <Space><Switch aria-label="仅看已触发" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="达到收入回退阈值，包含已发送、待发送、发送失败及通知未启用的记录"><Text>仅看已触发</Text></Tooltip></Space>
-      <Button onClick={() => {setRange(null);setAccountId(null);setCadence(null);setDomain('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
+      <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setCadence(null);setDomain('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
     </Space></Card>
     <Card className="regression-table" title={'监测记录（' + total + '）'}><Table rowKey="id" loading={loading} dataSource={rows} columns={columns} size="middle" scroll={{x:1850}}
       pagination={{current:page,pageSize:100,total,showSizeChanger:false,onChange:setPage}} locale={{emptyText:'暂无可比较的变化记录；首次同步会先建立基准快照'}}/></Card>
-    <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><Table rowKey="id" loading={loading} dataSource={coverageRows}
+    <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><Table rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
       columns={coverageColumns} size="small" scroll={{x:1200}} pagination={false} locale={{emptyText:'暂无覆盖率告警；每次 GAM REST 同步成功后自动检测'}}/></Card>
     {!channelMode&&<Modal title="数据回退通知条件" open={modal} onCancel={() => setModal(false)} onOk={() => form.submit()} confirmLoading={saving} okText="保存条件" destroyOnHidden>
-      <Alert showIcon type="info" style={{marginBottom:16}} message="收入与覆盖率独立触发；覆盖率按账号当地时间与昨日同小时比较，低请求量不报警。"/>
+      <Alert showIcon type="info" style={{marginBottom:16}} message="覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，两个周期请求量均需达标。"/>
       <Form form={form} layout="vertical" onFinish={saveSettings}>
         <Form.Item name="feishuEnabled" label="收入回退飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Form.Item name="coverageFeishuEnabled" label="覆盖率下降飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Space align="start" style={{display:'flex'}}><Form.Item name="minRevenue" label="原收入大于（美元）" rules={[{required:true}]}><InputNumber min={0} precision={2} style={{width:180}} prefix="$"/></Form.Item>
           <Form.Item name="minDropPercent" label="收入下降幅度不低于（%）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}} suffix="%"/></Form.Item></Space>
         <Space align="start" style={{display:'flex'}}><Form.Item name="minCoverageDropPoints" label="覆盖率下降至少（百分点）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}}/></Form.Item>
-          <Form.Item name="minCoverageRequests" label="对比两小时各至少请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
+          <Form.Item name="minCoverageRequests" label="对比两周期各至少请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
         <Form.Item name="webhook" label={'飞书机器人 Webhook' + (settings?.webhookConfigured ? '（已配置；留空保持原值）' : '')}><Input.Password placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autoComplete="off"/></Form.Item>
         <Form.Item name="signingSecret" label="签名密钥（可选，留空保持原值）"><Input.Password autoComplete="off"/></Form.Item>
         <Form.Item name="clearSigningSecret" label="清除现有签名密钥" valuePropName="checked"><Switch/></Form.Item>

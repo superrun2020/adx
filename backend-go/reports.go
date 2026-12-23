@@ -9,16 +9,16 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 var reportDimensions = map[string]string{
 	"date": "rf.report_date", "hour": "rf.hour", "url": mappedDomainSQL("rf"),
 	"country": "rf.country", "adUnit": "rf.ad_unit", "adUnitId": "rf.ad_unit_id",
-	"account": "rf.account", "channel": "rf.channel_id",
+	"account": "rf.account", "channel": "COALESCE(c.id,0)",
 	"advertiser": "COALESCE(NULLIF(sa.advertiser,''),ua.advertiser,'')", "bd": "COALESCE(NULLIF(sa.bd,''),ua.bd,'')",
 }
 
@@ -106,6 +106,8 @@ func domainInfo(raw string) (string, string, string) {
 func (a *app) reports(w http.ResponseWriter, r *http.Request)       { a.serveReports(w, r, false) }
 func (a *app) reportsExport(w http.ResponseWriter, r *http.Request) { a.serveReports(w, r, true) }
 
+const namedReportUnit = "LOWER(TRIM(rf.ad_unit)) <> 'default'"
+
 func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) {
 	started := time.Now()
 	q := r.URL.Query()
@@ -163,6 +165,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		pageSize = 200
 	}
 	where := []string{"rf.report_date BETWEEN ? AND ?"}
+	unitDetail := slices.Contains(dimensions, "adUnit") || slices.Contains(dimensions, "adUnitId") || q.Get("adUnit") != "" || q.Get("adUnitId") != ""
 	args := []any{start, end}
 	addExact := func(expression, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -178,7 +181,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			writeError(w, 400, "invalid_channel_id")
 			return
 		}
-		where = append(where, "rf.channel_id=?")
+		where = append(where, "c.id=?")
 		args = append(args, id)
 	}
 	switch q.Get("source") {
@@ -203,41 +206,18 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		writeError(w, 400, "invalid_report_domain_match")
 		return
 	}
-	if raw := strings.TrimSpace(q.Get("domain")); raw != "" {
-		if len(raw) > 4096 {
-			writeError(w, 400, "invalid_report_domain")
-			return
-		}
-		parts := strings.FieldsFunc(raw, func(r rune) bool {
-			return unicode.IsSpace(r) || strings.ContainsRune(",，;；", r)
-		})
-		if len(parts) > 20 {
-			writeError(w, 400, "invalid_report_domain")
-			return
-		}
-		seen := make(map[string]bool, len(parts))
-		matches := make([]string, 0, len(parts))
-		expression := mappedDomainSQL("rf")
-		for _, part := range parts {
-			domain := normalizedDomain(part)
-			if len(part) > 253 || len(domain) > 253 || domain == "" {
-				writeError(w, 400, "invalid_report_domain")
-				return
-			}
-			if seen[domain] {
-				continue
-			}
-			seen[domain] = true
-			if q.Get("domainMatch") == "contains" {
-				matches = append(matches, "INSTR(LOWER("+expression+"),LOWER(?))>0")
-			} else {
-				matches = append(matches, expression+"=?"+noCaseSQL)
-			}
-			args = append(args, domain)
-		}
-		if len(matches) > 0 {
-			where = append(where, "("+strings.Join(matches, " OR ")+")")
-		}
+	domain, domainArgs, domainErr := reportDomainCondition(q.Get("domain"), q.Get("domainMatch"))
+	if domainErr != nil {
+		writeError(w, 400, domainErr.Error())
+		return
+	}
+	if domain != "" {
+		where = append(where, domain)
+		args = append(args, domainArgs...)
+	}
+	if isAdmin && q.Get("currentLinks") == "1" {
+		// Never suppress billable activity or move it to another network.
+		where = append(where, "(rf.revenue<>0 OR rf.impressions<>0 OR rf.clicks<>0 OR "+currentLinkSQL(factNetworkSQL("rf"), "rf.domain")+")")
 	}
 	if raw := q.Get("hour"); raw != "" {
 		hour, err := strconv.Atoi(raw)
@@ -255,6 +235,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			return
 		}
 		for key, value := range drill {
+			unitDetail = unitDetail || key == "adUnit" || key == "adUnitId"
 			expression, allowed := reportDimensions[key]
 			if !allowed || (!isAdmin && (key == "channel" || key == "advertiser" || key == "bd" || key == "adUnitId")) {
 				writeError(w, 400, "invalid_report_drill")
@@ -279,10 +260,13 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 	}
 	selects, groups := make([]string, 0, len(dimensions)), make([]string, 0, len(dimensions))
+	if unitDetail {
+		where = append(where, namedReportUnit)
+	}
 	for _, key := range dimensions {
 		expression := reportDimensions[key]
 		if key == "channel" {
-			selects = append(selects, "rf.channel_id AS channelId,c.name AS channel")
+			selects = append(selects, "COALESCE(c.id,0) AS channelId,COALESCE(c.name,'待分配') AS channel")
 		} else {
 			selects = append(selects, expression+" AS "+key)
 		}
@@ -343,15 +327,33 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		adminAggregates = ",ROUND(SUM(rf.revenue),6) grossRevenue,ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
 			"ROUND(" + upstreamAverage + ",2) upstreamSharePercent,ROUND(" + channelAverage + ",2) channelSharePercent"
 	}
+	// Unassigned links still carry a source FK. Show and filter by settlement owner.
+	channelJoin := ""
+	if isAdmin && (slices.Contains(dimensions, "channel") || q.Get("channelId") != "" || q.Get("drill") != "") {
+		channelJoin = " LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted')"
+	}
+	includeSummary := !export && q.Get("summary") == "1"
+	summaryAggregate := ""
+	if includeSummary {
+		// Round once after summing all qualifying groups, never per page or per link.
+		amount := channelRevenueExpression
+		if isAdmin {
+			amount = "rf.revenue"
+		}
+		summaryAggregate = ",SUM(" + amount + ") summaryAmount"
+	}
 	grouped := "WITH grouped AS (SELECT " + strings.Join(selects, ",") + ",MAX(rf.report_date) sortDate," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
-		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + " " +
-		"FROM " + source + " JOIN channels c ON c.id=rf.channel_id LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
+		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + " " +
+		"FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
+	grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows"
+	if includeSummary {
+		grouped += ",SUM(requests) OVER() totalRequests,SUM(matchedRequests) OVER() totalMatched,SUM(impressions) OVER() totalImpressions,ROUND(SUM(summaryAmount) OVER(),6) totalRevenue"
+	}
+	grouped += " FROM grouped"
 	if len(metricWhere) > 0 {
-		grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows FROM grouped WHERE " + strings.Join(metricWhere, " AND ")
-	} else {
-		grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows FROM grouped"
+		grouped += " WHERE " + strings.Join(metricWhere, " AND ")
 	}
 	order := "sortDate DESC," + visible + " DESC"
 	if sortBy != "" {
@@ -379,8 +381,22 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		return
 	}
 	items := make([]map[string]any, 0, len(rows))
+	archivedUnits, archivedErr := a.reportArchivedUnits(r.Context())
+	if archivedErr != nil {
+		log.Printf("report_archived_units_lookup_failed: %v", archivedErr)
+		archivedUnits = map[string]archivedReportUnit{}
+	}
 	var total int64
+	var summary map[string]any
 	for _, row := range rows {
+		if includeSummary {
+			if total == 0 {
+				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"])}
+			}
+			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "summaryAmount"} {
+				delete(row, key)
+			}
+		}
 		if total == 0 {
 			total = int64(numberValue(row["totalRows"]))
 		}
@@ -406,6 +422,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		row["mainDomain"] = main
 		row["domainType"] = kind
+		if _, present := row["adUnit"]; present {
+			row["adUnitArchived"] = isArchivedReportUnit(row, archivedUnits)
+		}
 		row["revenue"] = revenue
 		impressions, matched, requests, clicks := numberValue(row["impressions"]), numberValue(row["matchedRequests"]), numberValue(row["requests"]), numberValue(row["clicks"])
 		row["ecpm"] = ratio(revenue*1000, impressions)
@@ -465,7 +484,11 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		return
 	}
 	w.Header().Set("Server-Timing", fmt.Sprintf("reports;dur=%.1f", float64(time.Since(started).Microseconds())/1000))
-	writeJSON(w, 200, map[string]any{"ok": true, "items": items, "total": total, "page": page, "pageSize": pageSize, "dimensions": dimensions})
+	result := map[string]any{"ok": true, "items": items, "total": total, "page": page, "pageSize": pageSize, "dimensions": dimensions}
+	if summary != nil {
+		result["summary"] = summary
+	}
+	writeJSON(w, 200, result)
 }
 
 func ratio(numerator, denominator float64) float64 {

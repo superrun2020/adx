@@ -18,6 +18,10 @@ Build the production backend from `backend-go` with `CGO_ENABLED=0 GOOS=linux GO
 
 Apply `monthly_billing.sql` once before starting the monthly billing worker. It adds the locked rate date, allows one site to have multiple channels in a month and stores each network's dedicated GAM report name. Existing bills are retained.
 
+Apply `billing_workflow.sql` before starting the bill-dispatch release. It creates per-channel monthly bill states and keeps invoice and payment-proof attachments in the AdX database.
+
+Apply `billing_workflow_usd.sql` and `billing_workflow_usd_backfill.sql` before starting the dispatch USD snapshot release. They store the USD equivalent in each issued channel bill so later bill refreshes cannot change the amount already sent. Existing IDR bills are backfilled from their locked IDR total and the unique exchange rate on their monthly GAM bills.
+
 `report_cache_revision.py` installs invalidation triggers on ownership, domain and share configuration. Fact imports and dashboard refreshes increment the same counter from the application. Keep this coverage updated when adding a new source of report data. Concurrent identical cold requests share one computation; expensive report and public API requests share a six-query limit. Warm responses bypass that limit. Client cancellation cancels report SQL, while pooled MySQL version reads recover for subsequent requests.
 
 The report revision uses storage-state row 2, separate from the fact-writer serialization lock in row 1. This prevents configuration triggers from reversing the lock order used by fact imports and their channel foreign keys. The MySQL runtime tests verify this lock isolation and roll back their configuration changes.

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,6 +154,9 @@ func parseChannelAPI(q url.Values, channelID int64, legacy bool) (channelAPIPara
 		}
 	}
 	where := []string{"rf.report_date BETWEEN ? AND ?", channelDomainScopeSQL("rf", channelID)}
+	if legacy || slices.Contains(p.dimensions, "ad_unit") || slices.Contains(p.dimensions, "ad_unit_id") || q.Get("ad_unit") != "" || q.Get("ad_unit_id") != "" {
+		where = append(where, namedReportUnit)
+	}
 	p.args = []any{p.start, p.end}
 	for _, key := range []string{"account", "country", "ad_unit", "ad_unit_id", "raw_url", "advertiser", "bd", "network_code", "data_source", "hour"} {
 		if raw := q.Get(key); raw != "" {

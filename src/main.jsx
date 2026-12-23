@@ -3,12 +3,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   App as AntApp, Alert, Avatar, Button, Card, Col, ConfigProvider, Empty,
-  Layout, Menu, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message
+  Drawer, Layout, Menu, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message
 } from 'antd';
 import Table from './FitTable.jsx';
 import {
   ApiOutlined, BarChartOutlined, DashboardOutlined, DollarOutlined, FileProtectOutlined, KeyOutlined,
-  LinkOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, SafetyOutlined, TeamOutlined,
+  LinkOutlined, LogoutOutlined, MenuOutlined, PlusOutlined, ReloadOutlined, SafetyOutlined, TeamOutlined,
   UserSwitchOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -26,6 +26,8 @@ import RevenueChart from './RevenueChart.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import './styles.css';
 import './enterprise.css';
+import './mobile.css';
+import useMobileLayout from './useMobileLayout.js';
 import { enterpriseTheme } from './enterpriseTheme.js';
 
 
@@ -279,6 +281,9 @@ function Dashboard({ range, setRange, admin, user, initialDashboard }) {
 
 function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, onReady }) {
   const admin=user.role==='admin';
+  const mobile = useMobileLayout();
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { if (!mobile) setMenuOpen(false); }, [mobile]);
   const [view,setView]=useState(() => viewForPath(window.location.pathname, initialView, user)); const [collapsed,setCollapsed]=useState(false); const [range,setRange]=useState([dayjs().startOf('month'),dayjs()]);
   useEffect(() => { onReady(); }, []);
   useEffect(() => {
@@ -288,6 +293,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     const onPopState = () => {
       const next = viewForPath(window.location.pathname, 'dashboard', user);
       if (window.location.pathname !== viewPaths[next]) window.history.replaceState({ view: next }, '', previewPagePath(viewPaths[next]));
+      setMenuOpen(false);
       setView(next);
     };
     window.addEventListener('popstate', onPopState);
@@ -295,6 +301,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
   }, [user]);
   const navigate = key => {
     if (!canVisit(user, key)) return;
+    setMenuOpen(false);
     const path = viewPaths[key] || '/';
     if (window.location.pathname !== path) window.history.pushState({ view: key }, '', previewPagePath(path));
     setView(key);
@@ -318,10 +325,19 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     {type:'group',label:'开发能力',children:[...(!admin?[sidebarItem('channel-api-key',<KeyOutlined/>,'我的 API Key')]:[]),sidebarItem('api',<ApiOutlined/>,'渠道 API')]}
   ].map(group=>({...group,children:group.children.filter(item=>canVisit(user,item.key))})).filter(group=>group.children.length),[user]);
   const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'||view==='settlement'?<ChannelBilling publisher={!admin}/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='channel-api-key'?<ChannelApiKeyPage user={user} onOpenDocs={()=>navigate('api')}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
-  return <Layout className="app-shell"><Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={248}><div className="side-brand"><img src="/google-g.png" alt="Google" />{!collapsed&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(collapsed?' sidebar-profile-collapsed':'')} title={user.name||user.email}>
+  const sidebar = <><div className="side-brand"><img src="/google-g.png" alt="Google" />{(mobile || !collapsed)&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(!mobile && collapsed?' sidebar-profile-collapsed':'')} title={user.name||user.email}>
       <Avatar size={36} className="sidebar-avatar">{Array.from(user.name||user.email||'?')[0].toUpperCase()}</Avatar>
-      {!collapsed&&<div className="sidebar-profile-text"><strong>{user.name||user.email}</strong><span>{user.isSuperAdmin?'最高管理员':admin?'平台管理员':user.status==='pending'?'待完成签约':'渠道账号'}</span></div>}
-    </div></Sider><Layout><Header><div className="workspace-location"><span>{admin?'运营工作台':'渠道工作台'}</span><i aria-hidden="true">/</i><strong>{menu.flatMap(group=>group.children).find(item=>item.key===view)?.title}</strong></div><div className="header-actions"><LanguageSwitcher/>{user.readOnlyPreview ? <Button href="/channels">返回渠道管理</Button> : <Popconfirm title="确认退出登录？" onConfirm={onLogout}><Button icon={<LogoutOutlined/>}>退出</Button></Popconfirm>}</div></Header><Content>{user.readOnlyPreview && <Alert type="info" showIcon style={{marginBottom:16}} message={<><span>渠道后台只读预览</span> · {user.companyName || user.name} · {user.email}</>}/>}<PageErrorBoundary key={view}><React.Suspense fallback={<Card className="route-loading">正在加载页面…</Card>}>{body}</React.Suspense></PageErrorBoundary></Content></Layout></Layout>;
+      {(mobile || !collapsed)&&<div className="sidebar-profile-text"><strong>{user.name||user.email}</strong><span>{user.isSuperAdmin?'最高管理员':admin?'平台管理员':user.status==='pending'?'待完成签约':'渠道账号'}</span></div>}
+    </div></>;
+  return <Layout className="app-shell">
+    {mobile ? <Drawer placement="left" size="min(320px, 88vw)" title={admin ? '运营工作台' : '渠道工作台'}
+      rootClassName="mobile-navigation" open={menuOpen} onClose={() => setMenuOpen(false)}>
+      {sidebar}
+    </Drawer> : <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={248}>{sidebar}</Sider>}
+    <Layout><Header>
+      {mobile && <Button className="mobile-menu-button" type="text" icon={<MenuOutlined/>} aria-label="打开导航菜单"
+        aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}/>}
+      <div className="workspace-location"><span>{admin?'运营工作台':'渠道工作台'}</span><i aria-hidden="true">/</i><strong>{menu.flatMap(group=>group.children).find(item=>item.key===view)?.title}</strong></div><div className="header-actions"><LanguageSwitcher/>{user.readOnlyPreview ? <Button href="/channels">返回渠道管理</Button> : <Popconfirm title="确认退出登录？" onConfirm={onLogout}><Button icon={<LogoutOutlined/>}>退出</Button></Popconfirm>}</div></Header><Content>{user.readOnlyPreview && <Alert type="info" showIcon style={{marginBottom:16}} message={<><span>渠道后台只读预览</span> · {user.companyName || user.name} · {user.email}</>}/>}<PageErrorBoundary key={view}><React.Suspense fallback={<Card className="route-loading">正在加载页面…</Card>}>{body}</React.Suspense></PageErrorBoundary></Content></Layout></Layout>;
 }
 
 function Root({ initialUser, initialView, initialDashboard, onReady }) {

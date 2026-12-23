@@ -57,6 +57,9 @@ func validateGamReport(report map[string]any, network string, allowLegacy bool) 
 		return nil, err
 	}
 	definition := object(report["reportDefinition"])
+	if !allowLegacy && len(array(definition["filters"])) > 0 {
+		return nil, errors.New("rest_report_has_filters")
+	}
 	dimensions := stringSlice(definition["dimensions"])
 	if !reflect.DeepEqual(dimensions, gamReportDimensions) && !(allowLegacy && reflect.DeepEqual(dimensions, gamLegacyDimensions)) || !reflect.DeepEqual(stringSlice(definition["metrics"]), gamReportMetrics) || definition["reportType"] != "HISTORICAL" || definition["currencyCode"] != "USD" || definition["timeZoneSource"] != "PUBLISHER" || definition["comparisonDateRange"] != nil || definition["timePeriodColumn"] != nil {
 		return nil, errors.New("rest_report_definition_mismatch")
@@ -91,6 +94,11 @@ func (a *app) setRestReportRange(ctx context.Context, network, token, name, star
 	definition, err := validateGamReport(current, network, true)
 	if err != nil {
 		return nil, err
+	}
+	// A saved site or inventory filter would silently omit newly added links.
+	// Leave that report intact and use a clean, hidden sync report.
+	if len(array(definition["filters"])) > 0 {
+		return a.createRestReport(ctx, network, token, start, end)
 	}
 	mask := "reportDefinition.dateRange"
 	patch := map[string]any{"name": name, "reportDefinition": map[string]any{"dateRange": desired["dateRange"]}}

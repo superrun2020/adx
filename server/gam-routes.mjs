@@ -433,8 +433,16 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     adUnitResource(remote.name, row.network_code);
     if ((remote.adUnitCode && remote.adUnitCode !== row.ad_unit_code) ||
         (remote.parentAdUnit && remote.parentAdUnit !== row.parent_ad_unit)) throw new Error('created_ad_unit_mismatch');
-    db.prepare("UPDATE gam_ad_unit_creations SET status='created',provider_id=?,publish_error='',published_at=CURRENT_TIMESTAMP WHERE id=?")
-      .run(remote.name, row.id);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare("UPDATE gam_ad_unit_creations SET status='created',provider_id=?,publish_error='',published_at=CURRENT_TIMESTAMP WHERE id=?")
+        .run(remote.name, row.id);
+      if (row.domain && row.domain !== siteDomain(row.site_url)) {
+        db.prepare('INSERT INTO link_metadata(network_code,domain,is_manual,updated_by) VALUES(?,?,1,?) ON CONFLICT(network_code,domain) DO UPDATE SET is_manual=1')
+          .run(row.network_code,row.domain,actor);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
     audit(actor, 'gam.ad_unit_create', 'gam_ad_unit_creation', row.id,
       JSON.stringify({ networkCode: row.network_code, siteName: row.site_name, parentAdUnit: row.parent_ad_unit, remoteName: remote.name }), ip);
     return publicCreation(row.id);

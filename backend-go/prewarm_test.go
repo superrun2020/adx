@@ -20,7 +20,7 @@ func TestDefaultViewsArePrewarmedPerUser(t *testing.T) {
 	}{
 		{"/api/dashboard?end=" + end + "&source=rest&start=" + start, a.cachedReport(a.dashboard)},
 		{"/api/dashboard/highlights", a.cachedReport(a.dashboardHighlights)},
-		{"/api/reports?source=rest&pageSize=50&page=1&dimensions=url%2CadUnit%2CadUnitId&end=" + end + "&start=" + start, a.cachedReport(a.reports)},
+		{"/api/reports?source=rest&pageSize=50&page=1&dimensions=url%2Caccount%2Cchannel&summary=1&currentLinks=1&end=" + end + "&start=" + start, a.cachedReport(a.reports)},
 	}
 	for _, view := range paths {
 		request := httptest.NewRequest(http.MethodGet, view.path, nil)

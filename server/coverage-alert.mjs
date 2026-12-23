@@ -45,6 +45,12 @@ export function registerCoverageAlert({ db, decryptCredential, app, requireAuth,
   db.exec("CREATE TABLE IF NOT EXISTS gam_domain_channel_assignments (root_domain TEXT NOT NULL COLLATE NOCASE, channel_id INTEGER NOT NULL, effective_from TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(root_domain,effective_from))");
   if (app) app.get('/api/admin/regression/coverage-events', requireAuth, requireAdmin, (req,res) => {
     const query=req.query || {}, where=['1=1'], args=[];
+    if (query.channelId) {
+      const id=Number(query.channelId);
+      if (!/^\d+$/.test(String(query.channelId)) || !Number.isSafeInteger(id) || id<1)
+        return res.status(400).json({ok:false,error:'invalid_channel_id'});
+      where.push('e.channel_id=?'); args.push(id);
+    }
     if (query.accountId) {
       const id=Number(query.accountId);
       if (!Number.isInteger(id) || id<1) return res.status(400).json({ok:false,error:'invalid_gam_account'});

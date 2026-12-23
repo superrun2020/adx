@@ -30,7 +30,7 @@ func (a *app) warmDefaultReports() {
 	}{
 		{"/api/dashboard?start=" + monthStart + "&end=" + today + "&source=rest", a.cachedReport(a.dashboard)},
 		{"/api/dashboard/highlights", a.cachedReport(a.dashboardHighlights)},
-		{"/api/reports?start=" + monthStart + "&end=" + today + "&dimensions=url%2CadUnit%2CadUnitId&page=1&pageSize=50&source=rest", a.cachedReport(a.reports)},
+		{"/api/reports?start=" + monthStart + "&end=" + today + "&dimensions=url%2Caccount%2Cchannel&page=1&pageSize=50&source=rest&summary=1&currentLinks=1", a.cachedReport(a.reports)},
 	}
 	warmed := 0
 	for _, row := range users {
@@ -41,7 +41,8 @@ func (a *app) warmDefaultReports() {
 		for _, view := range views {
 			path := view.path
 			if u.Role == "channel" {
-				path = strings.Replace(path, "url%2CadUnit%2CadUnitId", "url%2CadUnit", 1)
+				path = strings.Replace(path, "url%2Caccount%2Cchannel", "url", 1)
+				path = strings.TrimSuffix(path, "&currentLinks=1")
 			}
 			request := httptest.NewRequest(http.MethodGet, path, nil)
 			request = request.WithContext(context.WithValue(request.Context(), userKey{}, u))
