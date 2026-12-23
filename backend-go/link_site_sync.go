@@ -67,6 +67,42 @@ func (a *app) syncGamSiteRows(ctx context.Context, account map[string]any, sites
 	return len(domains), tx.Commit()
 }
 
+// Only the Sites service is affected by this AdSense restriction. Keep
+// reporting live, retry periodically, and allow a manual refresh at any time.
+var errSitesRestricted = errors.New("gam_http_400: gam_sites_adsense_invalid")
+
+func (a *app) sitesRestricted(account map[string]any) bool {
+	c := &a.catalogCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Before(c.sitesRetry[catalogKey(account, "sites", nil)])
+}
+
+func (a *app) recordSitesResult(account map[string]any, err error) error {
+	restricted := err != nil && strings.HasPrefix(err.Error(), "gam_http_400:") && strings.Contains(strings.ToLower(err.Error()), "adsense account is invalid")
+	if err != nil && !restricted {
+		return err
+	}
+	c := &a.catalogCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := catalogKey(account, "sites", nil)
+	if !restricted {
+		delete(c.sitesRetry, key)
+		return nil
+	}
+	if c.sitesRetry == nil {
+		c.sitesRetry = make(map[string]time.Time)
+	}
+	for k, t := range c.sitesRetry {
+		if time.Now().After(t) {
+			delete(c.sitesRetry, k)
+		}
+	}
+	c.sitesRetry[key] = time.Now().Add(30 * time.Minute)
+	return errSitesRestricted
+}
+
 func (a *app) syncGamSitesForAccount(ctx context.Context, account map[string]any) (int, error) {
 	// Listing sites does not mutate the GAM report configuration.
 	token, err := a.tokenFor(ctx, account)
@@ -80,8 +116,8 @@ func (a *app) syncGamSitesForAccount(ctx context.Context, account map[string]any
 	for {
 		started := time.Now()
 		result, requestErr := a.gamRequest(ctx, network, token, "networks/"+network+"/sites", http.MethodGet, query, nil)
-		if requestErr != nil {
-			return total, requestErr
+		if err := a.recordSitesResult(account, requestErr); err != nil {
+			return total, err
 		}
 		rows := array(result["sites"])
 		written, writeErr := a.syncGamSiteRows(ctx, account, rows)
@@ -207,6 +243,9 @@ func (a *app) runScheduledGamSiteSync() {
 		return
 	}
 	for _, account := range accounts {
+		if a.sitesRestricted(account) {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		count, syncErr := a.syncGamSitesForAccount(ctx, account)
 		cancel()

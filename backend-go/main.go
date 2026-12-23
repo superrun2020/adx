@@ -174,6 +174,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/admin/channels/{id}", a.auth("admin", a.deleteChannel))
 	mux.HandleFunc("PUT /api/admin/channels/{id}", a.auth("admin", a.updateChannel))
 	mux.HandleFunc("PUT /api/admin/channels/{id}/link", a.auth("admin", gamRoute(a.assignChannelLink)))
+	mux.HandleFunc("GET /api/admin/channels/{id}/mail", a.auth("admin", a.channelMail))
+	mux.HandleFunc("POST /api/admin/channels/{id}/mail", a.auth("admin", a.channelMail))
 	mux.HandleFunc("POST /api/admin/channels/{id}/password", a.auth("admin", a.resetChannelPassword))
 	mux.HandleFunc("POST /api/admin/channels/{id}/api-secret", a.auth("admin", a.rotateChannelSecret))
 	mux.HandleFunc("GET /api/channel/api-secret", a.auth("", a.channelAPISecret))
@@ -309,30 +311,26 @@ func main() {
 		go func() {
 			a.warmDefaultReports()
 			go func() {
-				// Keep the historical backfill off the live sync tick.
-				time.Sleep(45 * time.Second)
-				a.runRevenueRoll()
-				ticker := time.NewTicker(15 * time.Minute)
-				defer ticker.Stop()
-				for range ticker.C {
-					a.runRevenueRoll()
-				}
-			}()
-			go func() {
 				for {
 					a.runScheduledGamSiteSync()
 					time.Sleep(5 * time.Minute)
 				}
 			}()
 			go a.runScheduledDiagnostics()
-			if os.Getenv("ADX_SYNC_ON_START") == "true" {
-				a.runScheduledGamSync()
-			}
+			// Both jobs use the per-account report lock. Run live sync first
+			// and backfill only after the live pass has released those locks.
 			ticker := time.NewTicker(15 * time.Minute)
 			defer ticker.Stop()
+			if os.Getenv("ADX_SYNC_ON_START") == "true" {
+				a.runScheduledGamSync()
+			} else {
+				time.Sleep(45 * time.Second)
+			}
+			a.runRevenueRoll()
 			for range ticker.C {
 				a.runScheduledGamSync()
 				go a.runScheduledDiagnostics()
+				a.runRevenueRoll()
 			}
 		}()
 	}

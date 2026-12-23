@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Col, Empty, Form, Input, Modal, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { catalogLinksWithManual, hostname, parseSubsiteList } from './link-catalog.mjs';
+import { siteReadIssue, catalogLinksWithManual, hostname, parseSubsiteList } from './link-catalog.mjs';
 import { matchingDomainAssignment, resolveChannelAssignment } from './channel-domain-catalog.mjs';
 import { sessionFetch } from './sessionFetch.js';
 
@@ -166,10 +166,10 @@ export default function LinkManager({ user }) {
             await Promise.all([
               allSites(account.id, current.signal, refresh)
                 .then(sites => { if (!current.signal.aborted) { sitesByAccount[account.id] = sites; publish(); } })
-                .catch(error => { if (!current.signal.aborted) { failures.push(account.name + '：GAM Sites 读取失败（' + error.message + '）'); publish(); } }),
+                .catch(error => { if (!current.signal.aborted) { delete sitesByAccount[account.id]; failures.push(siteReadIssue(account, error)); publish(); } }),
               api('/api/admin/gam-accounts/' + account.id + '/site-domains' + (refresh ? '?refresh=1' : ''), current.signal)
                 .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = reported.items || []; publish(); } })
-                .catch(error => { if (!current.signal.aborted) { failures.push(account.name + '：报表子域名读取失败（' + error.message + '）'); publish(); } })
+                .catch(error => { if (!current.signal.aborted) { delete reportedByAccount[account.id]; failures.push(account.networkCode + '：报表子域名读取失败（' + error.message + '）'); publish(); } })
             ]);
           }
           done += 1;
@@ -299,7 +299,7 @@ export default function LinkManager({ user }) {
         <Button type="primary" icon={<PlusOutlined/>} onClick={openCreate}>新增链接</Button></Space></div>
     <Alert type="info" showIcon message="GAM 网站与报表子域名"
       description="目录显示 GAM Sites 网站、报表中出现的子域名和本地登记的链接。GAM 后台已登记的子网站可直接保存到本站目录。"/>
-    {issues.length > 0 && <Alert type="warning" showIcon message="部分账号网站读取不完整" description={issues.join('；')} />}
+    {issues.length > 0 && <Alert type="warning" showIcon message={issues.join('；')} />}
     <Row gutter={[12, 12]}>
       <Col xs={12} md={6}><Card><Statistic title="已发现链接" value={listedRows.length}/></Card></Col>
       <Col xs={12} md={6}><Card><Statistic title="主域名" value={listedRows.length - childCount}/></Card></Col>

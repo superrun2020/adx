@@ -1,3 +1,4 @@
+import { siteReadIssue } from './link-catalog.mjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
@@ -152,7 +153,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       } while (pageToken);
       snapshot.sites = items;
       setSites(items);
-    })().catch(error => { if (!controller.signal.aborted) setInventoryError(error.message); })
+    })().catch(error => { if (!controller.signal.aborted) setInventoryError(siteReadIssue({networkCode:selectedNetwork},error)); })
       .finally(() => { if (!controller.signal.aborted) setInventoryBusy(false); });
     api(base + '/site-domains?includeLinks=1&refresh=1', options).then(result => {
       if (controller.signal.aborted) return;

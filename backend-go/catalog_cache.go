@@ -18,8 +18,9 @@ type catalogCacheEntry struct {
 	ready chan struct{}
 }
 type catalogReadCache struct {
-	mu      sync.Mutex
-	entries map[string]*catalogCacheEntry
+	mu         sync.Mutex
+	entries    map[string]*catalogCacheEntry
+	sitesRetry map[string]time.Time
 }
 
 // Authentication and permission checks run before this cache. Only successful,

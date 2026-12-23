@@ -1,3 +1,11 @@
+export function siteReadIssue(account, error) {
+  const code = account.networkCode || account.name;
+  if (error.message.includes('gam_sites_adsense_invalid') || /AdSense account is invalid/i.test(error.message)) {
+    return code + '：Google 提示 AdSense 账号无效，暂用已同步的链接和报表域名。恢复授权后可手动刷新。';
+  }
+  return code + '：GAM Sites 读取失败（' + error.message + '）';
+}
+
 export function hostname(value) {
   try {
     const text = String(value || '').trim();

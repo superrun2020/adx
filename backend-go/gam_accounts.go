@@ -429,6 +429,9 @@ func (a *app) listGamAccountSites(w http.ResponseWriter, r *http.Request) error 
 	if account["status"] != "active" {
 		return errors.New("invalid_gam_account_status")
 	}
+	if r.URL.Query().Get("refresh") != "1" && a.sitesRestricted(account) {
+		return errSitesRestricted
+	}
 	token, err := a.tokenFor(r.Context(), account)
 	if err != nil {
 		return err
@@ -439,7 +442,7 @@ func (a *app) listGamAccountSites(w http.ResponseWriter, r *http.Request) error 
 		values.Set("pageToken", page)
 	}
 	result, err := a.gamRequest(r.Context(), network, token, "networks/"+network+"/sites", http.MethodGet, values, nil)
-	if err != nil {
+	if err = a.recordSitesResult(account, err); err != nil {
 		return err
 	}
 	deleted, err := a.deletedLinkSet(r.Context(), network)

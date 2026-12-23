@@ -10,6 +10,8 @@ import {
   UploadOutlined, UserSwitchOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import ChannelMail from './ChannelMail.jsx';
+import { siteReadIssue } from './link-catalog.mjs';
 import GamAdUnitCreator from './GamAdUnitCreator.jsx';
 import NumericSortableTable from './NumericSortableTable.jsx';
 import { adminPermissionOptions, canVisit } from './navigation.js';
@@ -139,7 +141,7 @@ function ChannelDomainModal({ channel, domains, ownerNames, issues, busy, onClos
     onCancel={onClose} footer={<Button onClick={onClose}>关闭</Button>}>
     <Space direction="vertical" style={{width:'100%'}}>
       {busy && <Text type="secondary">正在后台更新。</Text>}
-      {issues.length>0&&<Alert type="warning" showIcon message="部分 GAM 账号读取失败，结果可能不完整"/>}
+      {issues.length>0&&<Alert type="warning" showIcon message={issues.join('；')}/>}
       <Table size="small" rowKey="key" dataSource={rows} pagination={{pageSize:10}} scroll={{x:680}} columns={[
         {title:'域名',dataIndex:'domain',width:230},
         {title:'GAM 账号',dataIndex:'accountName',width:130},
@@ -303,6 +305,7 @@ function Channels({ user }) {
   const [batchText,setBatchText]=useState('');
   const [batchResult,setBatchResult]=useState(null);
   const [assignBusy,setAssignBusy]=useState(false);
+  const [mailChannel,setMailChannel]=useState(null);
   const [domainModalChannel,setDomainModalChannel]=useState(null);
   const [registrations,setRegistrations]=useState([]);
   const [registrationLoading,setRegistrationLoading]=useState(false);
@@ -372,10 +375,10 @@ function Channels({ user }) {
             allChannelGamSites(account.id,controller.signal,firstPage=>{
               if(!controller.signal.aborted && !sites[account.id]){sites[account.id]=firstPage;publish();}
             },force).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;publish();}})
-              .catch(()=>{if(!controller.signal.aborted){issues.push(account.name+'：GAM Sites 读取失败');publish();}}),
+              .catch(error=>{if(!controller.signal.aborted){delete sites[account.id];issues.push(siteReadIssue(account,error));publish();}}),
             api('/api/admin/gam-accounts/'+account.id+'/site-domains'+(force?'?refresh=1':''),{signal:controller.signal,cache:'no-store'})
               .then(result=>{if(!controller.signal.aborted){reported[account.id]=result.items || [];publish();}})
-              .catch(()=>{if(!controller.signal.aborted){issues.push(account.name+'：REST 报表子域名读取失败');publish();}})
+              .catch(error=>{if(!controller.signal.aborted){delete reported[account.id];issues.push(account.networkCode+'：REST 报表子域名读取失败（'+error.message+'）');publish();}})
           ]);
         }
       };
@@ -511,7 +514,7 @@ function Channels({ user }) {
   const rotateSecret=async r=>{const {secret}=await api(`/api/admin/channels/${r.id}/api-secret`,{method:'POST'});Modal.info({title:'新的渠道 API 密钥',width:620,content:<><Alert type="warning" showIcon message="密钥已同步至渠道后台「我的 API Key」。请通过安全方式交付，并妥善保存"/><Input.TextArea value={secret} readOnly autoSize style={{marginTop:16}}/></>});load()};
   const domainColumn={key:'domains',title:'已分配链接',width:265,className:'channel-list-sites',
     render:(_,row)=>{const domains=directory.get(row.id)||[];
-      if(!domains.length)return <><span className="inventory-cell-label">已分配链接</span><Text type="secondary">{domainBusy?'正在后台更新。':domainIssues.length?'读取不完整，请刷新':'0'}</Text></>;
+      if(!domains.length)return <><span className="inventory-cell-label">已分配链接</span><Text type="secondary">{domainBusy?'正在后台更新。':domainIssues.length?'部分数据暂不可用':'0'}</Text></>;
       const names=[...new Set(domains.map(item=>item.domain))];
       return <div className="channel-site-stack">
         <span className="inventory-cell-label">已分配链接</span>
@@ -552,9 +555,10 @@ function Channels({ user }) {
       <Tag color={row.status==='active'?'green':'default'}>{row.status==='active'?'启用':'停用'}</Tag>
       {!row.internalOnly&&<Text type="secondary">{row.apiConfigured?'API 已配置':'API 未生成'}</Text>}
     </div>},
-    {title:'操作',width:200,className:'inventory-actions-cell',render:(_,row)=><div className="inventory-row-actions">
+    {title:'操作',width:255,className:'inventory-actions-cell',render:(_,row)=><div className="inventory-row-actions">
       <Button size="small" onClick={()=>show(row)}>编辑</Button>
       <Button size="small" type="text" disabled={row.status!=='active'} onClick={()=>openAssignment(row)}>分配链接</Button>
+      {!row.internalOnly&&row.email&&<Button size="small" type="text" onClick={()=>setMailChannel(row)}>邮件</Button>}
       {moreActions(channelMore(row))}
     </div>}
   ];
@@ -587,7 +591,7 @@ function Channels({ user }) {
   return <Space direction="vertical" size={16} className="page-stack channels-workspace">
     <div className="page-heading"><div><Title level={2}>渠道管理</Title></div><Space wrap><PartyASignatureSettings user={user}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>show(null)}>新建渠道</Button></Space></div>
     <Card className="channel-directory-card" title="现有渠道" extra={<Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains(true)}>刷新 GAM 域名</Button>}>
-      {domainIssues.length > 0 && <Alert type="warning" showIcon message="部分 GAM 账号读取失败，结果可能不完整"/>}
+      {domainIssues.length > 0 && <Alert type="warning" showIcon message={domainIssues.join('；')}/>}
       <Table className="channel-directory-table inventory-mobile-table" size="small" rowKey="id" dataSource={items}
         numericKeys={['sharePercent']} columns={columns} pagination={{pageSize:10,hideOnSinglePage:true}}/>
     </Card>
@@ -595,7 +599,7 @@ function Channels({ user }) {
       {pendingLinks.length>0 && <Select showSearch optionFilterProp="label" placeholder="选择目标渠道" aria-label="选择目标渠道" style={{width:220,maxWidth:'100%',marginBottom:12}}
         value={pendingChannel??undefined} onChange={setPendingChannel} disabled={Boolean(pendingBusy)} options={items.filter(item=>item.status==='active').map(item=>({value:item.id,label:item.name}))}/>}
       <Table size="small" rowKey="key" dataSource={pendingLinks} loading={domainBusy && !pendingLinks.length} pagination={{pageSize:10,hideOnSinglePage:true}}
-        locale={{emptyText:domainIssues.length?'读取不完整，请刷新':'暂无待分配链接'}} columns={[
+        locale={{emptyText:domainIssues.length?'部分数据暂不可用':'暂无待分配链接'}} columns={[
           {title:'子域名',dataIndex:'domain'},{title:'GAM 账号',dataIndex:'accountName'},{title:'Network',dataIndex:'networkCode'},
           {title:'操作',render:(_,row)=><Button size="small" loading={pendingBusy===row.key} disabled={!pendingChannel||Boolean(pendingBusy)||domainBusy} onClick={()=>assignPending(row)}>确认分配</Button>}
         ]}/>
@@ -633,7 +637,7 @@ function Channels({ user }) {
       <Form layout="vertical">
         <Space wrap size={12} style={{marginBottom:12}}>
           <Button size="small" icon={<ReloadOutlined/>} loading={domainBusy} onClick={()=>void loadDomains(true)}>刷新 GAM 域名</Button>
-          <Text type="secondary" role="status">{domainBusy?'正在刷新域名…':domainIssues.length?'读取不完整，请刷新':null}</Text>
+          <Text type="secondary" role="status">{domainBusy?'正在刷新域名…':domainIssues.length?'部分数据暂不可用':null}</Text>
         </Space>
         <Form.Item label={<Space wrap><span>网站与 GAM 账号</span><Tag><span>候选域名</span> {linkOptions.length}</Tag><Text type="secondary"><span>本次已选</span> {selectedLinks.length} / {assignmentLimit}</Text></Space>}>
           <Select mode="multiple" showSearch={{filterOption:(input,option)=>{
@@ -647,7 +651,7 @@ function Channels({ user }) {
             notFoundContent={domainBusy ? <Spin size="small"/> : '没有匹配的网站'}/>
         </Form.Item>
         {domainIssues.length>0&&<Alert showIcon type="warning" style={{marginBottom:16}}
-          message="部分账号网站读取不完整" description={domainIssues.join('；')}/>}
+          message={domainIssues.join('；')}/>}
         <Form.Item>
           <Checkbox checked={batchEnabled} onChange={event=>setBatchEnabled(event.target.checked)}>批量分配</Checkbox>
         </Form.Item>
@@ -685,6 +689,7 @@ function Channels({ user }) {
         </>}
       </Form>
     </Modal>
+    {mailChannel&&<ChannelMail key={mailChannel.id} channel={mailChannel} onClose={()=>setMailChannel(null)}/>}
     <ChannelDomainModal channel={domainModalChannel} domains={directory} ownerNames={ownerNames} issues={domainIssues} busy={domainBusy} onClose={()=>setDomainModalChannel(null)}/>
     <Drawer title={editing?'编辑渠道':'新建渠道'} open={open} onClose={()=>setOpen(false)} width={520} destroyOnClose>
       {editing ? <Tabs key={editing.id} items={[

@@ -1,0 +1,10 @@
+.channel-mail .mail-contact,.channel-mail .mail-compose{display:grid;gap:10px;background:#f4f7fc;padding:16px;border-radius:10px;overflow-wrap:anywhere}
+.channel-mail .mail-contact strong{font-size:17px;color:#14294b}
+.channel-mail .mail-contact>span:last-child,.channel-mail time{font-size:12px;color:#556887}
+.channel-mail .mail-actions,.channel-mail .mail-subject{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px 0}
+.channel-mail .mail-subject{width:100%;border:0;background:white;border-bottom:1px solid #e6ebf2;color:#243857;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.channel-mail .mail-subject:hover{background:#f6f9fe;color:#175dce}
+.channel-mail .mail-reader,.channel-mail .mail-compose{margin:18px 0;overflow-wrap:anywhere}
+.channel-mail .mail-text{white-space:pre-wrap;line-height:1.8;margin-top:16px}
+.channel-mail .mail-loading{text-align:center;padding:30px}
+.channels-workspace .inventory-row-actions{flex-wrap:wrap}
