@@ -36,17 +36,19 @@ function AccountDomains({ user }) {
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
+  const keyword = search.trim().toLowerCase();
+  const visible = items.filter(row => row.domain.toLowerCase().includes(keyword))
+    .map(({domain, assignedAt}, index) => ({key: domain + ':' + index, domain, assignedAt}));
   return <Space direction="vertical" size={16} className="page-stack">
     <div className="page-heading"><Title level={2}>我的链接</Title><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></div>
     <Card className="publisher-site-list" title={<Space><LinkOutlined/>已分配网站<Tag>{items.length}</Tag></Space>}
-      extra={<Input.Search allowClear placeholder="搜索网站或账号" value={search} onChange={e=>setSearch(e.target.value)}/>}>
-      <Table size="middle" loading={loading && !items.length} rowKey={row=>row.networkCode+':'+row.domain}
-        pagination={{pageSize:12,hideOnSinglePage:true}} scroll={{x:650}}
+      extra={<Input.Search allowClear placeholder="搜索网站域名" value={search} onChange={e=>setSearch(e.target.value)}/>}>
+      <Table size="middle" loading={loading && !items.length}
+        pagination={{pageSize:12,hideOnSinglePage:true}}
         locale={{emptyText:<Empty description={search?'没有匹配的网站':'后台尚未分配网站'}/>}}
-        dataSource={items.filter(row=>[row.domain,row.accountName,row.networkCode].some(v=>String(v||'').toLowerCase().includes(search.trim().toLowerCase())))}
+        dataSource={visible}
         columns={[
           {title:'网站域名',dataIndex:'domain',render:value=><Text strong copyable>{value}</Text>},
-          {title:'GAM 账号',render:(_,row)=><Space direction="vertical" size={0}><Text>{row.accountName||'—'}</Text><Text type="secondary">{row.networkCode}</Text></Space>},
           {title:'分配时间',dataIndex:'assignedAt'}
         ]}/>
     </Card>

@@ -135,7 +135,8 @@ func assignedSitesSQL() string {
 
 func (a *app) channelDomains(w http.ResponseWriter, r *http.Request) {
 	channelID := currentUser(r).ChannelID.Int64
-	sql := "SELECT * FROM (" + assignedSitesSQL() + ") sites WHERE channelId=? ORDER BY domain"
+	// Keep GAM identifiers and ads.txt in the operations catalog only.
+	sql := "SELECT domain,assignedAt FROM (" + assignedSitesSQL() + ") sites WHERE channelId=? ORDER BY domain,assignedAt"
 	rows, err := queryMaps(a.db, sql, channelID)
 	if err != nil {
 		writeError(w, 500, "channel_domains_unavailable")

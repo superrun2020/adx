@@ -384,6 +384,13 @@ func TestChannelDomainsIncludeOperationsLinkAssignments(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("news.example.com")) {
 		t.Fatalf("assigned site missing: status=%d body=%s", response.Code, response.Body.String())
 	}
+	var result struct{ Items []map[string]any }
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.Items) != 1 {
+		t.Fatalf("unexpected channel domains: %s", response.Body.String())
+	}
+	if row := result.Items[0]; len(row) != 2 || row["domain"] != "news.example.com" || row["assignedAt"] == nil {
+		t.Fatalf("channel links should return only domain and assignment time: %v", row)
+	}
 	if _, err := a.db.Exec("UPDATE link_metadata SET channel_id=1 WHERE domain='news.example.com'"); err != nil {
 		t.Fatal(err)
 	}
