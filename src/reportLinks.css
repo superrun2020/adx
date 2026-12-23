@@ -1,11 +1,14 @@
 .report-domain-title,.report-imports{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 .report-domain-title{justify-content:space-between}
 .report-domain-title .ant-btn{height:auto;padding:0;font-size:12px;line-height:1.25}
-.report-totals{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;border:1px solid #e1e8f2;border-radius:12px;overflow:hidden;background:#e1e8f2}
+.report-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;border:1px solid #e1e8f2;border-radius:12px;overflow:hidden;background:#e1e8f2}
 .report-totals>div{padding:15px 20px;background:white;color:#526782;font-size:13px}
 .report-totals>div:first-child{background:#eff5ff}
 .report-totals strong{display:block;margin-top:6px;color:#172f50;font-size:clamp(16px,1.35vw,24px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .report-totals>div:first-child strong{color:#2355b6}
+.report-delta{color:#536982;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.report-explorer details{overflow-wrap:anywhere}
+.report-explorer summary{cursor:pointer;color:#2355b6}
 .report-imports{margin-bottom:10px;color:#516680;font-size:12px;font-variant-numeric:tabular-nums}
 .report-imports span:not(:first-child){background:#f3f6fa;border-radius:5px;padding:3px 7px}
 .report-account small{display:block;color:#536982;font-size:12px;font-variant-numeric:tabular-nums}

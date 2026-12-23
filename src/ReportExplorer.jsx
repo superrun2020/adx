@@ -43,6 +43,7 @@ const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(
 const defaultDimensions = admin => admin ? ['url','account','channel'] : ['url'];
 const reportMoney = value => Math.abs(Number(value)) > 0 && Math.abs(Number(value)) < 0.01
   ? '$' + Number(value).toFixed(6) : money(value);
+const snapshotMoney = value => value == null ? '—' : reportMoney(value);
 const syncTime = stamp => new Date(stamp.replace(' ','T')+'Z').toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}).slice(0,16);
 const width = { date:115, hour:75, account:170, channel:140, advertiser:150, bd:130,
   url:240, country:90, adUnit:240, adUnitId:150 };
@@ -190,7 +191,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     setExporting(true);
     try {
       const query = params(selectedDimensions,1,50000,{
-        metrics:selectedMetrics.join(','),
+        metrics:selectedMetrics.join(','), ledger:'1',
         ...(selectedDate && selectedDimensions.includes('date') ? {drill:JSON.stringify({date:selectedDate})} : {}),
         ...(sort ? { sortBy:sort.key, sortDir:sort.direction } : {})
       });
@@ -208,11 +209,26 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       : key==='account' && admin && accountFor(value)?.networkCode
         ? <span className="report-account">{accountFor(value).name}<small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
-  const rollbackColumns = !unitDetail && selectedDimensions.includes('url') ? [
-    {title:'回退金额',dataIndex:'rollbackRevenue',width:135,align:'right',render:value=>reportMoney(value)},
-    {title:'回退后原始流水',dataIndex:'postRollbackRevenue',width:155,align:'right',render:value=>reportMoney(value)},
+  const showLedger = !unitDetail && !applied.country && applied.hour === '' &&
+    !selectedDimensions.some(key=>['hour','country'].includes(key));
+  const rollbackColumns = showLedger ? [
+    {title:admin?'首次流水':'首次收入',dataIndex:'firstRevenue',render:snapshotMoney},
+    {title:'回退金额',dataIndex:'rollbackRevenue',render:(value,row)=><>
+      <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{snapshotMoney(value)}</Text>
+      {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
+    </>},
+    {title:'数据状态',dataIndex:'dataStatus',render:(value,row)=><Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>
+      {value}{row.baselineIncomplete&&row.rollbackRevenue==null?' · 缺少基准':row.baselineIncomplete||Number(row.baselineOnly)>0?' · 部分可比':''}</Tag>},
   ] : [];
-  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns,...metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); })];
+  const metrics = metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); });
+  if (showLedger && selectedMetrics.includes('revenue')) {
+    const current = metrics.find(column=>column.dataIndex==='revenue');
+    current.title=<NumericSortHeader label={admin?'回退后原始流水':'回退后收入'} direction={sort?.key==='revenue'?sort.direction:''}
+      onSort={direction=>{setPage(1);setSort({key:'revenue',direction});}}/>;
+    current.render=(value,row)=><div><strong>{reportMoney(value)}</strong>
+      {row.diffAmount!=null && <div className="report-delta">净变动 {snapshotMoney(row.diffAmount)}</div>}</div>;
+  }
+  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns,...metrics];
   const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7
     : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
@@ -222,6 +238,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   }));
   const dailyColumns = [{title:'日期',dataIndex:'date',width:130,fixed:'left'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),
+    ...(['adUnit','adUnitId','country','hour'].includes(dailyBreakdown)?[]:rollbackColumns),
     ...metricColumns(selectedMetrics,admin,dailySort,value => { setDailyPage(1); setDailySort(value); })];
   return <Space direction="vertical" size={16} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
@@ -282,9 +299,17 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
     {summary && <div className="report-totals">
-      {[[admin?'原始流水':'收入',reportMoney(summary.revenue)],['回退金额',reportMoney(summary.rollbackRevenue)],['回退后原始流水',reportMoney(summary.postRollbackRevenue)],['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
+      {[...(showLedger?[[admin?'首次流水':'首次收入',snapshotMoney(summary.firstRevenue)],['回退金额',snapshotMoney(summary.rollbackRevenue)],
+          ['净变动',snapshotMoney(summary.diffAmount)],[admin?'回退后原始流水':'回退后收入',reportMoney(summary.revenue)]]:[[admin?'原始流水':'收入',reportMoney(summary.revenue)]]),
+          ['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
         ['展示次数',number(summary.impressions)],['匹配率',summary.requests?pct(100*summary.matchedRequests/summary.requests):'—']].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+    </div>}
+    {showLedger && <div className="recon-note">
+      回退金额按数据日、账号、渠道和网站分别累计首次至当前的下降额。净变动含回升。{summary?.baselineIncomplete||Number(summary?.baselineOnly)>0?'部分数据缺少早期快照，仅统计可比记录。':''}
+      {admin && <details><summary>数据来源与接口</summary>GET /api/reports · {applied.source==='rest'?'GAM REST v1':'GAM REST v1 与导入记录'} · USD<br/>
+        POST networks/…/reports/…:run → GET networks/…/reports/…/results/…:fetchRows · AD_EXCHANGE_REVENUE<br/>
+        付款单核减在账单中心单独核对。</details>}
     </div>}
     <Card className="report-results-card" title="收益明细" extra={<Space><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
       {selectedDate && <Button size="small" onClick={() => { setPage(1); setSelectedDate(null); }}>全部日期</Button>}</Space>}>

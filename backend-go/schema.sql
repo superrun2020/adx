@@ -393,3 +393,119 @@ CREATE TABLE IF NOT EXISTS adx_monthly_bill_reports (
 CREATE TABLE IF NOT EXISTS adx_gam_report_domains (
     network_code TEXT NOT NULL, domain TEXT NOT NULL, PRIMARY KEY(network_code,domain)
 );
+
+
+CREATE TABLE IF NOT EXISTS revenue_pull_batches (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ origin VARCHAR(16) NOT NULL,
+ run_id BIGINT NOT NULL,
+ pull_date DATE NOT NULL,
+ source_file VARCHAR(512) NOT NULL,
+ pulled_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(origin,run_id)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_raw_snapshots (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ pull_batch_id BIGINT NOT NULL,
+ pull_date DATE NOT NULL,
+ stat_date CHAR(10) NOT NULL,
+ site_domain VARCHAR(253) NOT NULL,
+ account_id VARCHAR(512) NOT NULL,
+ channel_id BIGINT NOT NULL,
+ source_kind CHAR(1) NOT NULL,
+ raw_revenue DECIMAL(24,9) NOT NULL,
+ upstream_payable DECIMAL(24,9) NOT NULL,
+ channel_settlement DECIMAL(24,9) NOT NULL,
+ requests BIGINT NOT NULL,
+ matched_requests BIGINT NOT NULL,
+ impressions BIGINT NOT NULL,
+ clicks BIGINT NOT NULL,
+ UNIQUE(pull_batch_id,stat_date,site_domain,account_id,channel_id,source_kind),
+ FOREIGN KEY(pull_batch_id) REFERENCES revenue_pull_batches(id)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_period_locks (
+ original_month CHAR(7) PRIMARY KEY,
+ locked_by VARCHAR(320) NOT NULL,
+ locked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS revenue_daily_keys (
+ stat_date CHAR(10) NOT NULL,
+ site_domain VARCHAR(253) NOT NULL,
+ account_id VARCHAR(512) NOT NULL,
+ channel_id BIGINT NOT NULL,
+ source_kind CHAR(1) NOT NULL,
+ first_id BIGINT NOT NULL,
+ latest_id BIGINT NOT NULL,
+ observed_id BIGINT NOT NULL,
+ UNIQUE(stat_date,site_domain,account_id,channel_id,source_kind),
+ FOREIGN KEY(first_id) REFERENCES revenue_raw_snapshots(id),
+ FOREIGN KEY(latest_id) REFERENCES revenue_raw_snapshots(id),
+ FOREIGN KEY(observed_id) REFERENCES revenue_raw_snapshots(id)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_adjustments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ original_month CHAR(7) NOT NULL,
+ apply_month CHAR(7) NOT NULL,
+ channel_id BIGINT NOT NULL,
+ site_domain VARCHAR(253) NOT NULL,
+ account_id VARCHAR(512) NOT NULL,
+ adjustment_type VARCHAR(16) NOT NULL,
+ reference_no VARCHAR(160) NOT NULL UNIQUE,
+ raw_diff DECIMAL(24,9) NOT NULL,
+ upstream_diff DECIMAL(24,9) NOT NULL,
+ channel_diff DECIMAL(24,9) NOT NULL,
+ remark VARCHAR(1000) NOT NULL,
+ created_by VARCHAR(320) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CHECK (adjustment_type IN ('日常清洗','月结回扣','坏账','手动调账')),
+ CHECK (original_month<apply_month AND raw_diff<>0),
+ FOREIGN KEY(original_month) REFERENCES revenue_period_locks(original_month)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_alert_settings (
+ id INT PRIMARY KEY,
+ threshold_percent DECIMAL(7,4) NOT NULL DEFAULT 5,
+ CHECK (id=1 AND threshold_percent BETWEEN 0 AND 100)
+);
+INSERT OR IGNORE INTO revenue_alert_settings(id) VALUES(1);
+
+CREATE TABLE IF NOT EXISTS revenue_rollback_alerts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ pull_batch_id BIGINT NOT NULL,
+ stat_date CHAR(10) NOT NULL,
+ channel_id BIGINT NOT NULL,
+ previous_revenue DECIMAL(24,9) NOT NULL,
+ current_revenue DECIMAL(24,9) NOT NULL,
+ threshold_percent DECIMAL(7,4) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(pull_batch_id,stat_date,channel_id),
+ FOREIGN KEY(pull_batch_id) REFERENCES revenue_pull_batches(id)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_roll_days (
+ account_id BIGINT NOT NULL,
+ stat_date CHAR(10) NOT NULL,
+ pull_date CHAR(10) NOT NULL,
+ PRIMARY KEY(account_id,stat_date)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_bill_basis (
+ bill_id BIGINT PRIMARY KEY,
+ batch_cutoff BIGINT NOT NULL
+);
+
+CREATE VIEW IF NOT EXISTS revenue_daily_current AS
+SELECT k.stat_date,k.site_domain,k.account_id,k.channel_id,k.source_kind,k.first_id,k.latest_id,k.observed_id,
+ f.raw_revenue first_raw_revenue,f.channel_settlement first_channel_settlement,
+ s.raw_revenue,s.raw_revenue-f.raw_revenue diff_amount,s.upstream_payable,
+ s.upstream_payable-s.channel_settlement platform_fee,s.channel_settlement,
+ s.requests,s.matched_requests,s.impressions,s.clicks,1000*s.raw_revenue/NULLIF(s.impressions,0) ecpm,
+ s.pull_date,s.pull_batch_id,o.raw_revenue observed_revenue,
+ CASE WHEN p.original_month IS NOT NULL THEN '已关账' WHEN s.raw_revenue<f.raw_revenue THEN '已核减' ELSE '预估中' END data_status
+ FROM revenue_daily_keys k JOIN revenue_raw_snapshots f ON f.id=k.first_id
+ JOIN revenue_raw_snapshots s ON s.id=k.latest_id JOIN revenue_raw_snapshots o ON o.id=k.observed_id
+ LEFT JOIN revenue_period_locks p ON p.original_month=SUBSTR(k.stat_date,1,7);

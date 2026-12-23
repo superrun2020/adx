@@ -25,6 +25,9 @@ const (
 )
 
 type billWorkflow struct {
+	singleRate       decimal.Decimal
+	rateSeen         bool
+	AdjustmentUSD    decimal.Decimal            `json:"adjustmentUsd"`
 	MissingStatement bool                       `json:"missingStatement,omitempty"`
 	Amount           *billAmount                `json:"amount,omitempty"`
 	CanDispatch      bool                       `json:"canDispatch,omitempty"`
@@ -215,6 +218,12 @@ func monthWorkflows(ctx context.Context, reader workflowReader, month string) ([
 					item.CanDispatch = false
 				}
 			} else {
+				if !item.rateSeen {
+					item.singleRate = fxRate
+					item.rateSeen = true
+				} else if !item.singleRate.Equal(fxRate) {
+					item.singleRate = decimal.Zero
+				}
 				adjusted := net.Channel.Sub(allocated)
 				allocated = net.Channel
 				item.ByCurrency[currency] = item.ByCurrency[currency].Add(adjusted)
@@ -227,6 +236,9 @@ func monthWorkflows(ctx context.Context, reader workflowReader, month string) ([
 		item.ProofFileName, item.ProofUploaded = proofName, nullableString(proofUploaded)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := applyWorkflowAdjustments(ctx, reader, month, byChannel, &order); err != nil {
 		return nil, err
 	}
 	items := make([]billWorkflow, 0, len(order))
@@ -302,6 +314,10 @@ func (a *app) dispatchChannelBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if err = lockUnitDays(ctx, tx); err != nil {
+		a.billingError(w, err)
+		return
+	}
 	if err = refreshBillMonthTx(ctx, tx, month); err != nil {
 		a.billingError(w, err)
 		return
@@ -339,6 +355,35 @@ func (a *app) dispatchChannelBill(w http.ResponseWriter, r *http.Request) {
 	if bill.MissingStatement || bill.Amount == nil || bill.AmountUSD == nil {
 		writeError(w, 409, "bill_statement_required")
 		return
+	}
+	if !bill.CanDispatch || !bill.Amount.Value.IsPositive() || !bill.AmountUSD.IsPositive() {
+		writeError(w, 409, "bill_balance_not_payable")
+		return
+	}
+	var missing int
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM adx_monthly_bills b LEFT JOIN adx_payment_statements p ON p.network_code=b.network_code AND p.bill_month=b.bill_month AND p.currency=b.currency WHERE b.bill_month=? AND p.network_code IS NULL`, month).Scan(&missing)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	unbilled, err := missingMonthlyAccounts(ctx, tx, month)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	if missing > 0 || unbilled {
+		writeError(w, 409, "bill_statement_required")
+		return
+	}
+	if _, err = tx.ExecContext(ctx, insertOnce("INSERT INTO revenue_period_locks(original_month,locked_by) VALUES(?,?)", "original_month"), month, currentUser(r).Email); err != nil {
+		a.billingError(w, err)
+		return
+	}
+	if mysqlBackend {
+		if _, err = tx.ExecContext(ctx, "UPDATE adx_storage_state SET revision=revision+1 WHERE id=2"); err != nil {
+			a.billingError(w, err)
+			return
+		}
 	}
 	amount := *bill.Amount
 	usdAmount := *bill.AmountUSD

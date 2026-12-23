@@ -132,6 +132,10 @@ func billOwnerStamp(o billingOwners) string {
 
 // Lock the bill headers in a stable order for both refresh and dispatch.
 func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
+	lockedMonth, err := monthLocked(ctx, tx, month)
+	if err != nil || lockedMonth {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.network_code,b.fx_rate,s.account_key,s.owner_stamp
  FROM adx_monthly_bills b JOIN adx_bill_source_snapshots s ON s.bill_id=b.id
  WHERE b.bill_month=? AND b.updated_by='gam-monthly-billing' ORDER BY b.id`+dbSQL("", " FOR UPDATE"), month)
@@ -166,7 +170,14 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 		if err != nil {
 			return err
 		}
+		revised, version, err := revisedBillDays(ctx, tx, b.id, b.account, month)
+		if err != nil {
+			return err
+		}
 		stamp := billOwnerStamp(owners)
+		if version > 0 {
+			stamp = sha256Hex(fmt.Sprintf("%s:%d", stamp, version))
+		}
 		if b.stamp == stamp {
 			continue
 		}
@@ -178,9 +189,14 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 		if err := json.Unmarshal(payload, &stored); err != nil {
 			return err
 		}
-		facts := make([]monthlyRevenueFact, len(stored))
-		for i, v := range stored {
-			facts[i] = monthlyRevenueFact{v.Date, v.Domain, v.Unit, v.USD}
+		facts := make([]monthlyRevenueFact, 0, len(stored))
+		for _, v := range stored {
+			if _, ok := revised[v.Date]; !ok {
+				facts = append(facts, monthlyRevenueFact{v.Date, v.Domain, v.Unit, v.USD})
+			}
+		}
+		for _, changes := range revised {
+			facts = append(facts, changes...)
 		}
 		totals, byOwner, err := monthlyBillAllocations(ctx, tx, facts, b.account, owners)
 		if err != nil {
@@ -193,7 +209,12 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 			return err
 		}
 		if !gross.Equal(bill.Gross) || !upstream.Equal(bill.Upstream) {
-			return fmt.Errorf("bill %d source totals changed", b.id)
+			if len(revised) == 0 {
+				return fmt.Errorf("bill %d source totals changed", b.id)
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE adx_monthly_bills SET gross=?,upstream=?,upstream_percent=? WHERE id=?", bill.Gross, bill.Upstream, bill.UpstreamPercent, b.id); err != nil {
+				return err
+			}
 		}
 		lockedRows, err := tx.QueryContext(ctx, "SELECT channel_id FROM adx_channel_monthly_bills WHERE bill_month=?", month)
 		if err != nil {
@@ -271,6 +292,9 @@ func (a *app) refreshBillMonth(ctx context.Context, month string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := lockUnitDays(ctx, tx); err != nil {
+		return err
+	}
 	if err := refreshBillMonthTx(ctx, tx, month); err != nil {
 		return err
 	}

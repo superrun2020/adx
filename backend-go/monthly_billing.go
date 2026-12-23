@@ -292,6 +292,13 @@ func (a *app) generateMonthlyBill(ctx context.Context, account map[string]any, m
 		return err
 	}
 	defer tx.Rollback()
+	if err = lockUnitDays(ctx, tx); err != nil {
+		return err
+	}
+	locked, err := monthLocked(ctx, tx, month.Format("2006-01"))
+	if err != nil || locked {
+		return err
+	}
 	owners, err := readBillingOwners(ctx, tx, network)
 	if err != nil {
 		return err
@@ -320,6 +327,9 @@ func (a *app) generateMonthlyBill(ctx context.Context, account map[string]any, m
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO adx_bill_source_snapshots(bill_id,account_key,owner_stamp,facts) VALUES(?,?,?,?)", id, accountKey, billOwnerStamp(owners), payload); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO revenue_bill_basis(bill_id,batch_cutoff) SELECT ?,COALESCE(MAX(id),0) FROM revenue_pull_batches", id); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

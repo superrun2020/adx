@@ -246,11 +246,19 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if previousErr != nil {
 			return nil, previousErr
 		}
+		pullDate, err := localGamDate(timezone, 0)
+		if err != nil {
+			return nil, err
+		}
+		pull := revenuePull{origin: "gam", run: runID, date: pullDate, start: start, end: end, account: accountKey, file: "gam-rest:" + code + ":" + start + "_" + end}
 		if len(facts) == 0 {
 			if hadFacts {
 				return nil, errors.New("empty_report_would_remove_facts")
 			}
-			if err = tx.Rollback(); err != nil {
+			if err = recordRevenuePull(ctx, tx, pull); err != nil {
+				return nil, err
+			}
+			if err = tx.Commit(); err != nil {
 				return nil, err
 			}
 			if result.reportName != importString(account["rest_report_name"]) {
@@ -260,6 +268,31 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			}
 			_, err = a.db.ExecContext(ctx, "UPDATE soap_sync_runs SET status='success',stage='complete',rows_written=0,timings_json=?,finished_at=CURRENT_TIMESTAMP WHERE id=?", marshalText(timings), runID)
 			return map[string]any{"rows": 0, "start": start, "end": end, "revenue": 0, "moneyDivisor": intMap(account, "rest_money_divisor"), "timingsMs": timings}, err
+		}
+		if hadFacts && start != end {
+			days, err := tx.QueryContext(ctx, "SELECT DISTINCT report_date FROM "+dbSQL("revenue_facts", "adx_unit_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
+			if err != nil {
+				return nil, err
+			}
+			seen := map[string]bool{}
+			for k := range resolved {
+				seen[k.date] = true
+			}
+			for days.Next() {
+				var day string
+				if err = days.Scan(&day); err != nil {
+					days.Close()
+					return nil, err
+				}
+				if !seen[day] {
+					days.Close()
+					return nil, errors.New("incomplete_report_would_remove_day")
+				}
+			}
+			days.Close()
+			if err = days.Err(); err != nil {
+				return nil, err
+			}
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
 		if err != nil {
@@ -286,6 +319,9 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			}
 		}
 		if err = refreshUnitDays(ctx, tx, start, end); err != nil {
+			return nil, err
+		}
+		if err = recordRevenuePull(ctx, tx, pull); err != nil {
 			return nil, err
 		}
 		if err = tx.Commit(); err != nil {

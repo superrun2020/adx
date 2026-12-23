@@ -137,6 +137,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/domain-share-rules", a.auth("admin", a.createDomainShareRule))
 	mux.HandleFunc("PUT /api/admin/domain-share-rules/{id}", a.auth("admin", a.updateDomainShareRule))
 	mux.HandleFunc("GET /api/admin/channels", a.auth("admin", a.channels))
+	mux.HandleFunc("GET /api/admin/billing/reconciliation", a.auth("admin", a.reconciliation))
+	mux.HandleFunc("POST /api/admin/billing/reconciliation", a.auth("admin", a.reconciliation))
 	mux.HandleFunc("GET /api/admin/billing", a.auth("admin", a.listMonthlyBills))
 	mux.HandleFunc("GET /api/admin/billing/current-links", a.auth("admin", a.listCurrentBillingLinks))
 	mux.HandleFunc("PUT /api/admin/billing/{id}/payment-statement", a.auth("admin", a.savePaymentStatement))
@@ -306,6 +308,16 @@ func main() {
 		}()
 		go func() {
 			a.warmDefaultReports()
+			go func() {
+				// Keep the historical backfill off the live sync tick.
+				time.Sleep(45 * time.Second)
+				a.runRevenueRoll()
+				ticker := time.NewTicker(15 * time.Minute)
+				defer ticker.Stop()
+				for range ticker.C {
+					a.runRevenueRoll()
+				}
+			}()
 			go func() {
 				for {
 					a.runScheduledGamSiteSync()

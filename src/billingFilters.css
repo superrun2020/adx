@@ -40,3 +40,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+.recon-note {margin-top:12px;color:#52617a;font-size:13px;line-height:1.75;overflow-wrap:anywhere}
+.recon-note summary {color:#135bb0;cursor:pointer}
+.recon-note code {display:block;padding:8px 0}

@@ -310,7 +310,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			}
 		}
 	}
-	adminAggregates := ""
+	adminAggregates := ",ROUND(SUM(rf.revenue),6) grossRevenue"
 	source := "revenue_facts rf"
 	var sourceArgs []any
 	if mysqlBackend {
@@ -324,7 +324,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			upstreamAverage = weightedShareSQL(upstream)
 			channelAverage = weightedShareSQL(channelRuleShareSQL("rf"))
 		}
-		adminAggregates = ",ROUND(SUM(rf.revenue),6) grossRevenue,ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
+		adminAggregates += ",ROUND(SUM(rf.revenue*(" + upstream + ")/100.0),6) upstreamRevenue," +
 			"ROUND(" + upstreamAverage + ",2) upstreamSharePercent,ROUND(" + channelAverage + ",2) channelSharePercent"
 	}
 	// Unassigned links still carry a source FK. Show and filter by settlement owner.
@@ -333,19 +333,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		channelJoin = " LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted')"
 	}
 	includeSummary := !export && q.Get("summary") == "1"
-	rollbackAmount := 0.0
-	rollbackByDomain := map[string]float64{}
-	if includeSummary {
-		var rollbackErr error
-		rollbackAmount, rollbackErr = a.reportRollbackAmount(r.Context(), start, end, q, u, isAdmin)
-		if rollbackErr != nil {
-			log.Printf("report_rollback_lookup_failed: %v", rollbackErr)
-		}
-		rollbackByDomain, rollbackErr = a.reportRollbackByDomain(r.Context(), start, end, q, u, isAdmin)
-		if rollbackErr != nil {
-			log.Printf("report_rollback_domain_lookup_failed: %v", rollbackErr)
-		}
-	}
+	ledger := supportsDailyLedger(q, dimensions)
 	summaryAggregate := ""
 	if includeSummary {
 		// Round once after summing all qualifying groups, never per page or per link.
@@ -360,9 +348,18 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + " " +
 		"FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
+	if ledger {
+		source = ledgerReportSource(source)
+		sourceArgs = append(sourceArgs, start, end)
+		from := " FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id WHERE " + strings.Join(where, " AND ")
+		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary)
+	}
 	grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows"
 	if includeSummary {
 		grouped += ",SUM(requests) OVER() totalRequests,SUM(matchedRequests) OVER() totalMatched,SUM(impressions) OVER() totalImpressions,ROUND(SUM(summaryAmount) OVER(),6) totalRevenue"
+		if ledger {
+			grouped += ",SUM(baselineOnly) OVER() totalOnly,SUM(firstRevenue) OVER() totalFirst,SUM(rollbackRevenue) OVER() totalRollback,SUM(ledgerCount) OVER() totalLedger,SUM(baselineCount) OVER() totalBaseline,SUM(lockedCount) OVER() totalLocked"
+		}
 	}
 	grouped += " FROM grouped"
 	if len(metricWhere) > 0 {
@@ -404,9 +401,18 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	for _, row := range rows {
 		if includeSummary {
 			if total == 0 {
-				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"]), "rollbackRevenue": rollbackAmount, "postRollbackRevenue": numberValue(row["totalRevenue"]) - rollbackAmount}
+				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"])}
+				if ledger {
+					summary["baselineOnly"] = row["totalOnly"]
+					summary["firstRevenue"] = row["totalFirst"]
+					summary["rollbackRevenue"] = row["totalRollback"]
+					summary["ledgerCount"] = row["totalLedger"]
+					summary["baselineCount"] = row["totalBaseline"]
+					summary["lockedCount"] = row["totalLocked"]
+					reportLedgerFields(summary, numberValue(row["totalRevenue"]))
+				}
 			}
-			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "summaryAmount"} {
+			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "totalOnly", "totalFirst", "totalRollback", "totalLedger", "totalBaseline", "totalLocked", "summaryAmount"} {
 				delete(row, key)
 			}
 		}
@@ -435,14 +441,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		row["mainDomain"] = main
 		row["domainType"] = kind
-		accountKey := strings.ToLower(importString(row["account"]))
-		rollbackKey := accountKey + "\x00" + strings.ToLower(domain)
-		rowRollback, rollbackFound := rollbackByDomain[rollbackKey]
-		if !rollbackFound || accountKey == "" {
-			rowRollback = rollbackByDomain["\x00"+strings.ToLower(domain)]
+		if ledger {
+			reportLedgerFields(row, revenue)
 		}
-		row["rollbackRevenue"] = rowRollback
-		row["postRollbackRevenue"] = revenue - rowRollback
 		if _, present := row["adUnit"]; present {
 			row["adUnitArchived"] = isArchivedReportUnit(row, archivedUnits)
 		}
@@ -475,6 +476,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 					columns = append(columns, key)
 				}
 			}
+		}
+		if ledger && q.Get("ledger") == "1" {
+			columns = append(columns, "firstRevenue", "diffAmount", "rollbackRevenue", "postRollbackRevenue", "dataStatus")
 		}
 		var output bytes.Buffer
 		output.Write([]byte{0xef, 0xbb, 0xbf})

@@ -48,10 +48,10 @@ func (a *app) checkPlatformSchema() error {
 		return fmt.Errorf("AdX report cache schema is incomplete: %w", err)
 	}
 	var tables int
-	if err := a.db.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('revenue_facts','adx_monthly_bills','adx_monthly_bill_links','adx_monthly_bill_reports','adx_channel_monthly_bills','adx_unit_daily','adx_report_daily','adx_storage_state','adx_gam_report_domains','coverage_period_runs','coverage_period_alerts','coverage_unit_alerts','adx_payment_statements','adx_bill_source_snapshots')").Scan(&tables); err != nil {
+	if err := a.db.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('revenue_facts','adx_monthly_bills','adx_monthly_bill_links','adx_monthly_bill_reports','adx_channel_monthly_bills','adx_unit_daily','adx_report_daily','adx_storage_state','adx_gam_report_domains','coverage_period_runs','coverage_period_alerts','coverage_unit_alerts','adx_payment_statements','adx_bill_source_snapshots','revenue_pull_batches','revenue_raw_snapshots','revenue_period_locks','revenue_daily_keys','revenue_daily_current','revenue_adjustments','revenue_alert_settings','revenue_rollback_alerts','revenue_roll_days','revenue_bill_basis')").Scan(&tables); err != nil {
 		return err
 	}
-	if tables != 14 {
+	if tables != 24 {
 		return fmt.Errorf("AdX MySQL schema migration is incomplete")
 	}
 	return a.ensureAdmin()

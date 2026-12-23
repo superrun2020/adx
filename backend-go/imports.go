@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type importField struct {
@@ -298,6 +299,11 @@ func (a *app) importRows(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
+		serverError(w, err)
+		return
+	}
+	pull := revenuePull{origin: "import", run: id, date: time.Now().UTC().Add(8 * time.Hour).Format(time.DateOnly), start: firstDate, end: lastDate, channel: channel, file: file}
+	if err = recordRevenuePull(r.Context(), tx, pull); err != nil {
 		serverError(w, err)
 		return
 	}

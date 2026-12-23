@@ -39,17 +39,20 @@ type billInput struct {
 }
 
 type billLink struct {
-	Domain       string          `json:"domain"`
-	ChannelID    int64           `json:"channelId"`
-	ChannelName  string          `json:"channelName"`
-	SharePercent decimal.Decimal `json:"sharePercent"`
-	Gross        decimal.Decimal `json:"gross"`
-	Upstream     decimal.Decimal `json:"upstream"`
-	Payout       decimal.Decimal `json:"payout"`
-	PayoutUSD    decimal.Decimal `json:"payoutUsd"`
+	NetPayout    *decimal.Decimal `json:"netPayout,omitempty"`
+	Ledger       *ledgerAmounts   `json:"ledger,omitempty"`
+	Domain       string           `json:"domain"`
+	ChannelID    int64            `json:"channelId"`
+	ChannelName  string           `json:"channelName"`
+	SharePercent decimal.Decimal  `json:"sharePercent"`
+	Gross        decimal.Decimal  `json:"gross"`
+	Upstream     decimal.Decimal  `json:"upstream"`
+	Payout       decimal.Decimal  `json:"payout"`
+	PayoutUSD    decimal.Decimal  `json:"payoutUsd"`
 }
 
 type monthlyBill struct {
+	Ledger            *ledgerAmounts    `json:"ledger,omitempty"`
 	AfterDeduction    *afterDeduction   `json:"afterDeduction,omitempty"`
 	PaymentStatement  *paymentStatement `json:"paymentStatement,omitempty"`
 	GrossUSD          decimal.Decimal   `json:"grossUsd"`
@@ -287,7 +290,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(byID) > 0 {
 		links, err := tx.QueryContext(ctx, `SELECT l.bill_id,l.domain,l.channel_id,l.channel_name,l.share_percent,l.gross,l.upstream,l.payout,l.payout_usd
-			FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id WHERE b.bill_month=? ORDER BY l.bill_id,l.domain`, month)
+			FROM adx_monthly_bill_links l JOIN adx_monthly_bills b ON b.id=l.bill_id WHERE b.bill_month=? ORDER BY l.bill_id,l.channel_id,l.domain`, month)
 		if err != nil {
 			a.billingError(w, err)
 			return
@@ -310,6 +313,10 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range items {
 		items[i].convertTotals()
+		if err = readBillLedger(ctx, tx, &items[i]); err != nil {
+			a.billingError(w, err)
+			return
+		}
 	}
 	stmts, err := tx.QueryContext(ctx, "SELECT network_code,currency,gross,early_deduction,monthly_deduction FROM adx_payment_statements WHERE bill_month=?", month)
 	if err != nil {
@@ -328,6 +335,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 			if items[i].NetworkCode == network && items[i].Currency == currency {
 				items[i].PaymentStatement = &statement
 				items[i].AfterDeduction = items[i].afterDeduction(statement)
+				items[i].allocateNetPayouts()
 			}
 		}
 	}
@@ -373,6 +381,22 @@ func (bill monthlyBill) afterDeduction(statement paymentStatement) *afterDeducti
 	return &afterDeduction{Upstream: upstream, Channel: channel, Retained: upstream.Sub(channel)}
 }
 
+// Same ordering and cumulative rounding as monthWorkflows.
+func (bill *monthlyBill) allocateNetPayouts() {
+	if bill.AfterDeduction == nil || !bill.Upstream.IsPositive() {
+		return
+	}
+	var running, previous decimal.Decimal
+	for i := range bill.Links {
+		line := &bill.Links[i]
+		running = running.Add(line.Payout)
+		total := bill.AfterDeduction.Upstream.Mul(running).DivRound(bill.Upstream, 2)
+		net := total.Sub(previous)
+		line.NetPayout = &net
+		previous = total
+	}
+}
+
 func (a *app) savePaymentStatement(w http.ResponseWriter, r *http.Request) {
 	var input paymentStatement
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input); err != nil {
@@ -396,8 +420,21 @@ func (a *app) savePaymentStatement(w http.ResponseWriter, r *http.Request) {
 		a.billingError(w, err)
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), "INSERT INTO adx_payment_statements(network_code,bill_month,currency,gross,early_deduction,monthly_deduction) VALUES(?,?,?,?,?,?)"+onConflictUpdate("network_code,bill_month", "currency=excluded.currency,gross=excluded.gross,early_deduction=excluded.early_deduction,monthly_deduction=excluded.monthly_deduction"), network, month, currency, gross, early, monthly)
+	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if !a.editableBillMonth(w, r, tx, month) {
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), "INSERT INTO adx_payment_statements(network_code,bill_month,currency,gross,early_deduction,monthly_deduction) VALUES(?,?,?,?,?,?)"+onConflictUpdate("network_code,bill_month", "currency=excluded.currency,gross=excluded.gross,early_deduction=excluded.early_deduction,monthly_deduction=excluded.monthly_deduction"), network, month, currency, gross, early, monthly)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
 		a.billingError(w, err)
 		return
 	}
@@ -474,6 +511,9 @@ func (a *app) saveMonthlyBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if !a.editableBillMonth(w, r, tx, bill.Month) {
+		return
+	}
 	if r.Method == http.MethodPost {
 		id, err = insertMonthlyBill(ctx, tx, bill, actor)
 		if err != nil {
