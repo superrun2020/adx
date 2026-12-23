@@ -155,6 +155,27 @@ func signedContractEmailMessage(recipient string, registrationID int64, pdf []by
 }
 
 func sendContractRawEmail(ctx context.Context, recipient string, content []byte) error {
+	return sendRawEmail(ctx, recipient, content, nil)
+}
+
+type mailCopy struct {
+	address string
+	err     error
+}
+
+// Add a visible Cc only if the SMTP server accepted the extra envelope
+// recipient. A rejected copy must not prevent delivery to the channel.
+func (cc *mailCopy) addRecipient(rcpt func(string) error, content []byte) []byte {
+	if cc == nil || cc.err != nil || cc.address == "" {
+		return content
+	}
+	if cc.err = rcpt(cc.address); cc.err != nil {
+		return content
+	}
+	return append([]byte("Cc: "+cc.address+"\r\n"), content...)
+}
+
+func sendRawEmail(ctx context.Context, recipient string, content []byte, cc *mailCopy) error {
 	if !contractEmailConfigured() {
 		return errors.New("contract_email_unconfigured")
 	}
@@ -215,6 +236,7 @@ func sendContractRawEmail(ctx context.Context, recipient string, content []byte)
 	if err = client.Rcpt(recipient); err != nil {
 		return err
 	}
+	content = cc.addRecipient(client.Rcpt, content)
 	writer, err := client.Data()
 	if err != nil {
 		return err

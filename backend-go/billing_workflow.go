@@ -403,11 +403,20 @@ func (a *app) dispatchChannelBill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(currentUser(r).Email, "billing.channel_dispatched", "channel_monthly_bill", fmt.Sprintf("%d:%s", channelID, month), marshalText(map[string]any{"channel": name, "month": month}), clientIP(r))
-	if err := sendChannelBillDispatchEmail(ctx, recipient, name, month, amount, usdAmount.StringFixed(2)); err != nil {
+	cc := billMailCopy(recipient)
+	if err := sendChannelBillDispatchEmail(ctx, recipient, name, month, amount, usdAmount.StringFixed(2), cc); err != nil {
 		log.Printf("billing_channel_mail_failed channel=%d month=%s error=%v", channelID, month, err)
 		a.audit(currentUser(r).Email, "billing.channel_mail_failed", "channel_monthly_bill", fmt.Sprintf("%d:%s", channelID, month), marshalText(map[string]any{"channel": name, "recipient": recipient, "error": err.Error()}), clientIP(r))
 	} else {
 		a.audit(currentUser(r).Email, "billing.channel_mail_sent", "channel_monthly_bill", fmt.Sprintf("%d:%s", channelID, month), marshalText(map[string]any{"channel": name, "recipient": recipient}), clientIP(r))
+		if cc != nil {
+			action := "billing.channel_mail_cc_sent"
+			if cc.err != nil {
+				action = "billing.channel_mail_cc_failed"
+				log.Printf("billing_channel_mail_cc_failed channel=%d month=%s", channelID, month)
+			}
+			a.audit(currentUser(r).Email, action, "channel_monthly_bill", fmt.Sprintf("%d:%s", channelID, month), marshalText(map[string]any{"recipient": cc.address}), clientIP(r))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": billPendingInvoice})
 }
