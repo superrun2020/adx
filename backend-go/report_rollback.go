@@ -28,10 +28,33 @@ func ledgerReportSource(source string) string {
  rf.requests,rf.matched_requests,rf.impressions,rf.clicks,rf.revenue,` + dbSQL("1", "rf.factRows") + ` factRows FROM ` + source + `
  UNION ALL SELECT l.stat_date,l.channel_id,` + file + `,l.account_id,'','',l.site_domain,0,0,0,0,0,0
  FROM revenue_daily_current l JOIN upstream_accounts u ON u.account_key=l.account_id JOIN soap_accounts sa ON sa.id=u.soap_account_id
- WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND l.observed_revenue=0 AND (l.first_raw_revenue>0 OR l.raw_revenue>0)) rf`
+ WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND l.observed_revenue=0 AND (l.first_raw_revenue>0 OR l.raw_revenue>0 OR EXISTS (SELECT 1 FROM ranked t1 WHERE t1.keyId=l.first_id AND t1.dayRank=1 AND t1.amount>0))) rf`
 }
 
-// Collapse to the journal grain before joining first observations. Both the
+// pull_date is the account's calendar date. Keep the newest successful pull
+// on that date, including archived historical observations but never seed rows.
+// Both report and monitor use this ranking. first_id is an ownership boundary,
+// not necessarily a chronologically sorted ID for migrated historical rows.
+func rankedRevenuePulls(keys, condition string) string {
+	return `SELECT k.first_id keyId,s.raw_revenue amount,s.channel_settlement payout,
+ s.pull_date pullDate,b.pulled_at pulledAt,b.origin,
+ ROW_NUMBER() OVER(PARTITION BY k.first_id,s.pull_date ORDER BY b.pulled_at DESC,s.id DESC) dayRank,
+ ` + dbSQL("CAST(julianday(s.pull_date)-julianday(k.stat_date) AS INTEGER)", "DATEDIFF(s.pull_date,k.stat_date)") + ` ageDays
+ FROM ` + keys + ` k
+ JOIN revenue_raw_snapshots f ON f.id=k.first_id
+ JOIN revenue_pull_batches initialBatch ON initialBatch.id=f.pull_batch_id
+ JOIN revenue_raw_snapshots s ON s.stat_date=k.stat_date AND s.site_domain=k.site_domain
+ AND s.account_id=k.account_id AND s.channel_id=k.channel_id AND s.source_kind=k.source_kind
+ JOIN revenue_pull_batches b ON b.id=s.pull_batch_id
+ WHERE k.source_kind='G' AND b.origin IN ('gam','history')
+ AND (initialBatch.origin<>'gam' OR s.id>=k.first_id) AND ` + condition
+}
+
+func nextDaySQL(statDate string) string {
+	return dbSQL("date("+statDate+",'+1 day')", "DATE_ADD("+statDate+",INTERVAL 1 DAY)")
+}
+
+// Collapse to the journal grain before joining next-day observations. Both the
 // window totals and the export then use the same filtered groups as the list.
 func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue string, admin, summary bool) string {
 	names := []string{}
@@ -68,11 +91,14 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 		outer += ",SUM(" + value + ") summaryAmount"
 	}
 	outer += adjustedRevenueSQL(value, frozen("impressions", "impressions"))
-	first := "l.first_raw_revenue"
+	// Imports have no GAM calendar. Preserve their original import baseline.
+	first := "CASE WHEN d.ledgerKind='I' THEN l.first_raw_revenue ELSE ref.amount END"
 	if !admin {
-		first = "(CASE WHEN l.first_raw_revenue=0 THEN 0 WHEN (" + gross + ")=0 THEN l.first_channel_settlement ELSE l.first_raw_revenue*(" + payout + ")/(" + gross + ") END)"
+		first = "(CASE WHEN d.ledgerKind='G' AND ref.amount IS NULL THEN NULL WHEN (" + first + ")=0 THEN 0 WHEN (" + gross + ")=0 THEN CASE WHEN d.ledgerKind='I' THEN l.first_channel_settlement ELSE ref.payout END ELSE (" + first + ")*(" + payout + ")/(" + gross + ") END)"
 	}
-	return "WITH daily AS (SELECT " + strings.Join(selects, ",") + ",rf.report_date ledgerDate,rf.account ledgerAccount," + mappedDomainSQL("rf") + " ledgerDomain," + owner + ` ledgerChannel,
+	ranked := rankedRevenuePulls("revenue_daily_keys", "k.stat_date BETWEEN ? AND ? AND s.pull_date="+nextDaySQL("k.stat_date"))
+	delta := "CASE WHEN d.ledgerKind='I' OR l.pull_date>ref.pullDate THEN ROUND((" + value + ")-(" + first + "),9) END"
+	return "WITH ranked AS (" + ranked + "), daily AS (SELECT " + strings.Join(selects, ",") + ",rf.report_date ledgerDate,rf.account ledgerAccount," + mappedDomainSQL("rf") + " ledgerDomain," + owner + ` ledgerChannel,
  CASE WHEN rf.source_file LIKE 'gam-rest:%' THEN 'G' ELSE 'I' END ledgerKind,
  ` + factNetworkSQL("rf") + ` ledgerNetwork,
  SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks,
@@ -81,17 +107,17 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
  MAX(d.ledgerDate) sortDate,SUM(` + frozen("requests", "requests") + `) requests,SUM(` + frozen("matched_requests", "matchedRequests") + `) matchedRequests,SUM(` + frozen("impressions", "impressions") + `) impressions,SUM(` + frozen("clicks", "clicks") + `) clicks,
  ROUND(SUM(` + gross + `),6) grossRevenue,ROUND(SUM(` + payout + `),6) channelRevenue,
  COUNT(*) ledgerCount,COUNT(` + first + `) baselineCount,
- SUM(CASE WHEN origin.origin='baseline' AND l.first_id=l.latest_id THEN 1 ELSE 0 END) baselineOnly,
+ COUNT(` + delta + `) comparedCount,
  SUM(` + first + `) firstRevenue,
- SUM(CASE WHEN ` + first + `>` + value + " THEN " + first + "-" + value + ` ELSE 0 END) rollbackRevenue,
+ SUM(` + delta + `) comparableDelta,
+ SUM(CASE WHEN (` + delta + `)<0 THEN -(` + delta + `) ELSE 0 END) rollbackRevenue,
  SUM(CASE WHEN period.original_month IS NOT NULL THEN 1 ELSE 0 END) lockedCount,
  MAX(CASE WHEN a.channel_id IS NULL THEN 0 ELSE 1 END) rollbackAlert` + outer + `
  FROM daily d LEFT JOIN adx_payment_statements ps ON ps.network_code=d.ledgerNetwork
  AND ps.bill_month=SUBSTR(d.ledgerDate,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross
  LEFT JOIN revenue_daily_current l ON l.stat_date=d.ledgerDate AND l.site_domain=d.ledgerDomain
  AND l.account_id=d.ledgerAccount AND l.channel_id=d.ledgerChannel AND l.source_kind=d.ledgerKind
- LEFT JOIN revenue_raw_snapshots initial ON initial.id=l.first_id
- LEFT JOIN revenue_pull_batches origin ON origin.id=initial.pull_batch_id
+ LEFT JOIN ranked ref ON ref.keyId=l.first_id AND ref.dayRank=1
  LEFT JOIN revenue_period_locks period ON period.original_month=SUBSTR(d.ledgerDate,1,7)
  LEFT JOIN (SELECT DISTINCT stat_date,channel_id FROM revenue_rollback_alerts) a ON a.stat_date=d.ledgerDate AND a.channel_id=d.ledgerChannel
  GROUP BY ` + strings.Join(groups, ",") + ") "
@@ -99,8 +125,6 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 
 func reportLedgerFields(row map[string]any, revenue float64) {
 	count, coverage, locked := numberValue(row["ledgerCount"]), numberValue(row["baselineCount"]), numberValue(row["lockedCount"])
-	delete(row, "ledgerCount")
-	delete(row, "baselineCount")
 	delete(row, "lockedCount")
 	row["postRollbackRevenue"] = revenue
 	row["dataStatus"] = "预估中"
@@ -111,21 +135,20 @@ func reportLedgerFields(row map[string]any, revenue float64) {
 	} else if numberValue(row["rollbackRevenue"]) > 0 {
 		row["dataStatus"] = "已核减"
 	}
-	if coverage < count && coverage > 0 {
-		row["baselineIncomplete"] = true
-		row["diffAmount"] = nil
+	compared := numberValue(row["comparedCount"])
+	row["baselineIncomplete"] = coverage < count
+	row["baselineOnly"] = coverage - compared
+	row["diffAmount"] = nil
+	if coverage == 0 {
 		row["firstRevenue"] = nil
-		row["rollbackRevenue"] = math.Round(numberValue(row["rollbackRevenue"])*1e6) / 1e6
-		return
+	} else {
+		row["firstRevenue"] = math.Round(numberValue(row["firstRevenue"])*1e6) / 1e6
 	}
-	if coverage == 0 || count == 0 {
-		row["firstRevenue"] = nil
+	if compared == 0 {
 		row["rollbackRevenue"] = nil
-		row["diffAmount"] = nil
-		row["baselineIncomplete"] = true
-		return
+	} else {
+		row["diffAmount"] = math.Round(numberValue(row["comparableDelta"])*1e6) / 1e6
+		row["rollbackRevenue"] = math.Round(numberValue(row["rollbackRevenue"])*1e6) / 1e6
 	}
-	row["firstRevenue"] = math.Round(numberValue(row["firstRevenue"])*1e6) / 1e6
-	row["diffAmount"] = math.Round((revenue-numberValue(row["firstRevenue"]))*1e6) / 1e6
-	row["rollbackRevenue"] = math.Round(numberValue(row["rollbackRevenue"])*1e6) / 1e6
+	delete(row, "comparableDelta")
 }

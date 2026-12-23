@@ -142,7 +142,9 @@ func TestReportIncludesRollbackPerDomainAndSummary(t *testing.T) {
 		"INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,revenue,source_file) VALUES(1,'2026-11-24','news.example.test','news.example.test','acct','banner',80,'gam-rest:123:today')",
 		"INSERT INTO revenue_pull_batches(id,origin,run_id,pull_date,source_file) VALUES(1,'gam',1,'2026-11-25','test')",
 		"INSERT INTO revenue_raw_snapshots(id,pull_batch_id,pull_date,stat_date,site_domain,account_id,channel_id,source_kind,raw_revenue,upstream_payable,channel_settlement,requests,matched_requests,impressions,clicks) VALUES(1,1,'2026-11-25','2026-11-24','news.example.test','acct',1,'G',100,100,100,0,0,0,0)",
-		"INSERT INTO revenue_daily_keys VALUES('2026-11-24','news.example.test','acct',1,'G',1,1,1)",
+		"INSERT INTO revenue_pull_batches(id,origin,run_id,pull_date,source_file) VALUES(2,'gam',2,'2026-11-27','test')",
+		"INSERT INTO revenue_raw_snapshots(id,pull_batch_id,pull_date,stat_date,site_domain,account_id,channel_id,source_kind,raw_revenue,upstream_payable,channel_settlement,requests,matched_requests,impressions,clicks) VALUES(2,2,'2026-11-27','2026-11-24','news.example.test','acct',1,'G',80,80,80,0,0,0,0)",
+		"INSERT INTO revenue_daily_keys VALUES('2026-11-24','news.example.test','acct',1,'G',1,2,2)",
 	} {
 		if _, err := a.db.Exec(statement); err != nil {
 			t.Fatal(err)

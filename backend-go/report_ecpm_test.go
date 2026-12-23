@@ -34,6 +34,9 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
+	if err = recordRevenuePull(context.Background(), tx, revenuePull{origin: "gam", file: "test", account: "a", run: 3, date: "2026-11-01", start: "2026-10-31", end: "2026-10-31"}); err != nil {
+		t.Fatal(err)
+	}
 	for i, acct := range []string{"a", "b"} {
 		err = recordRevenuePull(context.Background(), tx, revenuePull{origin: "gam", file: "test", account: acct, run: int64(i + 1), date: "2026-11-02", start: "2026-10-31", end: "2026-11-01"})
 		if err != nil {
@@ -44,6 +47,17 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = a.db.Exec("UPDATE revenue_facts SET revenue=8 WHERE domain='b.test'"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = a.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = recordRevenuePull(context.Background(), tx, revenuePull{origin: "gam", file: "test", account: "a", run: 4, date: "2026-11-03", start: "2026-11-01", end: "2026-11-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	get := func(q string, channel bool) []map[string]any {

@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, DatePicker, Input, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Input, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
 import Table from './FitTable.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import { reportPresetRange } from './reportDatePresets.js';
+import ReportDateFilter from './ReportDateFilter.jsx';
+import RevenueComparisonNote from './RevenueComparisonNote.jsx';
+import { money } from './formatAmounts.js';
 import { monitorTime } from './monitorTime.js';
 
 const { Text } = Typography;
@@ -40,18 +43,28 @@ function useSnapshots(api, query, refresh, delay = 0) {
 }
 
 const errorAlert = <Alert showIcon type="error" message="快照读取失败，请刷新重试"/>;
-export default function SnapshotComparison({ api, accounts, channels, refresh }) {
-  const [range, setRange] = useState(() => reportPresetRange('last7'));
+export default function SnapshotComparison({ api, accounts, channels, refresh, range: selectedRange, setRange: onRangeChange }) {
+  const [localRange, setLocalRange] = useState(() => reportPresetRange('monthToDate'));
+  const range = selectedRange || localRange;
+  const setRange = dates => { setLocalRange(dates); onRangeChange?.(dates); setPage(1); };
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const reload = () => { if (!document.hidden) setRevision(n => n + 1); };
+    const timer = setInterval(reload, 120000);
+    document.addEventListener('visibilitychange', reload);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', reload); };
+  }, []);
   const [filters, setFilters] = useState({});
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
   const update = patch => { setPage(1); setFilters(prev => ({ ...prev, ...patch })); };
   const dates = { start: dateString(range[0]), end: dateString(range[1]) };
-  const query = new URLSearchParams({ ...dates, page });
+  const query = new URLSearchParams({ ...dates, page, currentLinks:'1' });
   for (const [key, value] of Object.entries(filters)) {
     if (value) query.set(key, String(value).trim());
   }
-  const result = useSnapshots(api, query.toString(), refresh, filters.domain ? 250 : 0);
+  const tooLong = range[1].diff(range[0], 'day') > 365;
+  const result = useSnapshots(api, tooLong ? '' : query.toString(), refresh + revision, filters.domain ? 250 : 0);
   const history = useSnapshots(api, detail ? new URLSearchParams({ ...dates, keyId: detail.keyId }).toString() : '', refresh);
   const metric = (label, key, signed = false) => ({
     title: <NumericSortHeader label={label} direction={filters.sortBy === key ? filters.sortDir : ''}
@@ -68,22 +81,21 @@ export default function SnapshotComparison({ api, accounts, channels, refresh })
     </div> },
     metric('当天末次', 'day0'), metric('次日基准', 'day1'), metric('T+3', 'day3'), metric('T+7', 'day7'),
     { ...metric('最新流水', 'latest'), width: 130, render: (value, row) => <div>
-      {amount(value)}<br/><Text type="secondary">T+{row.latestDay}</Text>
+      {amount(value)}{row.latestDay != null && <div><Text type="secondary">T+{row.latestDay}</Text></div>}
     </div> },
-    metric('较上次', 'lastChange', true), metric('较次日', 'netChange', true),
+    metric('报表流水', 'reportRevenue'), metric('净变动', 'reportChange', true),
+    { ...metric('回退金额', 'rollbackRevenue'), render: value => <Text type={value > 0 ? 'danger' : undefined}>{amount(value)}</Text> },
     { title: '复查记录', width: 110, render: (_, row) => <div>
+      {row.day1 == null ? <Tag>缺少基准</Tag> : row.reportChange == null ? <Tag>待复查</Tag> : null}
       {!!row.drops && <Tag color="red">曾下降</Tag>}
       <Button type="link" size="small" onClick={() => setDetail(row)}>查看明细</Button>
     </div> }
   ];
   return <Card title="同日流水对照（USD）">
     <Space direction="vertical" size={14} style={{ width: '100%' }}>
-      <Text type="secondary">按 GAM 账号时区，每天保留最后一次成功拉取的数值用于对照。较上次指与上一个有记录的拉取日相比，较次日指与 T+1 相比。缺少快照显示为 —。</Text>
+      <Text type="secondary">与数据报告共用日期范围。最新流水显示最近一次复查结果，回退金额和净变动按报表流水与次日基准计算。已关账月份按锁定金额对比。</Text>
       <Space wrap size={10}>
-        <DatePicker.RangePicker aria-label="数据日期" value={range} allowClear={false}
-          presets={['今天','昨天','过去 7 天','过去 1 个月'].map((label, i) => ({ label, value: reportPresetRange(['today','yesterday','last7','lastMonth'][i]) }))}
-          disabledDate={(date, { from }) => from && Math.abs(date.diff(from, 'day')) > 30}
-          onChange={dates => { setRange(dates); setPage(1); }}/>
+        <ReportDateFilter value={range} onChange={setRange}/>
         <Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}}
           value={filters.accountId} onChange={accountId => update({accountId})}
           options={accounts.map(a => ({value:a.id, label:a.name + ' (' + a.networkCode + ')'}))}/>
@@ -92,10 +104,20 @@ export default function SnapshotComparison({ api, accounts, channels, refresh })
           options={channels.map(c => ({value:c.id, label:c.name}))}/>
         <Input allowClear placeholder="域名筛选" style={{width:190}} maxLength={253} value={filters.domain || ''}
           onChange={event => update({ domain:event.target.value })}/>
-        <Space><Switch aria-label="仅看有下降" checked={!!filters.dropsOnly} onChange={on => update({dropsOnly:on ? 1 : 0})}/>仅看有下降</Space>
-        <Button onClick={() => { setRange(reportPresetRange('last7')); setFilters({}); setPage(1); }}>重置</Button>
+        <Space><Switch aria-label="仅看报表回退" checked={!!filters.rollbackOnly} onChange={on => update({rollbackOnly:on ? 1 : 0})}/>仅看报表回退</Space>
+        <Space><Switch aria-label="仅看曾下降" checked={!!filters.dropsOnly} onChange={on => update({dropsOnly:on ? 1 : 0})}/>仅看曾下降</Space>
+        <Button onClick={() => { setRange(reportPresetRange('monthToDate')); setFilters({}); setPage(1); }}>重置</Button>
       </Space>
-      {result.error ? errorAlert : <Table rowKey="keyId" columns={columns} dataSource={result.items || []} loading={result.loading}
+      {result.summary && <>
+        <Space wrap size={22}>
+          {['次日基准','回退金额','净变动','报表流水'].map((label, index) => {
+            const value = result.summary[['firstRevenue','rollbackRevenue','diffAmount','revenue'][index]];
+            return <div key={label}><Text type="secondary">{label}</Text><div><Text strong type={index===1 && value>0 ? 'danger' : undefined}>{value==null?'—':money(value)}</Text></div></div>;
+          })}
+        </Space>
+        <RevenueComparisonNote summary={result.summary}/>
+      </>}
+      {tooLong ? <Alert type="info" showIcon title="请选择不超过 366 天的数据日期范围"/> : result.error ? errorAlert : <Table rowKey="keyId" columns={columns} dataSource={result.items || []} loading={result.loading}
         locale={{emptyText:'所选范围暂无 GAM 快照'}} size="small"
         pagination={{current:page, pageSize:50, total:result.total || 0, showSizeChanger:false, onChange:setPage}}/>}
     </Space>
@@ -104,7 +126,7 @@ export default function SnapshotComparison({ api, accounts, channels, refresh })
         <Text strong>{detail.statDate} · {detail.domain} · {detail.accountName} · {detail.channelName || (detail.channelId ? '#' + detail.channelId : '待分配')}</Text>
         <Text type="secondary">{detail.timeZone || 'UTC'} · GAM REST · USD</Text>
         {!!detail.isClosed && <Alert type="info" showIcon message="本月已关账，后续复查不会改写原账单。"/>}
-        {history.error ? errorAlert : <Table rowKey="ageDays" size="small" dataSource={history.items || []}
+        {history.error ? errorAlert : <Table locale={{emptyText:'所选范围暂无 GAM 快照'}} rowKey="ageDays" size="small" dataSource={history.items || []}
           loading={history.loading} pagination={{pageSize:10,showSizeChanger:false,hideOnSinglePage:true}} columns={[
             {title:'拉取时间', width:210, render:(_, row) => monitorTime(row.pulledAt, detail.timeZone || 'UTC').text},
             {title:'复查日', width:100, render:(_, row) => 'T+' + row.ageDays},

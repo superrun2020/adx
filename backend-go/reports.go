@@ -140,8 +140,8 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	ledger := supportsDailyLedger(q, dimensions)
 	ledgerSorts := map[string]string{
-		"firstRevenue":    "CASE WHEN baselineCount=ledgerCount THEN firstRevenue END",
-		"rollbackRevenue": "CASE WHEN baselineCount>0 THEN rollbackRevenue END",
+		"firstRevenue":    "CASE WHEN baselineCount>0 THEN firstRevenue END",
+		"rollbackRevenue": "CASE WHEN comparedCount>0 THEN rollbackRevenue END",
 		"dataStatus":      "CASE WHEN lockedCount=ledgerCount THEN 3 WHEN lockedCount>0 THEN 2 WHEN rollbackRevenue>0 THEN 1 ELSE 0 END",
 	}
 	sortBy, sortDir := q.Get("sortBy"), q.Get("sortDir")
@@ -363,7 +363,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
 	if ledger {
 		source = ledgerReportSource(source)
-		sourceArgs = append(sourceArgs, start, end)
+		sourceArgs = append([]any{start, end}, append(sourceArgs, start, end)...)
 		from := " FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id WHERE " + strings.Join(where, " AND ")
 		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary)
 	}
@@ -371,7 +371,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	if includeSummary {
 		grouped += ",SUM(requests) OVER() totalRequests,SUM(matchedRequests) OVER() totalMatched,SUM(impressions) OVER() totalImpressions,ROUND(SUM(summaryAmount) OVER(),6) totalRevenue"
 		if ledger {
-			grouped += ",SUM(baselineOnly) OVER() totalOnly,SUM(firstRevenue) OVER() totalFirst,SUM(rollbackRevenue) OVER() totalRollback,SUM(ledgerCount) OVER() totalLedger,SUM(baselineCount) OVER() totalBaseline,SUM(lockedCount) OVER() totalLocked"
+			grouped += ",SUM(comparedCount) OVER() totalCompared,SUM(comparableDelta) OVER() totalDelta,SUM(firstRevenue) OVER() totalFirst,SUM(rollbackRevenue) OVER() totalRollback,SUM(ledgerCount) OVER() totalLedger,SUM(baselineCount) OVER() totalBaseline,SUM(lockedCount) OVER() totalLocked"
 		}
 	}
 	grouped += " FROM grouped"
@@ -423,7 +423,8 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			if total == 0 {
 				summary = map[string]any{"requests": numberValue(row["totalRequests"]), "matchedRequests": numberValue(row["totalMatched"]), "impressions": numberValue(row["totalImpressions"]), "revenue": numberValue(row["totalRevenue"])}
 				if ledger {
-					summary["baselineOnly"] = row["totalOnly"]
+					summary["comparedCount"] = row["totalCompared"]
+					summary["comparableDelta"] = row["totalDelta"]
 					summary["firstRevenue"] = row["totalFirst"]
 					summary["rollbackRevenue"] = row["totalRollback"]
 					summary["ledgerCount"] = row["totalLedger"]
@@ -432,7 +433,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 					reportLedgerFields(summary, numberValue(row["totalRevenue"]))
 				}
 			}
-			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "totalOnly", "totalFirst", "totalRollback", "totalLedger", "totalBaseline", "totalLocked", "summaryAmount"} {
+			for _, key := range []string{"totalRequests", "totalMatched", "totalImpressions", "totalRevenue", "totalCompared", "totalDelta", "totalFirst", "totalRollback", "totalLedger", "totalBaseline", "totalLocked", "summaryAmount"} {
 				delete(row, key)
 			}
 		}

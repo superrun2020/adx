@@ -70,7 +70,7 @@ func TestRevenueSnapshotComparison(t *testing.T) {
 	if rows = get(end+"&domain=missing", 200); len(rows) > 0 {
 		t.Fatal(rows)
 	}
-	get("end=2027-01-01", 400)
+	get("end=2027-12-01", 400)
 	get(end+"&sortBy=invalid&sortDir=desc", 400)
 	get(end+"&accountId=0", 400)
 	var id int

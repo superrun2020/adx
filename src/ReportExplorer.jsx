@@ -4,6 +4,7 @@ import Table from './FitTable.jsx';
 import { BarChartOutlined, DownloadOutlined, FilterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { readCached, rememberRead } from './readCache.js';
 import ReportDateFilter from './ReportDateFilter.jsx';
+import RevenueComparisonNote from './RevenueComparisonNote.jsx';
 import { gamPlacementLabel } from './gam-unit-plan.mjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import { sessionFetch } from './sessionFetch.js';
@@ -115,7 +116,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     ...(!admin && ['domain','domainMatch','source','upstreamAccount','country','hour'].includes(key)?{adUnit:''}:{}) }));
   const params = (dims, pageNumber, size, extra = {}) => new URLSearchParams({
     start:range[0].format('YYYY-MM-DD'), end:range[1].format('YYYY-MM-DD'),
-    dimensions:dims.join(','), page:String(pageNumber), pageSize:String(size),
+    comparison:'t1', dimensions:dims.join(','), page:String(pageNumber), pageSize:String(size),
     ...(admin && !includeHistory ? {currentLinks:'1'} : {}),
     ...Object.fromEntries(Object.entries(applied).filter(([key,value]) =>
       String(value).trim() !== '' && (key !== 'domainMatch' || applied.domain.trim()))),
@@ -220,13 +221,13 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         ? <span className="report-account">{accountFor(value).name}<small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
   const rollbackColumns = (enabled,order,onSort) => enabled ? [
-    {title:admin?'首次流水':'首次收入',dataIndex:'firstRevenue',render:snapshotMoney},
+    {title:admin?'次日基准':'次日基准收入',dataIndex:'firstRevenue',render:snapshotMoney},
     {title:'回退金额',dataIndex:'rollbackRevenue',render:(value,row)=><>
       <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{snapshotMoney(value)}</Text>
       {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
     </>},
     {title:'数据状态',dataIndex:'dataStatus',render:(value,row)=><Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>
-      {value}{row.baselineIncomplete&&row.rollbackRevenue==null?' · 缺少基准':row.baselineIncomplete||Number(row.baselineOnly)>0?' · 部分可比':''}</Tag>},
+      {value}{row.firstRevenue==null?' · 缺少基准':row.rollbackRevenue==null?' · 待复查':row.baselineIncomplete||Number(row.baselineOnly)>0?' · 部分可比':''}</Tag>},
   ].map(column=>({...column,className:'numeric-sort-column',align:'center',title:
     <NumericSortHeader label={column.title} direction={order?.key===column.dataIndex?order.direction:''}
       onSort={direction=>onSort({key:column.dataIndex,direction})}/> })) : [];
@@ -310,14 +311,15 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
     {summary && <div className="report-totals">
-      {[...(showLedger?[[admin?'首次流水':'首次收入',snapshotMoney(summary.firstRevenue)],['回退金额',snapshotMoney(summary.rollbackRevenue)],
+      {[...(showLedger?[[admin?'次日基准':'次日基准收入',snapshotMoney(summary.firstRevenue)],['回退金额',snapshotMoney(summary.rollbackRevenue)],
           ['净变动',snapshotMoney(summary.diffAmount)],[admin?'回退后原始流水':'回退后收入',reportMoney(summary.revenue)]]:[[admin?'原始流水':'收入',reportMoney(summary.revenue)]]),
           ['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
         ['展示次数',number(summary.impressions)],['匹配率',summary.requests?pct(100*summary.matchedRequests/summary.requests):'—']].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>}
     {showLedger && <div className="recon-note">
-      回退金额按数据日、账号、渠道和网站分别累计首次至当前的下降额。净变动含回升。{summary?.baselineIncomplete||Number(summary?.baselineOnly)>0?'部分数据缺少早期快照，仅统计可比记录。':''}
+      <RevenueComparisonNote summary={summary}/>
+      {applied.source!=='rest' && <span>导入数据沿用首次导入值作为基准。</span>}
       {admin && <details><summary>数据来源与接口</summary>GET /api/reports · {applied.source==='rest'?'GAM REST v1':'GAM REST v1 与导入记录'} · USD<br/>
         POST networks/…/reports/…:run → GET networks/…/reports/…/results/…:fetchRows · AD_EXCHANGE_REVENUE<br/>
         付款单核减在账单中心单独核对。</details>}

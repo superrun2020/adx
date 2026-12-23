@@ -23,7 +23,7 @@ async function api(path, options = {}) {
   return data;
 }
 
-export default function RegressionMonitor({ channelMode = false }) {
+export default function RegressionMonitor({ channelMode = false, reportRange, setReportRange }) {
   const [view, setView] = useState('events');
   const [refresh, setRefresh] = useState(0);
   const comparing = !channelMode && view === 'snapshots';
@@ -39,7 +39,7 @@ export default function RegressionMonitor({ channelMode = false }) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [modal, setModal] = useState(false);
-  const [range, setRange] = useState(null);
+  const [range, setRange] = useState(reportRange || null);
   const [accountId, setAccountId] = useState(null);
   const [channelId, setChannelId] = useState(null);
   const [cadence, setCadence] = useState(null);
@@ -186,7 +186,7 @@ export default function RegressionMonitor({ channelMode = false }) {
     {!channelMode && <Segmented value={view} onChange={setView} options={[
       { label:'监测与告警', value:'events' }, { label:'同日流水对照', value:'snapshots' }
     ]}/>}
-    {comparing ? <SnapshotComparison api={api} accounts={accounts} channels={channels} refresh={refresh}/> : <>
+    {comparing ? <SnapshotComparison range={reportRange} setRange={dates => { setReportRange?.(dates); setRange(dates); setPage(1); }} api={api} accounts={accounts} channels={channels} refresh={refresh}/> : <>
     {!channelMode&&<Alert showIcon type="info" message={
       '收入告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
     } description={'收入条件：原收入 > ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，下降 ≥ ' + Number(settings?.minCoverageDropPoints ?? 30).toFixed(2) + ' 个百分点，且两个周期各有 ≥ ' + Number(settings?.minCoverageRequests ?? 100) + ' 次请求时报警。周期按账号时区计算，完整数据同步后按子域名和广告单元发送，归档单元不计入。'}/>}
@@ -194,7 +194,7 @@ export default function RegressionMonitor({ channelMode = false }) {
     {runs[0]?.status === 'failed' && <Alert type="warning" showIcon message={'最近一次监测失败：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '请检查 GAM 账号同步状态'} />}
     {runs[0]?.status === 'skipped' && <Alert type="info" showIcon message={'最近一次监测暂未比较：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '等待 GAM 返回可比较的完整数据'} />}
     <Card className="regression-filters"><Space wrap size={12}>
-      <ReportDateFilter value={range} onChange={updateFilter(setRange)} allowAll />
+      <ReportDateFilter value={range} onChange={dates => { setPage(1); setRange(dates); if (dates) setReportRange?.(dates); }} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
       <Select allowClear placeholder="全部时间段" style={{width:190}} value={cadence} onChange={updateFilter(setCadence)} options={Object.entries(cadenceNames).map(([value,label]) => ({value,label}))}/>

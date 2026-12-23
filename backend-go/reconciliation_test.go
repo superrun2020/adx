@@ -29,7 +29,11 @@ func TestJournalRecoveryThresholdDisappearanceAndClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if err = recordRevenuePull(ctx, tx, revenuePull{origin: "gam", file: "gam-rest:123:today", account: "acct", run: run, start: "2026-11-24", end: "2026-11-24", date: "2026-12-02"}); err != nil {
+		date := "2026-12-02"
+		if run == 1 {
+			date = "2026-11-25"
+		}
+		if err = recordRevenuePull(ctx, tx, revenuePull{origin: "gam", file: "gam-rest:123:today", account: "acct", run: run, start: "2026-11-24", end: "2026-11-24", date: date}); err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {
