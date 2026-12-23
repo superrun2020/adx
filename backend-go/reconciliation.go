@@ -134,11 +134,13 @@ func (a *app) rollRevenue(ctx context.Context, account map[string]any, now time.
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	// Vary the starting point each tick. A repeatedly failing day must
-	// not starve the other 29 dates, even across a process restart.
-	for n := 0; n < 30; n++ {
-		offset := 30 - (int(now.Unix()/900)+n)%30
-		date, _ := localGamDateAt(zone, now, -offset)
+	// Recheck fixed revision checkpoints in the publisher's calendar.
+	// A failed checkpoint remains due and is retried on the next cycle.
+	for _, offset := range []int{1, 3, 7, 30} {
+		date, dateErr := localGamDateAt(zone, now, -offset)
+		if dateErr != nil {
+			return dateErr
+		}
 		if done[date] {
 			continue
 		}

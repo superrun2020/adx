@@ -79,7 +79,7 @@ export default function SnapshotComparison({ api, accounts, channels, refresh, r
       <strong>{row.domain}</strong><span>{row.accountName} {row.networkCode}</span>
       <span>{row.channelName || (row.channelId ? '#' + row.channelId : '待分配')}</span>
     </div> },
-    metric('当天末次', 'day0'), metric('次日基准', 'day1'), metric('T+3', 'day3'), metric('T+7', 'day7'),
+    metric('当天末次', 'day0'), metric('T+1', 'day1'), metric('T+3', 'day3'), metric('T+7', 'day7'), metric('T+30', 'day30'),
     { ...metric('最新流水', 'latest'), width: 130, render: (value, row) => <div>
       {amount(value)}{row.latestDay != null && <div><Text type="secondary">T+{row.latestDay}</Text></div>}
     </div> },

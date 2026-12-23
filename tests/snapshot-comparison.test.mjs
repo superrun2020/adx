@@ -20,7 +20,7 @@ test('GAM snapshot comparison is available in admin monitoring only', async () =
     assert.match(render(Monitor, { channelMode: false }), /同日流水对照/);
     assert.doesNotMatch(render(Monitor, { channelMode: true }), /同日流水对照|次日基准/);
     const table = render(Comparison, { accounts: [], channels: [] });
-    for (const label of ['当天末次', '次日基准', 'T+3', 'T+7', '最新流水', '报表流水', '净变动', '回退金额', '仅看报表回退', '仅看曾下降']) {
+    for (const label of ['当天末次', 'T+1', 'T+3', 'T+7', 'T+30', '最新流水', '报表流水', '净变动', '回退金额', '仅看报表回退', '仅看曾下降']) {
       assert.ok(table.includes(label), label);
     }
   } finally {

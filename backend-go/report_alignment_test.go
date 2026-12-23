@@ -38,7 +38,7 @@ func TestReportAndMonitorUseSamePublisherDay(t *testing.T) {
 	}
 	read := func(mode string) map[string]any {
 		t.Helper()
-		r := httptest.NewRequest("GET", "/api/reports?start=2026-11-30&end=2026-11-30&summary=1&dimensions=url&source=rest&currentLinks=1", nil)
+		r := httptest.NewRequest("GET", "/api/reports?start=2026-11-30&end=2026-11-30&summary=1&dimensions=url&source=rest", nil)
 		w := httptest.NewRecorder()
 		u := user{Role: "admin"}
 		if mode == "channel" {

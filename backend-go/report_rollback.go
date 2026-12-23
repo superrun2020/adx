@@ -28,7 +28,8 @@ func ledgerReportSource(source string) string {
  rf.requests,rf.matched_requests,rf.impressions,rf.clicks,rf.revenue,` + dbSQL("1", "rf.factRows") + ` factRows FROM ` + source + `
  UNION ALL SELECT l.stat_date,l.channel_id,` + file + `,l.account_id,'','',l.site_domain,0,0,0,0,0,0
  FROM revenue_daily_current l JOIN upstream_accounts u ON u.account_key=l.account_id JOIN soap_accounts sa ON sa.id=u.soap_account_id
- WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND l.observed_revenue=0 AND (l.first_raw_revenue>0 OR l.raw_revenue>0 OR EXISTS (SELECT 1 FROM ranked t1 WHERE t1.keyId=l.first_id AND t1.dayRank=1 AND t1.amount>0))) rf`
+ WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND l.observed_revenue=0
+ AND (l.first_raw_revenue>0 OR l.raw_revenue>0 OR l.latest_id<>l.first_id OR l.observed_id<>l.first_id)) rf`
 }
 
 // pull_date is the account's calendar date. Keep the newest successful pull

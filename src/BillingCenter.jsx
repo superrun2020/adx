@@ -365,9 +365,9 @@ function AdminBillView({month, setMonth}) {
       {Number(row.adjustmentUsd||0)!==0&&<Text type="secondary">含跨月调整 {usd(row.adjustmentUsd)}</Text>}
     </Space>},
     {title:'状态',dataIndex:'status',render:status=><BillStatus status={status}/>},
-    {title:'发票',dataIndex:'invoiceFileName',render:(name,row)=>name?<Button size="small" icon={<FileTextOutlined/>} href={`/api/admin/billing/channels/${row.channelId}/files/invoice?month=${month}`} target="_blank">{name}</Button>:'—'},
-    {title:'付款凭证',dataIndex:'proofFileName',render:(name,row)=>name?<Button size="small" icon={<FileTextOutlined/>} href={`/api/admin/billing/channels/${row.channelId}/files/proof?month=${month}`} target="_blank">{name}</Button>:'—'},
-    {title:'操作',width:240,render:(_,row)=><Space wrap>
+    {title:'发票',dataIndex:'invoiceFileName',width:210,render:(name,row)=>name?<Button className="bill-file-button" size="small" icon={<FileTextOutlined/>} href={`/api/admin/billing/channels/${row.channelId}/files/invoice?month=${month}`} target="_blank" title={name}>{name}</Button>:'—'},
+    {title:'付款凭证',dataIndex:'proofFileName',width:210,render:(name,row)=>name?<Button className="bill-file-button" size="small" icon={<FileTextOutlined/>} href={`/api/admin/billing/channels/${row.channelId}/files/proof?month=${month}`} target="_blank" title={name}>{name}</Button>:'—'},
+    {title:'操作',width:260,render:(_,row)=><Space className="bill-actions" wrap size={[6,6]}>
       {row.status==='pending_dispatch'&&row.canDispatch&&<Popconfirm title={<MonthTitle title="下发给渠道" month={billMonthLabel}/>} description={<>{row.channelName} · {row.amount?.currency} {amount(row.amount?.value)}<br/>{!recon?.locked && '首次下发会锁定整月，后续变动只能跨月调整。'}</>} onConfirm={()=>dispatchBill(row)}>
         <Button disabled={loading||!complete} size="small" type="primary" icon={<SendOutlined/>}>下发给渠道</Button></Popconfirm>}
       {row.status==='pending_dispatch'&&!row.canDispatch&&<Text type="secondary">{row.missingStatement?'待补录付款单':Number(row.amountUsd)<=0?'暂无可付余额':'不可下发'}</Text>}
@@ -391,7 +391,7 @@ function AdminBillView({month, setMonth}) {
     siteGross:link.gross, siteUpstream:link.upstream,
     platformProfit:Number(link.upstream) - Number(link.payout),
   })));
-  return <Space direction="vertical" size={16} className="page-stack">
+  return <Space direction="vertical" size={16} className="page-stack billing-center">
     <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); setLinkRefresh(value => value + 1); }}>刷新</Button></Space></div>
     {loadError && <Alert showIcon type="error" message="账单读取失败，请刷新重试"/>}
     {(!loading || bills.length > 0 || channelBills.length > 0) && (!loadError || bills.length > 0 || channelBills.length > 0) && <>{!loadError && <div className="billing-summary">

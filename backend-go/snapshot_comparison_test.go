@@ -34,6 +34,7 @@ func TestRevenueSnapshotComparison(t *testing.T) {
 	add(9, "2026-12-07 00:00:00", "gam", "other", 1, 62.125)
 	add(10, "2026-12-01 00:00:00", "gam", "acct", 2, 99)
 	add(11, "2026-12-04 00:00:00", "gam", "acct", 2, 50)
+	add(12, "2026-12-30 00:00:00", "gam", "acct", 1, 101)
 	exec("INSERT INTO revenue_daily_keys(" + dailyKey + ",first_id,latest_id,observed_id) VALUES('2026-11-30','news.example.test','acct',1,'G',1,3,6),('2026-11-30','news.example.test','other',1,'G',8,8,9),('2026-11-30','news.example.test','acct',2,'G',11,11,11)")
 	get := func(query string, code int) []map[string]any {
 		t.Helper()
@@ -54,7 +55,7 @@ func TestRevenueSnapshotComparison(t *testing.T) {
 		t.Fatal(rows)
 	}
 	row := rows[0]
-	for k, v := range map[string]float64{"day0": 90, "day1": 100, "day3": 0, "day7": 105, "latest": 105, "lastChange": 105, "netChange": 5, "drops": 1, "isClosed": 1} {
+	for k, v := range map[string]float64{"day0": 90, "day1": 100, "day3": 0, "day7": 105, "day30": 101, "latest": 101, "lastChange": -4, "netChange": 1, "drops": 2, "isClosed": 1} {
 		if row[k] != v {
 			t.Errorf("%s expected %v, got %v", k, v, row)
 		}
@@ -64,7 +65,7 @@ func TestRevenueSnapshotComparison(t *testing.T) {
 		t.Fatal(rows)
 	}
 	rows = get(end+"&keyId=1", 200)
-	if len(rows) != 4 || rows[1]["changeAmount"] != float64(-100) || rows[3]["changeAmount"] != nil {
+	if len(rows) != 5 || rows[2]["changeAmount"] != float64(-100) || rows[4]["changeAmount"] != nil {
 		t.Fatal(rows)
 	}
 	if rows = get(end+"&domain=missing", 200); len(rows) > 0 {
