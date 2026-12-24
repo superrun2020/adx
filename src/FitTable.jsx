@@ -13,6 +13,7 @@ function fitColumns(columns, mobile) {
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   return columns.map((column, index) => ({
     ...column,
+    align: 'center',
     fixed: undefined,
     ellipsis: false,
     width: (weights[index] / total * 100) + '%',

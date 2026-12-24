@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { finiteValue } from './formatAmounts.js';
 import useLocale from './useLocale.js';
 
 const dayMilliseconds = 86400000;
@@ -16,7 +17,7 @@ export default function RevenueChart({ data, start, end, formatMoney, metric = '
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const measure = () => setWidth(Math.max(320, element.clientWidth));
+    const measure = () => setWidth(Math.max(220, element.clientWidth));
     measure();
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', measure);
@@ -30,9 +31,10 @@ export default function RevenueChart({ data, start, end, formatMoney, metric = '
   const firstDay = Date.parse(start);
   const lastIndex = (Date.parse(end) - firstDay) / dayMilliseconds;
   const rows = new Map();
-  for (const row of data || []) {
+  for (const row of Array.isArray(data) ? data : []) {
+    if (!row?.date) continue;
     const index = (Date.parse(row.date) - firstDay) / dayMilliseconds;
-    if (Number.isInteger(index) && index >= 0 && index <= lastIndex && row[metric] != null && Number.isFinite(Number(row[metric]))) {
+    if (Number.isInteger(index) && index >= 0 && index <= lastIndex && finiteValue(row[metric]) !== null) {
       rows.set(index, { date: row.date, value: Number(row[metric]) });
     }
   }

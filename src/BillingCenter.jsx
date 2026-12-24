@@ -5,7 +5,7 @@ import Table from './FitTable.jsx';
 import { CheckOutlined, FileTextOutlined, ReloadOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson } from './sessionFetch.js';
 import { previewApiPath, previewUserId } from './channelPreview.js';
 import { siteDomain } from './gam-unit-plan.mjs';
 import './billingFilters.css';
@@ -14,14 +14,7 @@ const { Title, Text } = Typography;
 const previousMonth = () => dayjs().subtract(1, 'month').format('YYYY-MM');
 import { money as usd, amount } from './formatAmounts.js';
 
-async function request(path, options = {}) {
-  const multipart = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const response = await sessionFetch(path, { credentials:'include', cache:'no-store', ...options,
-    headers:{ ...(!multipart ? { 'Content-Type':'application/json' } : {}), ...(options.headers || {}) } });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || body.ok === false) throw new Error(body.error || `http_${response.status}`);
-  return body;
-}
+const request = (path, options) => sessionJson(path, { cache:'no-store', ...options });
 
 function BillFileAction({ label, accept = '.pdf,.png,.jpg,.jpeg', onUpload }) {
   const input = useRef(null);

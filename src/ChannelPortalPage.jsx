@@ -9,20 +9,14 @@ import { viewPaths } from './navigation.js';
 import { countryOptions } from './countries.js';
 import { getLocale } from './i18n.js';
 import { readCached, rememberRead } from './readCache.js';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson } from './sessionFetch.js';
 import { previewApiPath, previewPagePath } from './channelPreview.js';
 import './channel-registration.css';
 
 const { Title, Text } = Typography;
 
 
-async function request(path, options = {}) {
-  const response = await sessionFetch(path, { credentials:'include', cache:'no-store', ...options,
-    headers:{ 'Content-Type':'application/json', ...(options.headers || {}) } });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || body.ok === false) throw new Error(body.error || 'http_' + response.status);
-  return body;
-}
+const request = (path, options) => sessionJson(path, { cache:'no-store', ...options });
 
 function AccountDomains({ user }) {
   const path = '/api/channel/domains';

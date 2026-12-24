@@ -17,7 +17,7 @@ import zhCN from 'antd/locale/zh_CN';
 import LanguageSwitcher from './LanguageSwitcher.jsx';
 import { getLocale } from './i18n.js';
 import { clearCachedUser, readCached, rememberRead } from './readCache.js';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson as api } from './sessionFetch.js';
 import { loadReports, loadAdmin, loadLinks, loadMonitor, loadBot, loadPortal, loadBilling, loadKey, preloadView } from './viewModules.js';
 import { previewPagePath } from './channelPreview.js';
 import { canVisit, shouldNavigateInPlace, viewForPath, viewPaths } from './navigation.js';
@@ -42,18 +42,9 @@ const ChannelRegistration = React.lazy(() => import('./ChannelRegistration.jsx')
 const ChannelPortalPage = React.lazy(loadPortal);
 const ChannelBilling = React.lazy(loadBilling);
 const ChannelApiKeyPage = React.lazy(loadKey);
-async function api(path, options = {}) {
-  const response = await sessionFetch(path, {
-    credentials: 'include',
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || `http_${response.status}`);
-  return payload;
-}
 
-import { money, number } from './formatAmounts.js';
+
+import { money, number, percent, ratioPercent, finiteValue } from './formatAmounts.js';
 
 function retryAssetLoad(error) {
   const detail = String(error?.message || error);
@@ -98,9 +89,7 @@ class AppErrorBoundary extends React.Component {
 
 function MetricCards({ summary, admin }) {
   const pending = !summary;
-  const clickRate = pending ? '—' : Number(summary.impressions) > 0
-    ? (Number(summary.clicks || 0) * 100 / Number(summary.impressions)).toFixed(2) + '%'
-    : '0.00%';
+  const clickRate = ratioPercent(summary?.clicks, summary?.impressions);
   const items = [
     [admin?'原始流水':'渠道结算收入', pending ? '—' : money(summary.revenue), <DollarOutlined />],
     ...(admin?[
@@ -109,7 +98,7 @@ function MetricCards({ summary, admin }) {
       ['渠道结算金额', pending ? '—' : money(summary.channelRevenue), <TeamOutlined />]
     ]:[]),
     ['展示量', pending ? '—' : number(summary.impressions), <BarChartOutlined />],
-    ['匹配率', pending ? '—' : Number(summary.matchRate || 0).toFixed(2) + '%', <SafetyOutlined />],
+    ['匹配率', pending ? '—' : percent(summary.matchRate), <SafetyOutlined />],
     ['点击率', clickRate, <BarChartOutlined />]
   ];
   return <Row gutter={[16, 16]}>{items.map(([title, value, icon]) => <Col xs={24} sm={12} xl={admin&&['展示量','匹配率','点击率'].includes(title)?8:6} key={title}><Card className="metric"><Statistic title={title} value={value} prefix={icon} /></Card></Col>)}</Row>;
@@ -155,7 +144,7 @@ function DashboardTopLinks({ user, refreshKey }) {
       dataIndex:'revenue', align:'right', className:'numeric-sort-column', width:120, render:value => <strong>{money(value)}</strong> }
   ];
   const sortedRows = (period, rows) => {
-    const ranked = (rows || []).map((row, index) => ({ ...row, rank:index + 1 }));
+    const ranked = (Array.isArray(rows) ? rows : []).map((row, index) => ({ ...row, rank:index + 1 }));
     const sort = sorts[period];
     return sort ? ranked.sort((a,b) => {
       const delta = (Number(a[sort.key]) || 0) - (Number(b[sort.key]) || 0);
@@ -172,8 +161,8 @@ function DashboardTopLinks({ user, refreshKey }) {
 }
 
 function CoverageBreakdown({ summary, formatCount, formatPercent }) {
-  const requests = Number(summary?.requests);
-  const matched = Number(summary?.matched);
+  const requests = finiteValue(summary?.requests);
+  const matched = finiteValue(summary?.matched);
   if (!(requests > 0) || !Number.isFinite(matched) || matched < 0 || matched > requests) {
     return <div className="revenue-empty">所选区间暂无覆盖率数据</div>;
   }

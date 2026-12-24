@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import { AccountLabel } from './AccountLabel.jsx';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, AutoComplete, Button, Card, Checkbox, Drawer, Input, InputNumber, Select, Space, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { BarChartOutlined, DownloadOutlined, FilterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { readCached, rememberRead } from './readCache.js';
+import useMobileLayout from './useMobileLayout.js';
 import ReportDateFilter from './ReportDateFilter.jsx';
-import RevenueComparisonNote from './RevenueComparisonNote.jsx';
 import { gamPlacementLabel } from './gam-unit-plan.mjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionFetch, sessionJson, records } from './sessionFetch.js';
 import './reportLinks.css';
 
 const { Title, Text } = Typography;
@@ -34,26 +35,50 @@ const defaultMetrics = admin => admin
   ? ['revenue','upstreamRevenue','grossProfit','channelRevenue',
       'requests','impressions','clicks','ecpm','adjustedEcpm']
   : coreMetrics.map(([key]) => key);
-import { money, number } from './formatAmounts.js';
-const pct = value => Number(value || 0).toFixed(2) + '%';
+import { money, number, percent as pct, ratioPercent, finiteValue } from './formatAmounts.js';
 const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advertiser:'', bd:'',
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
   minRevenue:'', minMatchRate:'', minEcpm:'' };
 const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(Boolean);
 const defaultDimensions = admin => admin ? ['url','account','channel'] : ['url'];
-const reportMoney = value => Math.abs(Number(value)) > 0 && Math.abs(Number(value)) < 0.01
-  ? '$' + Number(value).toFixed(6) : money(value);
-const snapshotMoney = value => value == null ? '—' : reportMoney(value);
-const syncTime = stamp => new Date(stamp.replace(' ','T')+'Z').toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}).slice(0,16);
-const width = { date:115, hour:75, account:170, channel:140, advertiser:150, bd:130,
-  url:240, country:90, adUnit:240, adUnitId:150 };
-
-async function getJson(path, signal) {
-  const response = await sessionFetch(path, { credentials:'include', signal });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok === false) throw new Error(data.error || 'http_' + response.status);
-  return data;
+const reportMoney = value => {
+  const n = finiteValue(value);
+  return n !== null && n !== 0 && Math.abs(n) < 0.01 ? '$' + n.toFixed(6) : money(n);
+};
+// The URL is the query identity. A superseded response must never update a
+// different page, sort order, preview, or date range.
+function useReportPage(user, path, revision, page, setPage) {
+  const [result, setResult] = useState(null);
+  const scope = JSON.stringify([user?.id,user?.channelId,user?.role,user?.readOnlyPreview,path]);
+  useEffect(() => {
+    if (!path) { setResult(null); return; }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const saved = readCached(user, path)?.data;
+    setResult({scope, data:saved, cached:Boolean(saved), loading:true});
+    const timer = setTimeout(async () => {
+      try {
+        const data = await sessionJson(path, { signal });
+        if (signal.aborted) return;
+        if (!Object.hasOwn(data,'items') || !Number.isSafeInteger(data.total) || data.total < 0) {
+          throw new Error('invalid_report_response');
+        }
+        const items = records(data.items);
+        if (!items.length && page > 1) { setPage(1); return; }
+        if (!items.length && data.total > 0) throw new Error('incomplete_report_response');
+        rememberRead(user, path, data);
+        setResult({scope,data});
+      } catch (error) {
+        if (!signal.aborted) setResult({scope,data:saved,cached:Boolean(saved),error:error.message});
+      }
+    }, 100);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [scope, revision]);
+  const current = result?.scope === scope ? result : {loading:Boolean(path)};
+  return { rows:current.data?.items ?? [], total:current.data?.total ?? 0, summary:current.data?.summary,
+    loading:!!current.loading, cached:!!current.cached, error:current.error };
 }
+
 const ledgerSortKeys = ['firstRevenue','rollbackRevenue','dataStatus'];
 const supportsLedger = (dims, filters) => !filters.adUnit && !filters.adUnitId && !filters.country && filters.hour==='' &&
   !dims.some(key=>['hour','country','adUnit','adUnitId'].includes(key));
@@ -63,9 +88,46 @@ function metricColumns(selected, admin, sort, onSort) {
     const render = key.toLowerCase().includes('rate') || key.endsWith('Percent') ? pct
       : ['revenue','ecpm','grossProfit'].some(part => key.toLowerCase().includes(part.toLowerCase())) ? reportMoney : number;
     return { title:<NumericSortHeader label={label} direction={sort?.key === key ? sort.direction : ''}
-      onSort={direction => onSort({ key, direction })}/>, dataIndex:key, width:125, align:'right',
+      onSort={direction => onSort({ key, direction })}/>, dataIndex:key, width:125, align:'center',
       className:'numeric-sort-column report-detail-metric', render:value => <span className="report-metric-value">{value==null?'—':render(value)}</span> };
   });
+}
+
+// Preserve all selected fields. Stack adjacent cells only when the available
+// card width would split numeric values. Each header retains its own sort.
+function ReportTable({columns, ...props}) {
+  const mobile = useMobileLayout();
+  const [element,setElement] = useState(null);
+  const [width,setWidth] = useState(0);
+  useEffect(() => {
+    if (!element || mobile || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  },[element,mobile]);
+  const groups = [];
+  const needed = columns.reduce((sum,column) => sum + column.width * 0.65, 0);
+  const size = mobile || !width ? 1 : Math.ceil(needed / width);
+  for (let i=0; i<columns.length;) {
+    const first = columns[i];
+    const group = [first];
+    i++;
+    while (group.length < size && i < columns.length &&
+      Boolean(first.className?.includes('numeric-sort-column')) === Boolean(columns[i].className?.includes('numeric-sort-column'))) {
+      group.push(columns[i++]);
+    }
+    if (group.length === 1) { groups.push(first); continue; }
+    const stack = render => <div className="report-stack">{group.map(column =>
+      <div key={column.dataIndex}>{render(column)}</div>)}</div>;
+    groups.push({
+      key:group.map(column=>column.dataIndex).join('-'),
+      width:Math.max(...group.map(column=>column.width)),
+      className:first.className, align:'center',
+      title:stack(column=>column.title),
+      render:(_,row)=>stack(column=>column.render ? column.render(row[column.dataIndex],row) : row[column.dataIndex])
+    });
+  }
+  return <div ref={setElement}><Table {...props} columns={groups}/></div>;
 }
 
 export default function ReportExplorer({ range, setRange, admin, user }) {
@@ -73,31 +135,28 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   const [selectedMetrics, setSelectedMetrics] = useState(() => defaultMetrics(admin));
   const [filters, setFilters] = useState(defaultFilters), [applied, setApplied] = useState(defaultFilters);
   const [options, setOptions] = useState({ accounts:[], channels:[], links:[] });
-  const [summary,setSummary] = useState(null);
   const [refresh,setRefresh] = useState(0);
   const [linkPicker,setLinkPicker] = useState(false);
   const [includeHistory,setIncludeHistory]=useState(false);
+  const startDate = range[0].format('YYYY-MM-DD');
   const endDate = range[1].format('YYYY-MM-DD');
-  const accountFor = key => options.accounts.find(item => item.accountKey === key);
-  const availableLinks = [...new Set(options.links.filter(item => !filters.upstreamAccount ||
-    item.networkCode === accountFor(filters.upstreamAccount)?.networkCode).map(item=>item.domain))];
-  const relevantAccounts = options.accounts.filter(a => a.networkCode && (!applied.upstreamAccount || a.accountKey===applied.upstreamAccount));
+  const byAccount = useMemo(() => new Map(options.accounts.map(item => [item.accountKey,item])), [options.accounts]);
+  const accountFor = key => byAccount.get(key);
+  const availableLinks = useMemo(() => {
+    if (!linkPicker) return [];
+    const network = byAccount.get(filters.upstreamAccount)?.networkCode;
+    return [...new Set(options.links.filter(item => item.domain && (!filters.upstreamAccount ||
+      item.networkCode === network)).map(item => item.domain))];
+  }, [options.links, linkPicker, byAccount, filters.upstreamAccount]);
   const unitDetail = selectedDimensions.some(d=>d==='adUnit'||d==='adUnitId') || applied.adUnit || applied.adUnitId;
   const [unitOptions,setUnitOptions]=useState([]);
   const [unitLoading,setUnitLoading]=useState(false);
   const [unitError,setUnitError]=useState('');
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [cachedRows, setCachedRows] = useState(false);
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(50);
   const [sort, setSort] = useState(null), [dailySort, setDailySort] = useState(null);
-  const [dailyRows, setDailyRows] = useState([]), [dailyTotal, setDailyTotal] = useState(0);
   const [dailyBreakdown, setDailyBreakdown] = useState('');
   const [dailyPage, setDailyPage] = useState(1), [dailyPageSize, setDailyPageSize] = useState(10);
-  const [dailyLoading, setDailyLoading] = useState(false);
-  const [dailyCached, setDailyCached] = useState(false);
   const [selectedDate, setSelectedDate] = useState(null);
-  const [loading, setLoading] = useState(false), [error, setError] = useState('');
   const [filterOpen, setFilterOpen] = useState(false), [exporting, setExporting] = useState(false);
   const shownDimensions = dimensions.filter(([key]) => admin || !['channel','advertiser','bd','adUnitId'].includes(key));
   const dailyBreakdownOptions = [{value:'',label:'仅按日期'},
@@ -115,7 +174,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   const setFilter = (key, value) => setFilters(current => ({ ...current, [key]:value ?? '',
     ...(!admin && ['domain','domainMatch','source','upstreamAccount','country','hour'].includes(key)?{adUnit:''}:{}) }));
   const params = (dims, pageNumber, size, extra = {}) => new URLSearchParams({
-    start:range[0].format('YYYY-MM-DD'), end:range[1].format('YYYY-MM-DD'),
+    start:startDate, end:endDate,
     comparison:'t1', dimensions:dims.join(','), page:String(pageNumber), pageSize:String(size),
     ...(admin && !includeHistory ? {currentLinks:'1'} : {}),
     ...Object.fromEntries(Object.entries(applied).filter(([key,value]) =>
@@ -125,14 +184,19 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   useEffect(() => {
     if (!admin) return;
     const controller=new AbortController();
-    getJson('/api/admin/reports/filter-options?end='+endDate,controller.signal)
-      .then(data => {if(!controller.signal.aborted)setOptions({ accounts:data.accounts || [], channels:data.channels || [],links:data.links||[] });})
+    sessionJson('/api/admin/reports/filter-options?end='+endDate,{signal:controller.signal})
+      .then(data => {if(!controller.signal.aborted)setOptions({ accounts:records(data.accounts), channels:records(data.channels),links:records(data.links) });})
       .catch(cause => {if(!controller.signal.aborted)message.error('筛选项加载失败：' + cause.message);});
     return ()=>controller.abort();
-  }, [admin,endDate,refresh,linkPicker]);
+  }, [admin,endDate,refresh]);
   useEffect(()=>{
     // Visible tabs re-read the local report cache only. GAM runs on the server.
-    const reload=()=>{if(!document.hidden)setRefresh(n=>n+1);};
+    let last = Date.now();
+    const reload=()=>{
+      if(document.hidden || Date.now()-last < 30000) return;
+      last = Date.now();
+      setRefresh(n=>n+1);
+    };
     const timer=setInterval(reload,120000);
     document.addEventListener('visibilitychange',reload);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',reload);};
@@ -142,49 +206,27 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     const controller=new AbortController();
     setUnitLoading(true);setUnitOptions([]);setUnitError('');
     const timer=setTimeout(()=>{
-      const q=new URLSearchParams({start:range[0].format('YYYY-MM-DD'),end:range[1].format('YYYY-MM-DD'),
+      const q=new URLSearchParams({start:startDate,end:endDate,
         domain:filters.domain,domainMatch:filters.domainMatch,source:filters.source,upstreamAccount:filters.upstreamAccount,country:filters.country,hour:filters.hour});
-      getJson('/api/channel/reports/ad-units?'+q,controller.signal)
-        .then(data=>{if(!controller.signal.aborted)setUnitOptions((data.items||[]).map(item=>({value:item.adUnit,label:item.adUnit})));})
+      sessionJson('/api/channel/reports/ad-units?'+q,{signal:controller.signal})
+        .then(data=>{if(!controller.signal.aborted)setUnitOptions(records(data.items).filter(item=>item.adUnit).map(item=>({value:item.adUnit,label:item.adUnit})));})
         .catch(error=>{if(!controller.signal.aborted)setUnitError(error.message);})
         .finally(()=>{if(!controller.signal.aborted)setUnitLoading(false);});
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[admin,range[0].valueOf(),range[1].valueOf(),filters.domain,filters.domainMatch,filters.source,filters.upstreamAccount,filters.country,filters.hour,refresh]);
-  useEffect(() => {
-    let active = true; const controller = new AbortController(); setLoading(true); setError('');
-    const extra = selectedDate && selectedDimensions.includes('date')
-      ? { drill:JSON.stringify({ date:selectedDate }) } : {};
-    const path = '/api/reports?' + params(selectedDimensions,page,pageSize,{ ...extra, summary:'1',
-      ...sortParams(sort,showLedger) });
-    const saved = readCached(user, path);
-    setSummary(saved?.data?.summary || null);
-    setRows(saved?.data?.items || []); setTotal(saved?.data?.total || 0); setCachedRows(Boolean(saved));
-    getJson(path, controller.signal)
-      .then(data => { if (active) {
-        if(page>1 && !data.items?.length){setPage(1);return;}
-        rememberRead(user, path, data); setSummary(data.summary||null); setRows(data.items || []); setTotal(data.total || 0); setCachedRows(false); } })
-      .catch(cause => { if (active) setError(cause.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; controller.abort(); };
-  }, [range[0].valueOf(),range[1].valueOf(),selectedDimensions.join(','),applied,page,pageSize,selectedDate,sort,refresh]);
-  useEffect(() => {
-    if (!selectedDimensions.includes('date')) { setDailyRows([]); setDailyTotal(0); setDailyCached(false); return; }
-    let active = true; const controller = new AbortController(); setDailyLoading(true);
-    const path = '/api/reports?' + params(['date', ...(dailyBreakdown ? [dailyBreakdown] : [])],dailyPage,dailyPageSize,
-      sortParams(dailySort,dailyLedger));
-    const saved = readCached(user, path);
-    setDailyRows(saved?.data?.items || []); setDailyTotal(saved?.data?.total || 0); setDailyCached(Boolean(saved));
-    getJson(path, controller.signal)
-      .then(data => { if (active) {
-        if (dailyPage > 1 && !(data.items || []).length) { setDailyPage(1); return; }
-        rememberRead(user, path, data); setDailyRows(data.items || []);
-        setDailyTotal(data.total || 0); setDailyCached(false);
-      } })
-      .catch(cause => { if (active) message.error('每日汇总加载失败：' + cause.message); })
-      .finally(() => { if (active) setDailyLoading(false); });
-    return () => { active = false; controller.abort(); };
-  }, [range[0].valueOf(),range[1].valueOf(),applied,dailyBreakdown,dailyPage,dailyPageSize,selectedDimensions.includes('date'),dailySort,refresh]);
+  },[admin,startDate,endDate,filters.domain,filters.domainMatch,filters.source,filters.upstreamAccount,filters.country,filters.hour,refresh]);
+  const showDaily = selectedDimensions.includes('date');
+  const detailPath = '/api/reports?' + params(selectedDimensions,page,pageSize,{
+    ...(selectedDate && showDaily ? {drill:JSON.stringify({date:selectedDate})} : {}),
+    summary:'1', ...sortParams(sort,showLedger)
+  });
+  const dailyPath = showDaily ? '/api/reports?' + params(['date', ...(dailyBreakdown ? [dailyBreakdown] : [])],
+    dailyPage,dailyPageSize,sortParams(dailySort,dailyLedger)) : '';
+  const [queryRevision, setQueryRevision] = useState(0);
+  const revision = refresh + queryRevision;
+  const { rows,total,summary,loading,cached:cachedRows,error } = useReportPage(user,detailPath,revision,page,setPage);
+  const daily = useReportPage(user,dailyPath,revision,dailyPage,setDailyPage);
+  const { rows:dailyRows,total:dailyTotal,loading:dailyLoading,cached:dailyCached } = daily;
   const search = () => {
     const domains = [...new Set(splitDomains(filters.domain).map(value => {
       try {return new URL(value.includes('://')?value:'https://'+value).hostname.toLowerCase().replace(/\.$/,'') || value;}
@@ -194,10 +236,10 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       message.error('最多搜索 20 个域名，每项不超过 253 个字符'); return;
     }
     setPage(1); setDailyPage(1); setSelectedDate(null);
-    setApplied({ ...filters, domain:domains.join(',') }); setFilterOpen(false);setRefresh(n=>n+1);
+    setApplied({ ...filters, domain:domains.join(',') }); setFilterOpen(false);setQueryRevision(n=>n+1);
   };
   const reset = () => { setIncludeHistory(false); setFilters(defaultFilters); setApplied(defaultFilters); setPage(1); setDailyPage(1); setSelectedDate(null);
-    setSelectedDimensions(defaultDimensions(admin)); setSelectedMetrics(defaultMetrics(admin)); setSort(null); setDailySort(null); };
+    setDailyBreakdown(''); setSelectedDimensions(defaultDimensions(admin)); setSelectedMetrics(defaultMetrics(admin)); setSort(null); setDailySort(null); };
   const exportCsv = async () => {
     setExporting(true);
     try {
@@ -214,20 +256,21 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     } catch (cause) { message.error(cause.message); } finally { setExporting(false); }
   };
   const dimensionColumns = dims => dims.map(key => ({
-    title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, width:width[key], align:'left',
+    title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, align:'center',
+    className:'report-dimension',
     render:(value,row) => value === null || value === undefined || value === '' ? '—'
       : key === 'adUnit' ? <Space size={8} wrap><span title={String(value)}>{gamPlacementLabel(value)}</span>{row.adUnitArchived && <Tag color="red" style={{fontWeight:700,color:'#fff',background:'#cf1322',borderColor:'#cf1322',paddingInline:8}}>已归档</Tag>}</Space>
       : key==='account' && admin && accountFor(value)?.networkCode
-        ? <span className="report-account">{accountFor(value).name}<small>{accountFor(value).networkCode}</small></span> : String(value)
+        ? <span className="report-account"><AccountLabel value={accountFor(value).name || value}/><small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
   const rollbackColumns = (enabled,order,onSort) => enabled ? [
-    {title:admin?'次日基准':'次日基准收入',dataIndex:'firstRevenue',render:snapshotMoney},
+    {title:admin?'次日基准':'次日基准收入',dataIndex:'firstRevenue',render:reportMoney},
     {title:'回退金额',dataIndex:'rollbackRevenue',render:(value,row)=><>
-      <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{snapshotMoney(value)}</Text>
+      <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{reportMoney(value)}</Text>
       {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
     </>},
     {title:'数据状态',dataIndex:'dataStatus',render:(value,row)=><Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>
-      {value}{row.firstRevenue==null?' · 缺少基准':row.rollbackRevenue==null?' · 待复查':row.baselineIncomplete||Number(row.baselineOnly)>0?' · 部分可比':''}</Tag>},
+      {value}{row.firstRevenue==null?<small>缺少基准</small>:row.rollbackRevenue==null?<small>待复查</small>:row.baselineIncomplete||Number(row.baselineOnly)>0?<small>部分可比</small>:null}</Tag>},
   ].map(column=>({...column,className:'numeric-sort-column',align:'center',title:
     <NumericSortHeader label={column.title} direction={order?.key===column.dataIndex?order.direction:''}
       onSort={direction=>onSort({key:column.dataIndex,direction})}/> })) : [];
@@ -237,24 +280,20 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     current.title=<NumericSortHeader label={admin?'回退后原始流水':'回退后收入'} direction={sort?.key==='revenue'?sort.direction:''}
       onSort={direction=>{setPage(1);setSort({key:'revenue',direction});}}/>;
     current.render=(value,row)=><div><strong>{reportMoney(value)}</strong>
-      {row.diffAmount!=null && <div className="report-delta">净变动 {snapshotMoney(row.diffAmount)}</div>}</div>;
+      {row.diffAmount!=null && <div className="report-delta">净变动 {reportMoney(row.diffAmount)}</div>}</div>;
   }
   const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns(showLedger,sort,value=>{setPage(1);setSort(value);}),...metrics];
-  const detailColumnWeight = column => column.dataIndex === 'url' ? 2.7 : ['adUnit','account'].includes(column.dataIndex) ? 1.7
-    : ['dataStatus','adjustedEcpm','revenue'].includes(column.dataIndex) ? 1.45
-    : ['adUnitId','advertiser','channel','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
-  const detailWeight = columns.reduce((total,column) => total + detailColumnWeight(column), 0);
-  const detailColumns = columns.map(column => ({...column,
-    align:'center',
-    width:(detailColumnWeight(column) / detailWeight * 100) + '%',
-  }));
-  const dailyColumns = [{title:'日期',dataIndex:'date',width:130,fixed:'left'},
+  const detailColumnWeight = column => ['url','adUnit','account'].includes(column.dataIndex) ? 2.45
+    : ['dataStatus','adjustedEcpm','revenue','channel','upstreamRevenue'].includes(column.dataIndex) ? 1.45
+    : ['adUnitId','advertiser','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
+  const fitReport = list => list.map(column => ({...column, align:'center', width:100 * detailColumnWeight(column)}));
+  const dailyColumns = [{title:'日期',dataIndex:'date',width:130,align:'center'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),
     ...rollbackColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);}),
     ...metricColumns(selectedMetrics,admin,dailySort,value => { setDailyPage(1); setDailySort(value); })];
-  return <Space direction="vertical" size={16} className="page-stack report-explorer">
+  return <Space direction="vertical" size={12} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
-      <Text type="secondary">按多维度查询、分析 Ad Manager 原始收益数据</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
+      <Text type="secondary">{admin?'按多维度查询、分析 Ad Manager 原始收益数据':'按网站和广告单元查看分成后收入'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
       <Button icon={<ReloadOutlined/>} loading={loading} onClick={()=>setRefresh(n=>n+1)}>刷新</Button></div>
     {error && <Alert type="error" showIcon message="报表加载失败" description={error}/>}
     <Card className="report-query-card">
@@ -270,7 +309,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
             options={availableLinks.map(value=>({value,label:value}))} value={splitDomains(filters.domain)}
             onChange={values=>setFilters(f=>({...f,domain:values.join(','),domainMatch:'exact'}))}/>
           : <Input.TextArea aria-label="域名列表" autoSize={{minRows:1,maxRows:3}} maxLength={4096}
-            placeholder="多个域名用逗号、空格或换行分隔" value={filters.domain}
+            placeholder="多个域名用逗号分隔" value={filters.domain}
             onChange={event => setFilter('domain',event.target.value)}/>}
         </Space.Compact></div>
         {!admin && <label className="report-filter-field"><span>广告单元</span>
@@ -302,7 +341,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
             if (dailySort && !ledgerSortKeys.includes(dailySort.key) && !value.includes(dailySort.key)) setDailySort(null);
           }}/></div>
       <div className="report-query-actions"><Button icon={<FilterOutlined/>} onClick={() => setFilterOpen(true)}>更多筛选</Button>
-        {admin && <Checkbox checked={includeHistory} onChange={e=>{setIncludeHistory(e.target.checked);setPage(1);setDailyPage(1);setRefresh(n=>n+1);}}>包含旧账号未展示的请求</Checkbox>}
+        {admin && <Checkbox checked={includeHistory} onChange={e=>{setIncludeHistory(e.target.checked);setPage(1);setDailyPage(1);}}>包含旧账号未展示的请求</Checkbox>}
         <Button onClick={()=>{setPage(1);setSelectedDate(null);setSelectedDimensions(unitDetail ? defaultDimensions(admin) : admin ? ['url','account','adUnit','adUnitId'] : ['url','adUnit']);
           if(unitDetail){setFilters(f=>({...f,adUnit:'',adUnitId:''}));setApplied(f=>({...f,adUnit:'',adUnitId:''}));setDailyPage(1);}
         }}>{unitDetail?'网站汇总':'广告单元明细'}</Button>
@@ -311,29 +350,17 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
     {summary && <div className="report-totals">
-      {[...(showLedger?[[admin?'次日基准':'次日基准收入',snapshotMoney(summary.firstRevenue)],['回退金额',snapshotMoney(summary.rollbackRevenue)],
-          ['净变动',snapshotMoney(summary.diffAmount)],[admin?'回退后原始流水':'回退后收入',reportMoney(summary.revenue)]]:[[admin?'原始流水':'收入',reportMoney(summary.revenue)]]),
+      {[...(showLedger?[[admin?'次日基准':'次日基准收入',reportMoney(summary.firstRevenue)],['回退金额',reportMoney(summary.rollbackRevenue)],
+          ['净变动',reportMoney(summary.diffAmount)],[admin?'回退后原始流水':'回退后收入',reportMoney(summary.revenue)]]:[[admin?'原始流水':'收入',reportMoney(summary.revenue)]]),
           ['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
-        ['展示次数',number(summary.impressions)],['匹配率',summary.requests?pct(100*summary.matchedRequests/summary.requests):'—']].map(([label,value])=>
+        ['展示次数',number(summary.impressions)],['匹配率',ratioPercent(summary.matchedRequests,summary.requests)]].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>}
-    {showLedger && <div className="recon-note">
-      <RevenueComparisonNote summary={summary}/>
-      {applied.source!=='rest' && <span>导入数据沿用首次导入值作为基准。</span>}
-      {admin && <details><summary>数据来源与接口</summary>GET /api/reports · {applied.source==='rest'?'GAM REST v1':'GAM REST v1 与导入记录'} · USD<br/>
-        POST networks/…/reports/…:run → GET networks/…/reports/…/results/…:fetchRows · AD_EXCHANGE_REVENUE<br/>
-        付款单核减在账单中心单独核对。</details>}
-    </div>}
-    {selectedMetrics.includes('adjustedEcpm') && <div className="report-ecpm-note">
-      <strong>核减后 eCPM</strong>
-      <span>{admin?'回退后原始流水按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。':'分成后收入按各账号当月核减比例扣减，再除以展示次数并乘以 1,000。'}</span>
-      <span>缺少付款单或无展示时显示“—”。</span>
-    </div>}
-    <Card className="report-results-card" title="收益明细" extra={<Space><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
+    <Card className="report-results-card" title="收益明细" extra={<Space wrap><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
       {selectedDate && <Button size="small" onClick={() => { setPage(1); setSelectedDate(null); }}>全部日期</Button>}</Space>}>
-      <Table size="small" rowKey={(row,index) => String(page) + '-' + index} loading={loading && !cachedRows} dataSource={rows}
-        className="report-detail-table" tableLayout="fixed" columns={detailColumns} pagination={{ current:page, pageSize, total, showSizeChanger:true, pageSizeOptions:[20,50,100,200],
-          onChange:(next,size) => { setPage(next); setPageSize(size); } }}
+      <ReportTable size="small" rowKey={(row,index) => String(page) + '-' + index} loading={loading && !cachedRows} dataSource={rows}
+        className="report-detail-table" tableLayout="fixed" columns={fitReport(columns)} pagination={{ current:page, pageSize, total, showSizeChanger:true, pageSizeOptions:[20,50,100,200],
+          onChange:(next,size) => { setPage(size === pageSize ? next : 1); setPageSize(size); } }}
         locale={{emptyText:error?'报表加载失败':applied.domain && applied.source==='rest'
           ? '所选日期和筛选条件下暂无投放明细。新链接在 GAM 返回数据后自动显示。'
           : '所选日期范围内没有已同步的数据'}}/></Card>
@@ -341,19 +368,21 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       extra={<Space wrap><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(dailyTotal)} {dailyBreakdown ? '组' : '个有数据日期'}</Text>
         <Select aria-label="每日汇总分组维度" value={dailyBreakdown} options={dailyBreakdownOptions} style={{width:190}}
           onChange={value => { setDailyPage(1); setPage(1); setSelectedDate(null); setDailyBreakdown(value); }}/></Space>}>
-      <Text type="secondary">默认按最新日期排序，数值列可点上下箭头排序；汇总列随上方“显示指标”变化。{dailyBreakdown ? '可在上方调整分组维度查看不同汇总。' : '点击日期可筛选下方表格，再点一次或选择“全部日期”恢复整个区间。'}</Text>
-      <Table style={{marginTop:12}} size="small" rowKey={row => dailyBreakdown
+      {daily.error && <Alert type="error" showIcon message="每日汇总加载失败" description={daily.error}/>}
+      {dailyCached && <Text type="secondary">{dailyLoading?'已显示缓存，正在更新':'已显示缓存数据'}</Text>}
+      {!dailyBreakdown && <Text type="secondary">点击日期筛选上方明细，再次点击恢复全部日期。</Text>}
+      <ReportTable style={{marginTop:12}} size="small" rowKey={row => dailyBreakdown
         ? row.date + ':' + String(dailyBreakdown === 'channel' ? row.channelId : row[dailyBreakdown]) : row.date}
         loading={dailyLoading && !dailyCached} dataSource={dailyRows}
-        className="report-detail-table" columns={dailyColumns}
-        scroll={{x:'max-content'}} onRow={dailyBreakdown ? undefined : row => ({
+        className="report-detail-table" columns={fitReport(dailyColumns)}
+        onRow={dailyBreakdown ? undefined : row => ({
           onClick:() => { setPage(1); setSelectedDate(current => current === row.date ? null : row.date); },
           style:{cursor:'pointer',background:selectedDate === row.date ? 'var(--report-accent-soft)' : undefined}
         })} pagination={{current:dailyPage,pageSize:dailyPageSize,total:dailyTotal,
           showSizeChanger:true,pageSizeOptions:['5','10','20','50'],
           showTotal:(count, span) => count ? span[0] + '-' + span[1] + ' / 共 ' + count + (dailyBreakdown ? ' 组' : ' 天') : '共 0 ' + (dailyBreakdown ? '组' : '天'),
           onChange:(next,size) => { setDailyPage(size === dailyPageSize ? next : 1); setDailyPageSize(size); }}}
-        locale={{emptyText:'所选日期范围内没有已同步的数据'}}/>
+        locale={{emptyText:daily.error?'每日汇总加载失败':'所选日期范围内没有已同步的数据'}}/>
     </Card>}
     <Drawer title="更多筛选" open={filterOpen} onClose={() => setFilterOpen(false)} width={420}
       extra={<Button type="primary" onClick={search}>应用筛选</Button>}>

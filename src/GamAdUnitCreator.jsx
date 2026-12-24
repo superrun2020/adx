@@ -1,3 +1,4 @@
+import { AccountLabel } from './AccountLabel.jsx';
 import { siteReadIssue } from './link-catalog.mjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
@@ -5,7 +6,7 @@ import Table from './FitTable.jsx';
 import { CloseOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { belongsToSite, defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, numberGamUnitCodes, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
 import { activatableDomainUnit, archivableDomainUnit, bulkUnitSignature, domainMatchesTarget, filterGamUnits, indexCreationRecords, parseDomainLines, resolveAdUnitDomain, scanGamUnits, unitActionBatches } from './gam-unit-domains.mjs';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson as api, records } from './sessionFetch.js';
 
 const { Text, Title } = Typography;
 const bannerSizes = ['320x50', '336x280', '250x250', '300x250'];
@@ -26,14 +27,6 @@ const duplicateMessage = error => ({
   duplicate_ad_unit_code: '本批次有重复的广告单元代码',
   duplicate_ad_unit_name: '本批次有重复的广告单元名称'
 })[error] || error;
-
-async function api(path, options = {}) {
-  const response = await sessionFetch(path, { credentials: 'include', ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || 'http_' + response.status);
-  return payload;
-}
 
 function remoteSizes(values) {
   return (values || []).map(item => {
@@ -65,7 +58,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const [listError, setListError] = useState(''), [selectedUnits, setSelectedUnits] = useState([]);
   const [editing, setEditing] = useState(null), [editLoading, setEditLoading] = useState('');
   const [savingEdit, setSavingEdit] = useState(false), [archiving, setArchiving] = useState(false);
-  const listGeneration = useRef(0);
+  const listRequest = useRef(null);
   const [open, setOpen] = useState(false);
   const [accountId, setAccountId] = useState(null), [selectedDomains, setSelectedDomains] = useState([]);
   const [mainDomain, setMainDomain] = useState('');
@@ -167,14 +160,15 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     (!selectedDomains.length && (domainsBusy || Boolean(domainsError)));
   useEffect(() => {
     if (!open || !accountId) return;
-    let current = true;
+    const controller = new AbortController();
     setNetworkSizes([]); setSizeBusy(true); setSizeError('');
     (async () => {
       const items = [], seen = new Set();
       let pageToken = '';
       do {
         const query = pageToken ? '?pageToken=' + encodeURIComponent(pageToken) : '';
-        const result = await api('/api/admin/gam-accounts/' + accountId + '/ad-unit-sizes' + query);
+        const result = await api('/api/admin/gam-accounts/' + accountId + '/ad-unit-sizes' + query, { signal:controller.signal });
+        if (controller.signal.aborted) return;
         items.push(...(result.items || []));
         const next = result.nextPageToken || '';
         if (next && seen.has(next)) throw new Error('GAM 尺寸分页重复');
@@ -182,16 +176,18 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         pageToken = next;
       } while (pageToken && items.length < 1000);
       if (pageToken) throw new Error('GAM 尺寸数量超出限制');
-      if (current) setNetworkSizes(gamBrowserSizes(items));
-    })().catch(error => { if (current) setSizeError(error.message); })
-      .finally(() => { if (current) setSizeBusy(false); });
-    return () => { current = false; };
+      if (!controller.signal.aborted) setNetworkSizes(gamBrowserSizes(items));
+    })().catch(error => { if (!controller.signal.aborted) setSizeError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setSizeBusy(false); });
+    return () => controller.abort();
   }, [open, accountId]);
 
   const searchUnits = async (query = {}) => {
     const chosen = query.accountId ? listAccounts.filter(item => item.id === query.accountId) : listAccounts;
     if (!chosen.length) return message.warning('暂无可查询的 GAM 账号');
-    const generation = ++listGeneration.current;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     setListPage(1);
     setRemoteUnits([]); setSelectedUnits([]); setQueried(true); setListBusy(true); setListError(''); setLastQuery(query);
     const results = await Promise.allSettled(chosen.map(async account => {
@@ -202,9 +198,9 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         const params = new URLSearchParams({ statuses: query.status || '' });
         if(query.includeHistorical) params.set('includeHistorical','1');
         if (pageToken) params.set('pageToken', pageToken);
-        const result = await api('/api/admin/gam-accounts/' + account.id + '/ad-units?' + params);
-        if (generation !== listGeneration.current) return;
-        const rows = (result.items || []).map(row => ({ ...row, gamAccountId: account.id,
+        const result = await api('/api/admin/gam-accounts/' + account.id + '/ad-units?' + params, { signal:controller.signal });
+        if (controller.signal.aborted) return;
+        const rows = records(result.items).map(row => ({ ...row, gamAccountId: account.id,
           accountName: account.name, networkCode: account.networkCode, accountEnabled: Boolean(account.enabled) }));
         setRemoteUnits(previous => [...previous, ...rows]);
         const next = result.nextPageToken || '';
@@ -213,7 +209,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
         pageToken = next;
       } while (pageToken);
     }));
-    if (generation !== listGeneration.current) return;
+    if (controller.signal.aborted) return;
     const failed = results.map((result, index) => result.status === 'rejected'
       ? chosen[index].name + '：' + result.reason.message : '').filter(Boolean);
     if (failed.length) setListError('部分账号查询失败：' + failed.join('；'));
@@ -241,7 +237,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   };
   useEffect(() => {
     if (accountListKey) searchUnits();
-    return () => { listGeneration.current += 1; };
+    return () => { listRequest.current?.abort(); };
   }, [accountListKey]);
   const chooseAccount = value => {
     const network = activeAccounts.find(item => item.id === value)?.networkCode;
@@ -472,11 +468,11 @@ export default function GamAdUnitCreator({ accounts = [] }) {
     { title: '操作', width: 80, render: (_, row) => row.status === 'failed' && <Popconfirm title={'重试同步 ' + row.adUnitCode + '？'} onConfirm={() => retry(row)}><Button size="small" loading={retrying === row.id}>重试</Button></Popconfirm> }
   ];
   const remoteColumns = [
-    { title: '广告单元', dataIndex: 'displayName', width: 330, className:'inventory-identity-cell', render: (value, row) =>
+    { title: '广告单元', dataIndex: 'displayName', width: 275, className:'inventory-identity-cell', render: (value, row) =>
       <Text strong title={value} copyable={row.adUnitCode ? { text: row.adUnitCode, tooltips: ['复制 GAM 代码', '已复制'] } : false}>
         {gamPlacementLabel(value)}
       </Text> },
-    { title: 'GAM 账号', dataIndex: 'accountName', width: 190, render: value => <><span className="inventory-cell-label">GAM 账号</span>{value}</> },
+    { title: 'GAM 账号', dataIndex: 'accountName', width: 235, render: value => <><span className="inventory-cell-label">GAM 账号</span><AccountLabel value={value}/></> },
     { title: '网站 / 归属依据', dataIndex: 'mainDomain', width: 240, render: (value, row) => <div className="table-identity">
       <span className="inventory-cell-label">网站 / 归属依据</span>
       {value && <strong>{value}</strong>}

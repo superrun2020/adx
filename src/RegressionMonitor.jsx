@@ -6,22 +6,14 @@ import { ReloadOutlined, SendOutlined, SettingOutlined } from '@ant-design/icons
 import ReportDateFilter from './ReportDateFilter.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import { monitorTime } from './monitorTime.js';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson as api } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
-const cadenceNames = { two_hours:'2小时', six_hours:'6小时', twelve_hours:'12小时', day:'24小时', three_days:'3天', week:'一周', month:'近30天（历史）' };
+const cadenceNames = { two_hours:'2小时', six_hours:'6小时', twelve_hours:'12小时', day:'同日复查', three_days:'3天', week:'一周', month:'近30天（历史）' };
 const coverageCadences = {two_hours:'2小时',six_hours:'6小时',twelve_hours:'12小时',day:'24小时',three_days:'3天',week:'一周',month:'30天（历史）',hour:'历史小时'};
-import { money } from './formatAmounts.js';
-const signedMoney = value => (Number(value) > 0 ? '+' : Number(value) < 0 ? '-' : '') + money(Math.abs(Number(value || 0)));
-const signed = (value, suffix = '') => (Number(value) > 0 ? '+' : '') + Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: suffix ? 2 : 0 }) + suffix;
-
-
-async function api(path, options = {}) {
-  const response = await sessionFetch(path, { credentials: 'include', ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok === false) throw new Error(data.error || 'http_' + response.status);
-  return data;
-}
+import { money, finiteValue } from './formatAmounts.js';
+const signedMoney = value => finiteValue(value) === null ? '—' : (Number(value) > 0 ? '+' : Number(value) < 0 ? '-' : '') + money(Math.abs(Number(value || 0)));
+const signed = (value, suffix = '') => finiteValue(value) === null ? '—' : (Number(value) > 0 ? '+' : '') + Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: suffix ? 2 : 0 }) + suffix;
 
 export default function RegressionMonitor({ channelMode = false, reportRange, setReportRange }) {
   const [view, setView] = useState('events');
@@ -42,7 +34,6 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const [range, setRange] = useState(reportRange || null);
   const [accountId, setAccountId] = useState(null);
   const [channelId, setChannelId] = useState(null);
-  const [cadence, setCadence] = useState('day');
   const [domain, setDomain] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -63,13 +54,15 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       if (range?.[0] && range?.[1]) { q.set('start', range[0].format('YYYY-MM-DD')); q.set('end', range[1].format('YYYY-MM-DD')); }
       if (accountId) q.set('accountId', String(accountId));
       if (!channelMode && channelId) q.set('channelId', String(channelId));
-      if (cadence) q.set('cadence', cadence);
       if (domain.trim()) q.set('domain', domain.trim());
-      if (alertsOnly) q.set('alertsOnly', '1');
-      if (sort) { q.set('sortBy', sort.key); q.set('sortDir', sort.direction); }
+      const incomeQuery = new URLSearchParams(q);
+      incomeQuery.set('cadence', 'day');
+
+      if (alertsOnly) incomeQuery.set('alertsOnly', '1');
+      if (sort) { incomeQuery.set('sortBy', sort.key); incomeQuery.set('sortDir', sort.direction); }
       const prefix = channelMode ? '/api/channel/regression/' : '/api/admin/regression/';
       await Promise.all([
-        api(prefix+'events?'+q,{signal:controller.signal,cache:'no-store'})
+        api(prefix+'events?'+incomeQuery,{signal:controller.signal,cache:'no-store'})
           .then(result=>{if(id===requestId.current){setRows(result.items||[]);setTotal(result.total||0);}})
           .catch(error=>{if(id===requestId.current&&!controller.signal.aborted){setRows([]);setTotal(0);message.error('收入监测记录读取失败：'+error.message);}})
           .finally(()=>{if(id===requestId.current)setLoading(false);}),
@@ -89,12 +82,12 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     ]);
     if (results[0].status === 'fulfilled') setSettings(results[0].value.settings);
     if (results[1].status === 'fulfilled') setAccounts(results[1].value.items || []);
-    if (results[2].status === 'fulfilled') setRuns(results[2].value.items || []);
+    if (results[2].status === 'fulfilled') setRuns((results[2].value.items || []).filter(run => run.cadence === 'day'));
     if (results[3].status === 'fulfilled') setChannels(results[3].value.items || []);
     if (results.some(result => result.status === 'rejected')) message.error('部分监测信息读取失败，请刷新重试');
   };
   useEffect(() => { void loadMeta(); }, [channelMode]);
-  useEffect(() => { if (comparing) return; const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [comparing, channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, cadence, domain, alertsOnly, sort]);
+  useEffect(() => { if (comparing) return; const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [comparing, channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, domain, alertsOnly, sort]);
   const updateFilter = setter => value => { setPage(1); setter(value); };
   const openSettings = () => {
     form.setFieldsValue({ feishuEnabled: Boolean(settings?.feishuEnabled),
@@ -197,7 +190,6 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       <ReportDateFilter value={range} onChange={dates => { setPage(1); setRange(dates); if (dates) setReportRange?.(dates); }} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
-      <Select allowClear placeholder="同日复查" style={{width:190}} value={cadence} onChange={updateFilter(setCadence)} options={[{value:'day',label:'同日复查'}]}/>
       <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => {setPage(1); setDomain(event.target.value);}} onPressEnter={loadEvents}/>
       <Button onClick={() => {setPage(1); loadEvents();}}>搜索</Button>
       <Space><Switch aria-label="仅看已触发" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="达到收入回退阈值，包含已发送、待发送、发送失败及通知未启用的记录"><Text>仅看已触发</Text></Tooltip></Space>

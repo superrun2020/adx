@@ -313,7 +313,7 @@ body {
 .table-identity {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 5px;
   min-width: 0;
   max-width: 100%;
@@ -364,7 +364,7 @@ body {
   font: inherit;
 }
 .channel-sites-link:hover { text-decoration: underline; }
-.inventory-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inventory-row-actions { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inventory-cell-label { display: none; }
 .gam-inventory-filters {
   display: grid;
@@ -433,7 +433,7 @@ body {
     min-width: 0;
     padding: 0 !important;
     border: 0;
-    text-align: start !important;
+    text-align: center !important;
   }
   .inventory-mobile-table .inventory-identity-cell,
   .inventory-mobile-table .inventory-actions-cell,
@@ -517,16 +517,6 @@ body {
 .fit-data-table .ant-table-cell > .ant-typography {
   max-width: 100%;
   overflow-wrap: anywhere;
-}
-.report-explorer .fit-data-table .report-metric-value {
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.app-shell .report-detail-table .ant-table-thead > tr > th,
-.app-shell .report-detail-table .ant-table-tbody > tr > td {
-  padding-block: 14px !important;
 }
 .ant-modal-content {
   padding: 26px !important;
@@ -690,43 +680,6 @@ body {
   background: currentColor;
 }
 
-.app-shell .report-explorer .report-metric-value {
-  white-space: nowrap;
-  font-size: clamp(10px, .85vw, 12px);
-}
-.report-explorer {
-  --report-cell-end: 8px;
-  --report-sort-width: 16px;
-}
-.app-shell .report-explorer .ant-table-thead > tr > th.numeric-sort-column {
-  padding-inline-end: var(--report-cell-end) !important;
-}
-.app-shell .report-explorer .numeric-sort-header {
-  padding-inline-end: var(--report-sort-width);
-}
-.app-shell .report-explorer .ant-table-tbody > tr > td.numeric-sort-column {
-  padding-inline-end: calc(var(--report-cell-end) + var(--report-sort-width)) !important;
-}
-.app-shell .report-explorer .report-detail-table .ant-table-cell.numeric-sort-column {
-  padding-inline: var(--report-cell-end) !important;
-  text-align: center;
-}
-.app-shell .report-explorer .report-detail-table .numeric-sort-header {
-  display: grid;
-  grid-template-columns: 12px minmax(0, max-content) 12px;
-  justify-content: center;
-  padding-inline-end: 0;
-}
-.report-detail-table .numeric-sort-header > span:first-child {
-  grid-column: 2;
-}
-.report-detail-table .numeric-sort-column .numeric-sort-actions {
-  position: static;
-  transform: none;
-}
-.app-shell .report-explorer .report-detail-table .report-metric-value {
-  text-align: center;
-}
 .billing-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -750,9 +703,6 @@ body {
     position: static;
     transform: none;
   }
-}
-@media(max-width:1250px) {
-  .report-explorer { --report-cell-end: 2px; }
 }
 
 .metric-stack {display:grid;gap:7px}
@@ -1061,4 +1011,45 @@ body {
   height: 100%;
   opacity: 0;
   cursor: pointer;
+}
+
+/* Shared workspace tables stay within the card, including narrow laptops. */
+.fit-data-table .ant-table-cell {
+  text-align: center;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.fit-data-table .ant-table-cell :is(.ant-tag,.ant-space-horizontal) {
+  margin-inline-end: 0;
+  justify-content: center;
+}
+.fit-data-table .ant-table-cell .ant-space-vertical { align-items: center; }
+.fit-data-table .ant-table-cell :is(.account-identity,.link-account,.table-identity) {
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.fit-data-table .ant-table-cell .ant-tag { text-wrap: balance; }
+.app-shell .fit-data-table .ant-table-thead > tr > th { color: #52647c; }
+.app-shell .fit-data-table .ant-pagination {
+  margin-block: 14px 4px;
+  gap: 4px;
+}
+.app-shell .ant-card-head-wrapper { flex-wrap: wrap; gap: 8px 16px; }
+.app-shell .ant-card-head { padding-block: 10px; }
+.app-shell .ant-card-extra { min-width: 0; max-width: 100%; }
+.app-shell :is(.metric,.link-manager,.billing-summary) .ant-statistic {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .dashboard-charts .chart { min-width: 0; padding-block: 6px; }
+.ant-modal .ant-modal-section { border-radius: 10px; }
+.ant-modal .ant-modal-footer { margin-top: 20px; }
+.ant-drawer .ant-drawer-header { border-color: var(--workspace-border); }
+@media (min-width:851px) and (max-width:1450px) {
+  .app-shell .ant-layout-content { padding: 20px 18px 32px; }
+  .app-shell .account-filter-form { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .app-shell :is(.link-results,.gam-inventory-card,.account-table-card) .ant-table-cell {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
 }

@@ -1,23 +1,91 @@
-.report-domain-title,.report-imports{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
-.report-domain-title{justify-content:space-between}
-.report-domain-title .ant-btn{height:auto;padding:0;font-size:12px;line-height:1.25}
-.report-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;border:1px solid #e1e8f2;border-radius:12px;overflow:hidden;background:#e1e8f2}
-.report-totals>div{padding:15px 20px;background:white;color:#526782;font-size:13px}
-.report-totals>div:first-child{background:#eff5ff}
-.report-totals strong{display:block;margin-top:6px;color:#172f50;font-size:clamp(16px,1.35vw,24px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.report-totals>div:first-child strong{color:#2355b6}
-.report-delta{color:#536982;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
-.report-explorer details{overflow-wrap:anywhere}
-.report-explorer summary{cursor:pointer;color:#2355b6}
-.report-imports{margin-bottom:10px;color:#516680;font-size:12px;font-variant-numeric:tabular-nums}
-.report-imports span:not(:first-child){background:#f3f6fa;border-radius:5px;padding:3px 7px}
-.report-account small{display:block;color:#536982;font-size:12px;font-variant-numeric:tabular-nums}
-@media(max-width:900px){.report-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.report-totals>div:first-child{grid-column:1/-1}.report-totals>div{padding:10px 14px}}
+.report-domain-title {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:6px 12px;
+}
+.report-domain-title .ant-btn { height:auto; padding:0; font-size:12px; line-height:1.25; }
+.report-explorer .report-choice-row { padding-block:12px; }
+.report-explorer .report-choice-row .ant-checkbox-group { gap:8px 14px; }
+.report-explorer .report-query-actions { padding-top:12px; }
+.report-totals {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:1px;
+  border:1px solid var(--workspace-border);
+  border-radius:10px;
+  overflow:hidden;
+  background:var(--workspace-border);
+  text-align:center;
+}
+.report-totals > div { padding:13px 8px; background:white; color:#526782; font-size:13px; }
+.report-totals > div:first-child { background:#eff5ff; }
+.report-totals strong {
+  display:block;
+  margin-top:4px;
+  color:#172f50;
+  font-size:clamp(16px,1.25vw,22px);
+  font-weight:600;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.report-totals > div:first-child strong { color:var(--workspace-accent); }
+.report-delta,.report-account small { display:block; color:#62738a; font-size:11px; line-height:1.5; }
+.app-shell .report-results-card .ant-card-body { padding:12px; }
+.report-explorer .report-detail-table .ant-tag { line-height:1.5; padding:3px 5px; }
+.report-detail-table .ant-tag small { display:block; font-size:inherit; }
+.report-explorer .report-detail-table .ant-table-cell { text-wrap:balance; }
+.report-detail-table .report-metric-value { font-variant-numeric:tabular-nums; }
+.report-detail-table .report-stack { display:grid; gap:4px; }
+.report-stack > div + div { border-top:1px solid #e9edf3; padding-top:4px; }
+.report-stack > div { min-width:0; display:grid; align-items:center; min-height:32px; }
+.report-stack > div > * { justify-self:center; }
+.report-stack > div > .ant-tag { width:fit-content; }
+@media (min-width:851px) {
+  .app-shell .report-detail-table .ant-table :is(.ant-table-thead,.ant-table-tbody) > tr > .ant-table-cell {
+    padding:10px 3px;
+    font-size:12px;
+    line-height:1.5;
+  }
+  .report-detail-table .report-metric-value { overflow-wrap:anywhere; }
+  .report-detail-table .numeric-sort-header { grid-template-columns:11px minmax(0,max-content) 11px; gap:1px; }
+  .report-detail-table .numeric-sort-actions button { width:11px; }
+}
+@media (max-width:1100px) {
+  .report-explorer .report-query-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .report-explorer .report-filter-date { grid-column:1/-1; }
+}
+@media (max-width:850px) {
+  .report-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .report-totals > div { padding:10px 6px; }
+  .report-totals > div:last-child:nth-child(odd) { grid-column:1/-1; }
+  .report-detail-table .ant-table-thead > tr { justify-content:center; }
+  .report-detail-table .numeric-sort-column .numeric-sort-header { grid-template-columns:auto 16px; }
+  .report-detail-table .numeric-sort-header > span:first-child { grid-column:1; }
+  .report-detail-table .numeric-sort-header > .numeric-sort-actions { grid-column:2; }
+  .report-detail-table .numeric-sort-actions button { height:17px; width:18px; }
+}
+@media (max-width:600px) {
+  .report-explorer .report-query-grid { grid-template-columns:minmax(0,1fr); }
+  .report-explorer .report-filter-date > .ant-space { flex-wrap:wrap; }
+  .report-explorer .report-query-card .ant-card-body { padding:14px; }
+  .report-query-actions .ant-checkbox-wrapper { flex-basis:100%; order:-1; }
+}
 
-
-.report-ecpm-note{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;color:#536982;font-size:12px;line-height:1.65}
-.report-ecpm-note strong{color:#23497a}
-.report-explorer .report-detail-table .ant-tag{margin-inline-end:0;white-space:normal;max-width:100%;line-height:1.5}
-.app-shell .report-explorer .report-detail-table .numeric-sort-header{grid-template-columns:minmax(0,max-content) 14px;gap:3px}
-.app-shell .report-explorer .report-detail-table .numeric-sort-header>span:first-child{grid-column:1;text-wrap:balance}
-.report-explorer .numeric-sort-actions button{height:13px}
+@media (min-width:851px) and (max-width:1500px), (min-width:851px) and (max-height:900px) {
+  .app-shell .report-explorer .page-heading { padding-block:0; }
+  .app-shell .report-explorer .page-heading h2 { font-size:22px; }
+  .app-shell .report-explorer .page-heading h2 + .ant-typography { margin-top:2px; }
+  .app-shell .report-explorer .report-query-card .ant-card-body { padding:14px 16px; }
+  .report-explorer .report-query-grid { gap:8px 12px; }
+  .report-explorer .report-filter-field { gap:4px; }
+  .report-explorer .report-query-grid + .report-choice-row { margin-top:12px; }
+  .report-explorer .report-choice-row { padding-block:8px; }
+  .report-explorer .report-choice-row .ant-checkbox-group { gap:5px 12px; }
+  .report-explorer .report-query-actions { padding-top:8px; }
+  .report-explorer .report-totals > div { padding-block:8px; }
+  .report-explorer .report-totals strong { margin-top:2px; }
+  .app-shell .report-explorer .ant-card-head { min-height:44px; padding-block:8px; }
+  .app-shell .report-results-card .ant-card-body { padding:8px 12px; }
+}

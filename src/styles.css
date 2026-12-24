@@ -74,29 +74,23 @@
 .ant-layout-sider .sidebar-route-link::after{content:"";position:absolute;inset:0;z-index:1}
 
 
-/* Keep every selected detail column visible within the report card. */
-.report-results-card .ant-card-body{padding:16px}
-.report-detail-table .ant-table{font-size:12px}
-.report-detail-table .ant-table-container table{width:100%;table-layout:fixed}
-.report-detail-table .ant-table-thead>tr>th,
-.report-detail-table .ant-table-tbody>tr>td{padding:10px 6px!important;white-space:normal;overflow-wrap:anywhere}
-.report-detail-table .report-detail-metric{font-variant-numeric:tabular-nums}
-.report-detail-table .numeric-sort-header{display:flex;max-width:100%;gap:2px;white-space:normal}
-.report-detail-table .numeric-sort-header>span:first-child{min-width:0;overflow-wrap:anywhere}
-.report-detail-table .numeric-sort-actions{flex-shrink:0}
-.report-detail-table .ant-table-pagination{flex-wrap:wrap;row-gap:8px}
-@media(max-width:850px){
-  .report-results-card .ant-card-body{padding:10px}
-  .report-detail-table .ant-table-thead>tr>th,
-  .report-detail-table .ant-table-tbody>tr>td{padding:8px 3px!important;font-size:11px}
+/* Equal gutters keep the label, value and sort affordance on one axis. */
+.numeric-sort-column .numeric-sort-header {
+  display: grid;
+  grid-template-columns: 14px minmax(0, max-content) 14px;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  white-space: normal;
 }
-
-/* Keep numeric headers aligned with values; sort arrows have their own lane. */
-.ant-table-wrapper .ant-table-thead>tr>th.numeric-sort-column{padding-right:8px!important;text-align:right}
-.ant-table-wrapper .ant-table-tbody>tr>td.numeric-sort-column{padding-right:24px!important;text-align:right;font-variant-numeric:tabular-nums}
-.numeric-sort-column .numeric-sort-header{position:relative;display:flex;width:100%;max-width:100%;min-width:0;align-items:center;justify-content:flex-end;padding-right:16px}
-.numeric-sort-column .numeric-sort-actions{position:absolute;right:0;top:50%;transform:translateY(-50%);flex-shrink:0}
-.report-explorer .report-metric-value{display:inline-block;min-width:7ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.numeric-sort-column .numeric-sort-header > span:first-child {
+  grid-column: 2;
+  min-width: 0;
+  text-wrap: balance;
+}
+.numeric-sort-column .numeric-sort-actions { grid-column: 3; }
+.numeric-sort-column .numeric-sort-actions button { width: 14px; height: 13px; }
 
 .app-shell > .ant-layout-sider {height:100vh;position:sticky;top:0}
 .app-shell > .ant-layout-sider .ant-layout-sider-children {display:flex;flex-direction:column;height:100%}

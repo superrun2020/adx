@@ -1,3 +1,4 @@
+import { AccountLabel } from './AccountLabel.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Checkbox, Col, Collapse, DatePicker, Descriptions, Drawer, Dropdown, Empty, Form,
@@ -20,7 +21,7 @@ import { assignmentSiteStatus, hostname } from './link-catalog.mjs';
 import { previewPagePath } from './channelPreview.js';
 import { channelCatalogRows, groupCatalogRows } from './channel-domain-catalog.mjs';
 import { readCached } from './readCache.js';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson as api } from './sessionFetch.js';
 import SignaturePad from './SignaturePad.jsx';
 import ChannelApiDocs from './ChannelApiDocs.jsx';
 import './channel-registration.css';
@@ -41,15 +42,7 @@ function formatApplicationTime(value) {
   return Number.isNaN(date.valueOf()) ? '—' : applicationTimeFormatter.format(date);
 }
 
-async function api(path, options = {}) {
-  const response = await sessionFetch(path, {
-    credentials: 'include', ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || 'http_' + response.status);
-  return payload;
-}
+
 function SettlementConfig() {
   const [accounts,setAccounts]=useState([]),[units,setUnits]=useState([]),[rules,setRules]=useState([]),[channels,setChannels]=useState([]);
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
@@ -726,8 +719,15 @@ function GamAccounts() {
   const [file,setFile] = useState(null), [credentials,setCredentials] = useState(null), [preview,setPreview] = useState(null);
   const [dates,setDates] = useState(null);
   const [form] = Form.useForm(), [filterForm] = Form.useForm(), [reportForm] = Form.useForm();
+  const accountRequest = useRef(null);
   const load = async () => {
-    const [a,c,u,r] = await Promise.allSettled([api('/api/admin/gam-accounts'),api('/api/admin/channels'),api('/api/admin/upstream-accounts'),api('/api/admin/gam-sync/runs')]);
+    accountRequest.current?.abort();
+    const controller = new AbortController();
+    accountRequest.current = controller;
+    const [a,c,u,r] = await Promise.allSettled(
+      ['gam-accounts','channels','upstream-accounts','gam-sync/runs'].map(resource =>
+        api('/api/admin/' + resource, { signal:controller.signal })));
+    if (controller.signal.aborted) return;
     if (a.status === 'rejected') { setLoadError('账号列表加载失败：' + a.reason.message); throw a.reason; }
     setItems(a.value.items || []);
     if (c.status === 'fulfilled') setChannels(c.value.items || []);
@@ -735,7 +735,10 @@ function GamAccounts() {
     if (r.status === 'fulfilled') setRuns(r.value.items || []);
     setLoadError([c,u,r].some(result => result.status === 'rejected') ? '部分辅助信息加载失败，账号列表仍可使用；请刷新重试。' : '');
   };
-  useEffect(() => { load().catch(e => message.error(e.message)); }, []);
+  useEffect(() => {
+    load().catch(e => message.error(e.message));
+    return () => accountRequest.current?.abort();
+  }, []);
   const choose = async e => {
     const picked = e.target.files?.[0]; if (!picked) return;
     try { const json = JSON.parse(await picked.text()); if (!json.client_email || !json.private_key) throw new Error('invalid'); setCredentials(json); setFile(picked); }
@@ -822,7 +825,7 @@ function GamAccounts() {
       <Form.Item><Space><Button type="primary" htmlType="submit">搜索</Button><Button onClick={()=>{filterForm.resetFields();setFilters({});}}>重置</Button></Space></Form.Item>
     </Form></Card>
     <Card className="account-table-card"><Table rowKey="id" dataSource={filteredItems} locale={{emptyText:'暂无账号'}} pagination={{pageSize:10,showSizeChanger:false}} scroll={{x:1135}} columns={[
-      {title:'账号',width:210,render:(_,item)=><div className="account-identity"><strong>{item.name}</strong><small>{item.accountEmail || (item.name?.includes('@') ? item.name : '未填写账号邮箱')}</small></div>},
+      {title:'账号',width:210,render:(_,item)=><div className="account-identity"><strong><AccountLabel value={item.name}/></strong>{item.accountEmail !== item.name && (item.accountEmail || !item.name?.includes('@')) && <small><AccountLabel value={item.accountEmail || '未填写账号邮箱'}/></small>}</div>},
       {title:'Network Code',width:145,render:(_,item)=><div className="account-identity">{item.networkCode}<small>{item.timeZone||'时区待测试'}</small></div>},
       {title:'广告主',width:125,ellipsis:true,render:(_,item)=>item.advertiser || upstreamField(item,'advertiser')},
       {title:'BD',width:95,ellipsis:true,render:(_,item)=>item.bd || upstreamField(item,'bd')},

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Card, Select, Space, Tag, Typography } from 'antd';
 import Table from './FitTable.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson, records } from './sessionFetch.js';
 
 const { Text } = Typography;
 const kinds = [
@@ -10,7 +10,7 @@ const kinds = [
   { value:'browser', label:'浏览器' },
   { value:'demand', label:'需求渠道' }
 ];
-import { money, number } from './formatAmounts.js';
+import { money, number, percent } from './formatAmounts.js';
 
 export default function DiagnosticReport({ range, accounts = [] }) {
   const [kind, setKind] = useState('device');
@@ -26,21 +26,28 @@ export default function DiagnosticReport({ range, accounts = [] }) {
       start:range[0].format('YYYY-MM-DD'), end:range[1].format('YYYY-MM-DD'), kind
     });
     if (accountId) query.set('accountId', accountId);
-    const load = () => {
+    const controller = new AbortController();
+    let pending = false;
+    setItems([]); setStatus([]); setPage(1);
+    const load = async () => {
+      if (!active || pending || document.hidden) return;
+      pending = true;
       setLoading(true); setError('');
-      sessionFetch('/api/admin/reports/diagnostics?' + query, { credentials:'include' })
-      .then(async response => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.ok === false) throw new Error(data.error || 'http_' + response.status);
-        return data;
-      })
-      .then(data => { if (active) { setItems(data.items || []); setStatus(data.status || []); } })
-      .catch(cause => { if (active) setError(cause.message); })
-        .finally(() => { if (active) setLoading(false); });
+      try {
+        const data = await sessionJson('/api/admin/reports/diagnostics?' + query, {signal:controller.signal});
+        const items = records(data.items), statuses = records(data.status);
+        if (active) { setItems(items); setStatus(statuses); }
+      } catch (error) {
+        if (active) setError(error.message);
+      } finally { pending = false; if (active) setLoading(false); }
     };
-    load();
+    void load();
     const timer = window.setInterval(load, 60_000);
-    return () => { active = false; window.clearInterval(timer); };
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      active = false; controller.abort(); window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
+    };
   }, [range[0].valueOf(), range[1].valueOf(), kind, accountId]);
 
   const numericColumn = (title, key, render) => ({ title:<NumericSortHeader label={title}
@@ -53,7 +60,7 @@ export default function DiagnosticReport({ range, accounts = [] }) {
     numericColumn('收入','revenue',money),
     numericColumn('可衡量展示','measurableImpressions',number),
     numericColumn('可见展示','viewableImpressions',number),
-    numericColumn('可见率','viewability',value => Number(value || 0).toFixed(2) + '%')
+    numericColumn('可见率','viewability',percent)
   ];
   const sortedItems = sort ? [...items].sort((a,b) => {
     const delta = (Number(a[sort.key]) || 0) - (Number(b[sort.key]) || 0);

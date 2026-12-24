@@ -1,21 +1,17 @@
+import { AccountLabel } from './AccountLabel.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Col, Empty, Form, Input, Modal, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { siteReadIssue, catalogLinksWithManual, hostname, parseSubsiteList } from './link-catalog.mjs';
 import { matchingDomainAssignment, resolveChannelAssignment } from './channel-domain-catalog.mjs';
-import { sessionFetch } from './sessionFetch.js';
+import { sessionJson, records } from './sessionFetch.js';
 
 const { Title, Text } = Typography;
 import { readCached, rememberRead } from './readCache.js';
 const snapshotPath = '/ui/link-catalog-v2';
 
-async function api(path, signal, options = {}) {
-  const response = await sessionFetch(path, { credentials: 'include', signal, ...options });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || 'http_' + response.status);
-  return payload;
-}
+const api = (path, signal, options) => sessionJson(path, { signal, ...options });
 
 async function allSites(accountId, signal, force = false) {
   const sites = [], seen = new Set();
@@ -25,7 +21,7 @@ async function allSites(accountId, signal, force = false) {
     seen.add(pageToken);
     const query = '?' + new URLSearchParams({ ...(pageToken ? {pageToken} : {}), ...(force ? {refresh:'1'} : {}) });
     const result = await api('/api/admin/gam-accounts/' + accountId + '/sites' + query, signal);
-    sites.push(...(result.items || []));
+    sites.push(...records(result.items));
     pageToken = result.nextPageToken || '';
   } while (pageToken);
   return sites;
@@ -129,7 +125,7 @@ export default function LinkManager({ user }) {
         api('/api/admin/gam-accounts', current.signal), api('/api/admin/link-metadata', current.signal)
       ]);
       if (current.signal.aborted) return;
-      const allAccounts = result.items || [], metadata = meta.items || [], assignments = meta.assignments || [];
+      const allAccounts = records(result.items), metadata = records(meta.items), assignments = records(meta.assignments);
       const domainAssignments = meta.domainAssignments || [];
       const channelOptions = meta.channels || [];
       setAccounts(allAccounts);
@@ -165,15 +161,15 @@ export default function LinkManager({ user }) {
             const refresh = force && (changedId == null || account.id === changedId);
             await Promise.all([
               allSites(account.id, current.signal, refresh)
-                .then(sites => { if (!current.signal.aborted) { sitesByAccount[account.id] = sites; publish(); } })
-                .catch(error => { if (!current.signal.aborted) { delete sitesByAccount[account.id]; failures.push(siteReadIssue(account, error)); publish(); } }),
+                .then(sites => { if (!current.signal.aborted) { sitesByAccount[account.id] = sites; } })
+                .catch(error => { if (!current.signal.aborted) { failures.push(siteReadIssue(account, error)); } }),
               api('/api/admin/gam-accounts/' + account.id + '/site-domains' + (refresh ? '?refresh=1' : ''), current.signal)
-                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = reported.items || []; publish(); } })
-                .catch(error => { if (!current.signal.aborted) { delete reportedByAccount[account.id]; failures.push(account.networkCode + '：报表子域名读取失败（' + error.message + '）'); publish(); } })
+                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = records(reported.items); } })
+                .catch(error => { if (!current.signal.aborted) { failures.push(account.networkCode + '：报表子域名读取失败（' + error.message + '）'); } })
             ]);
           }
           done += 1;
-          if (!current.signal.aborted) setProgress([done, allAccounts.length]);
+          publish();
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, allAccounts.length) }, worker));
@@ -285,12 +281,12 @@ export default function LinkManager({ user }) {
   const columns = [
     { title: '域名', dataIndex: 'domain', width: 245, render: value => <Space><LinkOutlined style={{ color: '#1677ff' }}/><a href={'https://' + value} target="_blank" rel="noopener noreferrer">{value}</a></Space> },
     { title: '类型', dataIndex: 'type', width: 90, render: value => <Tag color={value === 'main' ? 'blue' : 'cyan'}>{value === 'main' ? '主域名' : '子域名'}</Tag> },
-    { title: '所属账号', dataIndex: 'accountName', width: 190, render: (_, row) => <div className="link-account"><strong>{row.accountName}</strong><small>{row.networkCode}</small></div> },
-    { title: '广告监测域名', dataIndex: 'monitorDomains', width: 210, render: values => values.length ? values.join('、') : '—' },
+    { title: '所属账号', dataIndex: 'accountName', width: 225, render: (_, row) => <div className="link-account"><strong><AccountLabel value={row.accountName}/></strong><small>{row.networkCode}</small></div> },
+    { title: '广告监测域名', dataIndex: 'monitorDomains', width: 160, render: values => values?.length ? values.join('、') : '—' },
     { title: '渠道', width: 160, render: (_, row) => row.channelName ? <Space direction="vertical" size={0}><strong>{row.channelName}</strong><Text type="secondary" style={{fontSize:11}}>{row.assignmentSource}</Text></Space> : <Text type="secondary">待分配</Text> },
-    { title: '备注', dataIndex: 'notes', width: 210, ellipsis: true, render: value => value || '—' },
+    { title: '备注', dataIndex: 'notes', width: 135, ellipsis: true, render: value => value || '—' },
     { title: '来源', dataIndex: 'source', width: 100 },
-    { title: '操作', key: 'actions', width: 165, fixed: 'right', render: (_, row) => <Space size={0} wrap><Button type="link" icon={<EditOutlined/>} onClick={() => openEdit(row)}>{row.source === 'GAM 报表' && !row.isSaved ? '登记' : '编辑'}</Button>{row.source === 'GAM Sites' && <Button type="link" onClick={() => { setImportSite(row); setImportText(''); setImportError(''); }}>登记子网站</Button>}{row.isSaved && row.source !== 'GAM Sites' && <Button type="link" disabled={syncing!==null} loading={syncing===row.key} onClick={()=>retrySync(row)}>同步 GAM</Button>}</Space> }
+    { title: '操作', key: 'actions', width: 185, fixed: 'right', render: (_, row) => <Space size={0} wrap><Button type="link" icon={<EditOutlined/>} onClick={() => openEdit(row)}>{row.source === 'GAM 报表' && !row.isSaved ? '登记' : '编辑'}</Button>{row.source === 'GAM Sites' && <Button type="link" onClick={() => { setImportSite(row); setImportText(''); setImportError(''); }}>登记子网站</Button>}{row.isSaved && row.source !== 'GAM Sites' && <Button type="link" disabled={syncing!==null} loading={syncing===row.key} onClick={()=>retrySync(row)}>同步 GAM</Button>}</Space> }
   ];
 
   return <Space direction="vertical" size={16} className="page-stack link-manager">
@@ -299,7 +295,7 @@ export default function LinkManager({ user }) {
         <Button type="primary" icon={<PlusOutlined/>} onClick={openCreate}>新增链接</Button></Space></div>
     <Alert type="info" showIcon message="GAM 网站与报表子域名"
       description="目录显示 GAM Sites 网站、报表中出现的子域名和本地登记的链接。GAM 后台已登记的子网站可直接保存到本站目录。"/>
-    {issues.length > 0 && <Alert type="warning" showIcon message={issues.join('；')} />}
+    {issues.length > 0 && <Alert type="warning" showIcon description={lastLoaded ? "部分数据可能来自上次刷新，请稍后重试" : undefined} message={issues.join('；')} />}
     <Row gutter={[12, 12]}>
       <Col xs={12} md={6}><Card><Statistic title="已发现链接" value={listedRows.length}/></Card></Col>
       <Col xs={12} md={6}><Card><Statistic title="主域名" value={listedRows.length - childCount}/></Card></Col>
@@ -308,7 +304,7 @@ export default function LinkManager({ user }) {
     </Row>
     <Card className="link-filters"><Row gutter={[12, 12]} align="middle">
       <Col xs={24} md={7}><Input allowClear prefix={<SearchOutlined/>} placeholder="域名、账号、渠道或备注" value={keyword} onChange={event => setKeyword(event.target.value)}/></Col>
-      <Col xs={12} md={4}><Select mode="multiple" style={{ width: '100%' }} value={types} onChange={setTypes} options={[{value:'main',label:'主域名'},{value:'sub',label:'子域名'}]} placeholder="域名类型"/></Col>
+      <Col xs={12} md={4}><Select mode="multiple" maxTagCount="responsive" style={{ width: '100%' }} value={types} onChange={setTypes} options={[{value:'main',label:'主域名'},{value:'sub',label:'子域名'}]} placeholder="域名类型"/></Col>
       <Col xs={12} md={6}><Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }} value={accountId} onChange={setAccountId} placeholder="全部账号" options={accounts.map(account => ({value:account.id,label:(account.accountEmail || account.name) + '（' + account.networkCode + '）'}))}/></Col>
       <Col xs={12} md={5}><Select allowClear showSearch optionFilterProp="label" style={{ width: '100%' }} value={channelId} onChange={setChannelId} placeholder="全部渠道" options={[{value:0,label:'待分配'},...channels.map(channel => ({value:channel.id,label:channel.name}))]}/></Col>
       <Col xs={12} md={2}><Button onClick={() => { setKeyword(''); setTypes(['main','sub']); setAccountId(null); setChannelId(null); setIncludeReportOnly(true); }}>重置</Button></Col>
