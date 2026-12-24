@@ -44,7 +44,10 @@ export function ReportBasis({row,admin}) {
   const {firstAtMin,firstAtMax,firstBatchMin,firstBatchMax,baselineOrigins}=row;
   const mixed=baselineOrigins?.includes('import');
   const label=row.firstRevenue==null?'缺少基准':mixed?(baselineOrigins==='import'?'首次导入':'混合基准'):'T+1';
+  const comparison=row.firstRevenue==null?'缺少基准':row.rollbackRevenue==null?'待复查':
+    row.baselineIncomplete||Number(row.baselineOnly)>0?'部分可比':'';
   const info=<div className="snapshot-tip">
+    {comparison && <div>{comparison}</div>}
     <div>{row.comparedCount} / {row.ledgerCount} 条可比</div>
     {admin && baselineOrigins && <div>{originText(baselineOrigins)}</div>}
     {admin && firstAtMin && <div>期初时间（北京时间） {clockText(firstAtMin)}{firstAtMax!==firstAtMin?' ～ '+clockText(firstAtMax):''}</div>}

@@ -27,9 +27,3 @@
   .billing-center .billing-summary .ant-card .ant-card-body { padding:10px 6px; }
   .billing-center .ant-card-head-wrapper { flex-wrap:wrap; padding-block:8px; }
 }
-
-@media(min-width:851px){
- .report-detail-table .numeric-sort-header:has(.ledger-heading) { grid-template-columns:minmax(0,1fr) 12px; }
- .report-detail-table .numeric-sort-header:has(.ledger-heading) > span:first-child { grid-column:1; }
- .report-detail-table .numeric-sort-header:has(.ledger-heading) > .numeric-sort-actions { grid-column:2; }
-}

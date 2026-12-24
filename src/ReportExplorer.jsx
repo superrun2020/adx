@@ -1,12 +1,9 @@
 import {Hint,USD,ReportBasis,ledgerLabels} from './LedgerCells.jsx';
 import { defaultDimensions, reportParams } from './viewReads.js';
-import { AccountLabel } from './AccountLabel.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, AutoComplete, Button, Card, Checkbox, Drawer, Input, InputNumber, Select, Space, Tag, Typography, message } from 'antd';
-import Table from './FitTable.jsx';
+import { Alert, AutoComplete, Button, Card, Checkbox, Drawer, Input, InputNumber, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
 import { BarChartOutlined, DownloadOutlined, FilterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { readCached, rememberRead } from './readCache.js';
-import useMobileLayout from './useMobileLayout.js';
 import ReportDateFilter from './ReportDateFilter.jsx';
 import { gamPlacementLabel } from './gam-unit-plan.mjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
@@ -88,46 +85,24 @@ function metricColumns(selected, admin, sort, onSort) {
     const render = key.toLowerCase().includes('rate') || key.endsWith('Percent') ? pct
       : ['revenue','ecpm','grossProfit'].some(part => key.toLowerCase().includes(part.toLowerCase())) ? reportMoney : number;
     return { title:<NumericSortHeader label={label} direction={sort?.key === key ? sort.direction : ''}
-      onSort={direction => onSort({ key, direction })}/>, dataIndex:key, width:125, align:'center',
+      onSort={direction => onSort({ key, direction })}/>, dataIndex:key, align:'center',
       className:'numeric-sort-column report-detail-metric', render:value => <span className="report-metric-value">{value==null?'—':render(value)}</span> };
   });
 }
 
-// Preserve all selected fields. Stack adjacent cells only when the available
-// card width would split numeric values. Each header retains its own sort.
+// One field per column, including on small screens. Let the browser measure
+// each value so long currency amounts never wrap or cover a neighboring cell.
 function ReportTable({columns, ...props}) {
-  const mobile = useMobileLayout();
-  const [element,setElement] = useState(null);
-  const [width,setWidth] = useState(0);
-  useEffect(() => {
-    if (!element || mobile || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
-    observer.observe(element);
-    return () => observer.disconnect();
-  },[element,mobile]);
-  const groups = [];
-  const needed = columns.reduce((sum,column) => sum + column.width * 0.65, 0);
-  const size = mobile || !width ? 1 : Math.ceil(needed / width);
-  for (let i=0; i<columns.length;) {
-    const first = columns[i];
-    const group = [first];
-    i++;
-    while (group.length < size && i < columns.length &&
-      Boolean(first.className?.includes('numeric-sort-column')) === Boolean(columns[i].className?.includes('numeric-sort-column'))) {
-      group.push(columns[i++]);
-    }
-    if (group.length === 1) { groups.push(first); continue; }
-    const stack = render => <div className="report-stack">{group.map(column =>
-      <div key={column.dataIndex}>{render(column)}</div>)}</div>;
-    groups.push({
-      key:group.map(column=>column.dataIndex).join('-'),
-      width:Math.max(...group.map(column=>column.width)),
-      className:first.className, align:'center',
-      title:stack(column=>column.title),
-      render:(_,row)=>stack(column=>column.render ? column.render(row[column.dataIndex],row) : row[column.dataIndex])
-    });
-  }
-  return <div ref={setElement}><Table {...props} columns={groups}/></div>;
+  const fields = columns.map((column, i) => i === 0 && ['url','date'].includes(column.dataIndex)
+    ? {...column, fixed:'left'} : column);
+  return <Table {...props} columns={fields} tableLayout="auto" scroll={{x:'max-content'}}/>;
+}
+
+function DimensionValue({value,detail,kind}) {
+  const label=String(value);
+  return <Tooltip title={detail || label} trigger={['hover','focus','click']}>
+    <span className={'report-label report-'+kind} tabIndex={0}>{label}</span>
+  </Tooltip>;
 }
 
 export default function ReportExplorer({ range, setRange, admin, user }) {
@@ -252,10 +227,19 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   const dimensionColumns = dims => dims.map(key => ({
     title:dimensions.find(([id]) => id === key)?.[1] || key, dataIndex:key, align:'center',
     className:'report-dimension',
-    render:(value,row) => value === null || value === undefined || value === '' ? '—'
-      : key === 'adUnit' ? <Space size={8} wrap><span title={String(value)}>{gamPlacementLabel(value)}</span>{row.adUnitArchived && <Tag color="red" style={{fontWeight:700,color:'#fff',background:'#cf1322',borderColor:'#cf1322',paddingInline:8}}>已归档</Tag>}</Space>
-      : key==='account' && admin && accountFor(value)?.networkCode
-        ? <span className="report-account"><AccountLabel value={accountFor(value).name || value}/><small>{accountFor(value).networkCode}</small></span> : String(value)
+    render:(value,row) => {
+      if(value==null || value==='')return '—';
+      if(key==='adUnit')return <span className="report-inline">
+        <DimensionValue kind={key} value={gamPlacementLabel(value)} detail={String(value)}/>
+        {row.adUnitArchived && <Tag color="#cf1322">已归档</Tag>}
+      </span>;
+      if(key==='account' && admin){
+        const account=accountFor(value);
+        const name=account?.name || value;
+        return <DimensionValue kind={key} value={name} detail={account?.networkCode?name+' · '+account.networkCode:undefined}/>;
+      }
+      return <DimensionValue kind={key} value={value}/>;
+    }
   }));
   const ledgerColumns = (enabled,order,onSort) => {
     const metrics=metricColumns(selectedMetrics,admin,order,onSort);
@@ -270,34 +254,25 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     });
     const waiting=row=>row.firstRevenue==null?'缺少基准':'待复查';
     const current=metrics.find(c=>c.dataIndex==='revenue');
-    if(current)Object.assign(current,sortable('revenue',admin?ledgerLabels.current:'当前最新收入','current',(value,row)=><>
-      <USD value={value} strong/>
-      {row.firstRevenue!=null && Number(row.uncomparedAmount)!==0 && row.uncomparedAmount!=null &&
-        <span className="ledger-sub">未参与对比 <USD value={row.uncomparedAmount}/></span>}
-    </>));
+    if(current)Object.assign(current,sortable('revenue',admin?ledgerLabels.current:'当前最新收入','current',
+      value=><USD value={value} strong/>));
     return [
-      sortable('dataStatus','数据状态',null,(value,row)=><div>
+      sortable('dataStatus','数据状态',null,(value,row)=><span className="report-inline">
         <Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>{value}</Tag>
-        <div><ReportBasis row={row} admin={admin}/></div>
-        {row.firstRevenue!=null && (row.rollbackRevenue==null||row.baselineIncomplete||Number(row.baselineOnly)>0) &&
-          <span className="ledger-sub">{row.rollbackRevenue==null?'待复查':'部分可比'}</span>}
-      </div>),
+        <ReportBasis row={row} admin={admin}/>
+      </span>),
       sortable('firstRevenue',admin?ledgerLabels.first:'期初快照收入','first',v=><USD value={v} empty="缺少基准"/>),
       sortable('recoveryRevenue',ledgerLabels.gain,'gain',(v,row)=><USD signed value={row.firstRevenue==null?null:v} empty={waiting(row)}/>),
-      sortable('rollbackRevenue',ledgerLabels.loss,'loss',(v,row)=><>
+      sortable('rollbackRevenue',ledgerLabels.loss,'loss',(v,row)=><span className="report-inline">
         <USD signed value={row.firstRevenue==null||v==null?null:-Math.abs(v)} empty={waiting(row)}/>
         {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
-      </>),
+      </span>),
       sortable('diffAmount',ledgerLabels.net,'net',(v,row)=><USD signed value={row.firstRevenue==null?null:v} empty={waiting(row)}/>),
       ...metrics
     ];
   };
   const columns = [...dimensionColumns(selectedDimensions),...ledgerColumns(showLedger,sort,value=>{setPage(1);setSort(value);})];
-  const detailColumnWeight = column => ['url','adUnit','account'].includes(column.dataIndex) ? 2.45
-    : ['dataStatus','adjustedEcpm','revenue','channel','upstreamRevenue','firstRevenue','rollbackRevenue','recoveryRevenue','diffAmount'].includes(column.dataIndex) ? 1.45
-    : ['adUnitId','advertiser','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
-  const fitReport = list => list.map(column => ({...column, align:'center', width:100 * detailColumnWeight(column)}));
-  const dailyColumns = [{title:'日期',dataIndex:'date',width:130,align:'center'},
+  const dailyColumns = [{title:'日期',dataIndex:'date',align:'center'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),
     ...ledgerColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);})];
   return <Space direction="vertical" size={12} className="page-stack report-explorer">
@@ -361,7 +336,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     <Card className="report-results-card" title="收益明细" extra={<Space wrap><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
       {selectedDate && <Button size="small" onClick={() => { setPage(1); setSelectedDate(null); }}>全部日期</Button>}</Space>}>
       <ReportTable size="small" rowKey={(row,index) => String(page) + '-' + index} loading={loading && !cachedRows} dataSource={rows}
-        className="report-detail-table" tableLayout="fixed" columns={fitReport(columns)} pagination={{ current:page, pageSize, total, showSizeChanger:true, pageSizeOptions:[20,50,100,200],
+        className="report-detail-table" columns={columns} pagination={{ current:page, pageSize, total, showSizeChanger:true, pageSizeOptions:[20,50,100,200],
           onChange:(next,size) => { setPage(size === pageSize ? next : 1); setPageSize(size); } }}
         locale={{emptyText:error?'报表加载失败':applied.domain && applied.source==='rest'
           ? '所选日期和筛选条件下暂无投放明细。新链接在 GAM 返回数据后自动显示。'
@@ -376,7 +351,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       <ReportTable style={{marginTop:12}} size="small" rowKey={row => dailyBreakdown
         ? row.date + ':' + String(dailyBreakdown === 'channel' ? row.channelId : row[dailyBreakdown]) : row.date}
         loading={dailyLoading && !dailyCached} dataSource={dailyRows}
-        className="report-detail-table" columns={fitReport(dailyColumns)}
+        className="report-detail-table" columns={dailyColumns}
         onRow={dailyBreakdown ? undefined : row => ({
           onClick:() => { setPage(1); setSelectedDate(current => current === row.date ? null : row.date); },
           style:{cursor:'pointer',background:selectedDate === row.date ? 'var(--report-accent-soft)' : undefined}
