@@ -939,6 +939,11 @@ func (a *app) runRegressionForAccount(ctx context.Context, account map[string]an
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM regression_runs WHERE (cadence='day' AND finished_at<"+dbSQL("datetime('now','-90 days')", "UTC_TIMESTAMP()-INTERVAL 90 DAY")+") OR (cadence<>'day' AND finished_at<"+dbSQL("datetime('now','-365 days')", "UTC_TIMESTAMP()-INTERVAL 365 DAY")+")"); err != nil {
 		log.Printf("regression_retention_failed: %v", err)
 	}
+	// Income notifications use same-day revisions. Period-over-period revenue
+	// changes are not rollback records and must not be sent as such.
+	if _, err := a.db.ExecContext(ctx, "UPDATE regression_events SET alert_status='paused_suppressed',alert_error='period_comparison_disabled' WHERE soap_account_id=? AND cadence<>'day' AND alert_status IN ('pending','failed')", intMap(account, "id")); err != nil {
+		log.Printf("regression_period_alert_suppress_failed account=%d error=%v", intMap(account, "id"), err)
+	}
 	a.retryRegressionAlerts(ctx, account)
 	var priorRunCutoff int64
 	if err := a.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM regression_runs").Scan(&priorRunCutoff); err != nil {
@@ -947,6 +952,9 @@ func (a *app) runRegressionForAccount(ctx context.Context, account map[string]an
 	}
 	zone := importString(account["rest_network_timezone"])
 	for _, item := range regressionCadences {
+		if item.Name != "day" {
+			continue
+		}
 		lastEnd := ""
 		if item.Name == "three_days" || item.Name == "week" {
 			err := a.db.QueryRowContext(ctx, "SELECT period_end FROM regression_runs WHERE soap_account_id=? AND cadence=? AND status='success' ORDER BY period_end DESC,id DESC LIMIT 1", intMap(account, "id"), item.Name).Scan(&lastEnd)
@@ -1296,7 +1304,7 @@ func regressionDetectionTime(value, zone string) string {
 }
 
 func regressionAlertMessage(account map[string]any, channelName, zone, sentAt string, window regressionWindow, cadenceName string, alerts []regressionAlert) string {
-	lines := []string{"【AdX 收入下降】", fmt.Sprintf("账号：%s（%s）", importString(account["name"]), importString(account["network_code"]))}
+	lines := []string{"【AdX 收入回退】", fmt.Sprintf("账号：%s（%s）", importString(account["name"]), importString(account["network_code"]))}
 	for _, alert := range alerts {
 		if len(lines) > 2 {
 			lines = append(lines, "")
@@ -1307,7 +1315,7 @@ func regressionAlertMessage(account map[string]any, channelName, zone, sentAt st
 		} else {
 			lines = append(lines, fmt.Sprintf("区间：%s 至 %s（对比 %s 至 %s）", window.Start, window.End, window.BaselineStart, window.BaselineEnd))
 		}
-		income := fmt.Sprintf("收入：$%.2f → $%.2f，少 $%.2f（%.2f%%）", alert.Old.Revenue, alert.New.Revenue, alert.Old.Revenue-alert.New.Revenue, (alert.Old.Revenue-alert.New.Revenue)*100/alert.Old.Revenue)
+		income := fmt.Sprintf("回退：$%.2f → $%.2f，减少 $%.2f（%.2f%%）", alert.Old.Revenue, alert.New.Revenue, alert.Old.Revenue-alert.New.Revenue, (alert.Old.Revenue-alert.New.Revenue)*100/alert.Old.Revenue)
 		if alert.PauseExcluded {
 			income += "，已排除停投广告"
 		}

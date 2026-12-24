@@ -1337,7 +1337,7 @@ export default {
   " 个百分点，且两个周期各有 ≥ ": " percentage points, and at least ",
   " 次请求时报警。周期按账号时区计算，完整数据同步后检测，同域名每周期最多成功发送一次，归档单元不计入。": " requests in each period. Periods use the account time zone and require complete synchronized data. Each domain is notified once per period. Archived units are excluded.",
   "原收入大于（美元）": "Original income is greater than (USD)",
-  "收入下降幅度不低于（%）": "The decline in income is not less than (%)",
+  "回退幅度不低于（%）": "The rollback rate is at least (%)",
   "覆盖率下降至少（百分点）": "Coverage dropped by at least (percentage points)",
   "对比两小时各至少请求数": "Compare the minimum number of requests in each two hours",
   "飞书机器人 Webhook": "Feishu Robot Webhook",

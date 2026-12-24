@@ -42,7 +42,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const [range, setRange] = useState(reportRange || null);
   const [accountId, setAccountId] = useState(null);
   const [channelId, setChannelId] = useState(null);
-  const [cadence, setCadence] = useState(null);
+  const [cadence, setCadence] = useState('day');
   const [domain, setDomain] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -142,10 +142,10 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       <span>{cadenceNames[row.cadence]}</span>
       <span>最早确认下修日：{row.dropStartDate||'—'}</span>
     </div>},
-    {title:'收益对比',width:190,render:(_,row)=><div className="metric-stack">
-      {metricPair(row,'oldRevenue','原收入',money)}
-      {metricPair(row,'newRevenue','新收入',money)}
-      {metricPair(row,'revenueDelta','收入变化',signedMoney)}
+    {title:'回退对比',width:190,render:(_,row)=><div className="metric-stack">
+      {metricPair(row,'oldRevenue','复查前',money)}
+      {metricPair(row,'newRevenue','复查后',money)}
+      {metricPair(row,'revenueDelta','回退变化',signedMoney)}
       {metricPair(row,'differencePercent','差异率',value=>signed(value,'%'))}
     </div>},
     {title:'流量变化',width:170,render:(_,row)=><div className="metric-stack">
@@ -188,8 +188,8 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     ]}/>}
     {comparing ? <SnapshotComparison range={reportRange} setRange={dates => { setReportRange?.(dates); setRange(dates); setPage(1); }} api={api} accounts={accounts} channels={channels} refresh={refresh}/> : <>
     {!channelMode&&<Alert showIcon type="info" message={
-      '收入告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
-    } description={'收入条件：原收入 > ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，下降 ≥ ' + Number(settings?.minCoverageDropPoints ?? 30).toFixed(2) + ' 个百分点，且两个周期各有 ≥ ' + Number(settings?.minCoverageRequests ?? 100) + ' 次请求时报警。周期按账号时区计算，完整数据同步后按子域名和广告单元发送，归档单元不计入。'}/>}
+      '回退告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
+    } description={'回退条件：同一数据日复查收入大于 ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期。'}/>}
     {!channelMode&&latest && <Text type="secondary">最近完成：{latest.accountName} · {cadenceNames[latest.cadence]} · {monitorTime(latest.finishedAt, latest.timeZone).text}（{monitorTime(latest.finishedAt, latest.timeZone).zone}）</Text>}
     {runs[0]?.status === 'failed' && <Alert type="warning" showIcon message={'最近一次监测失败：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '请检查 GAM 账号同步状态'} />}
     {runs[0]?.status === 'skipped' && <Alert type="info" showIcon message={'最近一次监测暂未比较：' + runs[0].accountName + ' · ' + cadenceNames[runs[0].cadence]} description={runs[0].detail || '等待 GAM 返回可比较的完整数据'} />}
@@ -197,13 +197,13 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       <ReportDateFilter value={range} onChange={dates => { setPage(1); setRange(dates); if (dates) setReportRange?.(dates); }} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
-      <Select allowClear placeholder="全部时间段" style={{width:190}} value={cadence} onChange={updateFilter(setCadence)} options={Object.entries(cadenceNames).map(([value,label]) => ({value,label}))}/>
+      <Select allowClear placeholder="同日复查" style={{width:190}} value={cadence} onChange={updateFilter(setCadence)} options={[{value:'day',label:'同日复查'}]}/>
       <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => {setPage(1); setDomain(event.target.value);}} onPressEnter={loadEvents}/>
       <Button onClick={() => {setPage(1); loadEvents();}}>搜索</Button>
       <Space><Switch aria-label="仅看已触发" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="达到收入回退阈值，包含已发送、待发送、发送失败及通知未启用的记录"><Text>仅看已触发</Text></Tooltip></Space>
-      <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setCadence(null);setDomain('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
+      <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setCadence('day');setDomain('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
     </Space></Card>
-    <Card className="regression-table" title={'监测记录（' + total + '）'}><Table rowKey="id" loading={loading} dataSource={rows} columns={columns} size="middle" scroll={{x:1850}}
+    <Card className="regression-table" title={'回退记录（' + total + '）'}><Table rowKey="id" loading={loading} dataSource={rows} columns={columns} size="middle" scroll={{x:1850}}
       pagination={{current:page,pageSize:100,total,showSizeChanger:false,onChange:setPage}} locale={{emptyText:'暂无可比较的变化记录；首次同步会先建立基准快照'}}/></Card>
     <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><Table rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
       columns={coverageColumns} size="small" scroll={{x:1200}} pagination={false} locale={{emptyText:'暂无覆盖率告警；每次 GAM REST 同步成功后自动检测'}}/></Card>
@@ -214,7 +214,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
         <Form.Item name="feishuEnabled" label="收入回退飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Form.Item name="coverageFeishuEnabled" label="覆盖率下降飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Space align="start" style={{display:'flex'}}><Form.Item name="minRevenue" label="原收入大于（美元）" rules={[{required:true}]}><InputNumber min={0} precision={2} style={{width:180}} prefix="$"/></Form.Item>
-          <Form.Item name="minDropPercent" label="收入下降幅度不低于（%）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}} suffix="%"/></Form.Item></Space>
+          <Form.Item name="minDropPercent" label="回退幅度不低于（%）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}} suffix="%"/></Form.Item></Space>
         <Space align="start" style={{display:'flex'}}><Form.Item name="minCoverageDropPoints" label="覆盖率下降至少（百分点）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}}/></Form.Item>
           <Form.Item name="minCoverageRequests" label="对比两周期各至少请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
         <Form.Item name="webhook" label={'飞书机器人 Webhook' + (settings?.webhookConfigured ? '（已配置；留空保持原值）' : '')}><Input.Password placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autoComplete="off"/></Form.Item>

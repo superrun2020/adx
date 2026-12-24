@@ -289,8 +289,8 @@ func TestRegressionAlertMessageIdentifiesSourceAndTime(t *testing.T) {
 	alert := regressionAlert{Domain: "news.example.com", DropStartDate: "2026-11-09", DetectedAtUTC: "2026-11-09 08:29:00", Old: regressionMeasure{Revenue: 100, Requests: 100, Impressions: 80, Clicks: 10}, New: regressionMeasure{Revenue: 90, Requests: 95, Impressions: 85, Clicks: 10}}
 	message := regressionAlertMessage(account, "赵飞", "Asia/Shanghai", "2026-11-09 16:30", window, "单日快照", []regressionAlert{alert})
 	expected := strings.Join([]string{
-		"【AdX 收入下降】", "账号：GAM Test（123456）", "域名：news.example.com", "渠道：赵飞",
-		"数据日：2026-11-09", "收入：$100.00 → $90.00，少 $10.00（10.00%）", "发现：2026-11-09 16:29（Asia/Shanghai）",
+		"【AdX 收入回退】", "账号：GAM Test（123456）", "域名：news.example.com", "渠道：赵飞",
+		"数据日：2026-11-09", "回退：$100.00 → $90.00，减少 $10.00（10.00%）", "发现：2026-11-09 16:29（Asia/Shanghai）",
 	}, "\n")
 	if message != expected {
 		t.Fatalf("unexpected alert message:\n%s", message)
@@ -309,7 +309,7 @@ func TestRegressionAlertMessageIdentifiesSourceAndTime(t *testing.T) {
 	multi := regressionWindow{Cadence: "three_days", Start: "2026-11-07", End: "2026-11-09", BaselineStart: "2026-11-04", BaselineEnd: "2026-11-06"}
 	alert.PauseExcluded = true
 	multiText := regressionAlertMessage(account, "赵飞", "Asia/Singapore", "2026-11-10 00:43", multi, "近 3 天", []regressionAlert{alert})
-	for _, part := range []string{"区间：2026-11-07 至 2026-11-09（对比 2026-11-04 至 2026-11-06）", "收入：$100.00 → $90.00，少 $10.00（10.00%），已排除停投广告", "发现：2026-11-09 16:29（Asia/Singapore）"} {
+	for _, part := range []string{"区间：2026-11-07 至 2026-11-09（对比 2026-11-04 至 2026-11-06）", "回退：$100.00 → $90.00，减少 $10.00（10.00%），已排除停投广告", "发现：2026-11-09 16:29（Asia/Singapore）"} {
 		if !strings.Contains(multiText, part) {
 			t.Fatalf("multi-day alert missing %q: %s", part, multiText)
 		}
