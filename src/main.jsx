@@ -1,3 +1,4 @@
+import { startViewReads } from './viewReads.js';
 import useLocale from './useLocale.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -289,17 +290,19 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     const onPopState = () => {
       const next = viewForPath(window.location.pathname, 'dashboard', user);
       if (window.location.pathname !== viewPaths[next]) window.history.replaceState({ view: next }, '', previewPagePath(viewPaths[next]));
+      if (next !== view) startViewReads(next,user,range[0].format('YYYY-MM-DD'),range[1].format('YYYY-MM-DD'));
       setMenuOpen(false);
       setView(next);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [user]);
+  }, [user,view,range]);
   const navigate = key => {
     if (!canVisit(user, key)) return;
     setMenuOpen(false);
     const path = viewPaths[key] || '/';
     if (window.location.pathname !== path) window.history.pushState({ view: key }, '', previewPagePath(path));
+    if (key !== view) startViewReads(key,user,range[0].format('YYYY-MM-DD'),range[1].format('YYYY-MM-DD'));
     setView(key);
   };
   const sidebarItem = (key, icon, title) => ({ key, title,

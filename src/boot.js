@@ -1,4 +1,5 @@
 import { viewForPath } from './navigation.js';
+import { startViewReads } from './viewReads.js';
 import { preloadView } from './viewModules.js';
 import { sessionFetch } from './sessionFetch.js';
 import { previewApiPath, previewUserId } from './channelPreview.js';
@@ -106,6 +107,7 @@ async function openApp(user) {
   preloadView(view);
   let initialDashboard = null;
   try {
+    startViewReads(view,user,start,end,true);
     if (view === 'dashboard') {
       initialDashboard = { key: dashboardKey };
       initialDashboard.promise = requestDashboard().then(data => ({ data }), error => ({ error }));

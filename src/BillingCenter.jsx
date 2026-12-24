@@ -1,3 +1,4 @@
+import { previousMonth } from './viewReads.js';
 import React, { useEffect, useRef, useState } from 'react';
 import {AccountLedger, MonthTitle, ReconciliationControls, rollbackCell} from './BillReconciliation.jsx';
 import { Popconfirm, Alert, Button, Card, DatePicker, Empty, Form, Input, Modal, Select, Space, Statistic, Tag, Typography, message } from 'antd';
@@ -11,7 +12,6 @@ import { siteDomain } from './gam-unit-plan.mjs';
 import './billingFilters.css';
 
 const { Title, Text } = Typography;
-const previousMonth = () => dayjs().subtract(1, 'month').format('YYYY-MM');
 import { money as usd, amount } from './formatAmounts.js';
 
 const request = (path, options) => sessionJson(path, { cache:'no-store', ...options });
@@ -169,14 +169,19 @@ function ChannelBillView({month, setMonth}) {
   const [workflow, setWorkflow] = useState(null);
   const [loading, setLoading] = useState(false);
   const sequence=useRef(0);
+  const pending = useRef(null);
   const load = async () => {
     const id = ++sequence.current;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = controller.signal;
     setLoading(true); setWorkflow(null);
-    try { const result = await request('/api/channel/billing?month=' + month); if (id === sequence.current) {setWorkflow(result.workflow || null);} }
+    try { const result = await request('/api/channel/billing?month=' + month, {signal}); if (id === sequence.current) {setWorkflow(result.workflow || null);} }
     catch (error) { if (id === sequence.current) message.error('账单读取失败：' + error.message); }
     finally { if (id === sequence.current) setLoading(false); }
   };
-  useEffect(() => { void load(); return () => {sequence.current++}; }, [month]);
+  useEffect(() => { void load(); return () => { sequence.current++; pending.current?.abort(); }; }, [month]);
   const uploadInvoice = async file => {
     const body = new FormData(); body.append('file', file);
     await request(`/api/channel/billing/${month}/invoice`, {method:'POST', body});
@@ -265,25 +270,29 @@ function CurrentBillingLinks({ refreshKey }) {
   </Card>;
 }
 
-function AdminBillView({month, setMonth}) {
+function AdminBillView({month, setMonth, refreshLinks}) {
   const [recon,setRecon]=useState(null);
   const reconcilePath='/api/admin/billing/reconciliation?month='+month;
   const [statementBill,setStatementBill]=useState(null);
   const [savingStatement,setSavingStatement]=useState(false);
   const [statementForm]=Form.useForm();
   const [bills, setBills] = useState([]);
-  const [linkRefresh, setLinkRefresh] = useState(0);
   const [channelBills, setChannelBills] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const sequence = useRef(0);
+  const pending = useRef(null);
   const load = async () => {
     const id = ++sequence.current;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = controller.signal;
     setLoading(true); setLoadError(false);
     try {
       const [result, channelResult, ledgerResult] = await Promise.allSettled([
-        request('/api/admin/billing?month=' + month),
-        request('/api/admin/billing/channels?month=' + month), request(reconcilePath),
+        request('/api/admin/billing?month=' + month, {signal}),
+        request('/api/admin/billing/channels?month=' + month, {signal}), request(reconcilePath, {signal}),
       ]);
       if (id !== sequence.current) return;
       setBills(result.value?.items || []);
@@ -294,7 +303,7 @@ function AdminBillView({month, setMonth}) {
       if (id === sequence.current) setLoading(false);
     }
   };
-  useEffect(() => { void load(); return () => { sequence.current++; }; }, [month]);
+  useEffect(() => { void load(); return () => { sequence.current++; pending.current?.abort(); }; }, [month]);
 
   const dispatchBill = async row => {
     try {
@@ -385,7 +394,7 @@ function AdminBillView({month, setMonth}) {
     platformProfit:Number(link.upstream) - Number(link.payout),
   })));
   return <Space direction="vertical" size={16} className="page-stack billing-center">
-    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); setLinkRefresh(value => value + 1); }}>刷新</Button></Space></div>
+    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); refreshLinks(); }}>刷新</Button></Space></div>
     {loadError && <Alert showIcon type="error" message="账单读取失败，请刷新重试"/>}
     {(!loading || bills.length > 0 || channelBills.length > 0) && (!loadError || bills.length > 0 || channelBills.length > 0) && <>{!loadError && <div className="billing-summary">
       {[['核减后流水（USD）',grossTotal],['核减后上游结算（USD）',upstreamTotal],['核减后渠道应付（USD）',channelPayoutTotal],['核减后平台留存（USD）',platformProfitTotal]].map(([title,value])=>
@@ -436,12 +445,15 @@ function AdminBillView({month, setMonth}) {
     <Card title={<MonthTitle title="GAM 账户结算汇总" month={billMonthLabel}/>}><Text className="billing-workflow-note" type="secondary">核减前分成明细</Text><Table className="bill-table" rowKey="id" loading={loading} dataSource={bills} columns={columns} pagination={{pageSize:20,showSizeChanger:true}} locale={{emptyText:<Empty description="该月份暂无已生成账单"/>}}/></Card>
     </>}
     {loading && bills.length === 0 && channelBills.length === 0 && <Card loading/>}
-    <CurrentBillingLinks refreshKey={linkRefresh}/>
   </Space>;
 }
 
 export default function BillingCenter({publisher=false}) {
   const [month, setMonth] = useState(previousMonth);
-  const View = publisher ? ChannelBillView : AdminBillView;
-  return <View key={month} month={month} setMonth={setMonth}/>;
+  const [linkRefresh, setLinkRefresh] = useState(0);
+  if (publisher) return <ChannelBillView key={month} month={month} setMonth={setMonth}/>;
+  return <>
+    <AdminBillView key={month} month={month} setMonth={setMonth} refreshLinks={() => setLinkRefresh(value => value + 1)}/>
+    <div style={{marginTop:16}}><CurrentBillingLinks refreshKey={linkRefresh}/></div>
+  </>;
 }

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { monitorPaths } from './viewReads.js';
+import React, { useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { ReloadOutlined, SendOutlined, SettingOutlined } from '@ant-design/icons';
@@ -39,63 +40,78 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState(null);
   const [form] = Form.useForm();
-  const requestId = useRef(0);
-  const eventRequest=useRef(null);
-
-  const loadEvents = async () => {
-    const id = ++requestId.current;
-    eventRequest.current?.abort();
-    const controller=new AbortController();
-    eventRequest.current=controller;
+  const [refresh, setRefresh] = useState(0);
+  const [submitted, setSubmitted] = useState('');
+  const [metaRevision, setMetaRevision] = useState(0);
+  const typing = domain !== submitted;
+  useEffect(() => {
+    if (!typing) return;
+    const timer = setTimeout(() => { setPage(1); setSubmitted(domain); }, 220);
+    return () => clearTimeout(timer);
+  }, [domain,typing]);
+  const search = () => {
+    setPage(1);
+    setSubmitted(domain);
+  };
+  const [incomePath, coveragePath] = monitorPaths(channelMode, {
+    start:range?.[0]?.format('YYYY-MM-DD'), end:range?.[1]?.format('YYYY-MM-DD'),
+    accountId,channelId,domain:submitted,page,sort,alertsOnly
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
-    setCoverageLoading(true);
-    try {
-      const q = new URLSearchParams({ page: String(page) });
-      if (range?.[0] && range?.[1]) { q.set('start', range[0].format('YYYY-MM-DD')); q.set('end', range[1].format('YYYY-MM-DD')); }
-      if (accountId) q.set('accountId', String(accountId));
-      if (!channelMode && channelId) q.set('channelId', String(channelId));
-      if (domain.trim()) q.set('domain', domain.trim());
-      const incomeQuery = new URLSearchParams(q);
-      incomeQuery.set('checkpoints', '1');
+    api(incomePath,{signal,cache:'no-store'}).then(result => {
+      if (signal.aborted) return;
+      if (!result.checkpoints || !Number.isSafeInteger(result.total) || result.total < 0) {
+        throw new Error('请刷新后重试');
+      }
+      const items = records(result.items);
+      if (!items.length && page > 1) { setPage(1); return; }
+      setRows(items);
+      setTotal(result.total);
+    }).catch(error => {
+      if (signal.aborted) return;
+      setRows([]); setTotal(0);
+      message.error('收入监测记录读取失败：'+error.message);
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [incomePath, refresh]);
 
-      if (!channelMode && alertsOnly) incomeQuery.set('alertsOnly', '1');
-      if (sort) { incomeQuery.set('sortBy', sort.key); incomeQuery.set('sortDir', sort.direction); }
-      const prefix = channelMode ? '/api/channel/regression/' : '/api/admin/regression/';
-      await Promise.all([
-        api(prefix+'events?'+incomeQuery,{signal:controller.signal,cache:'no-store'})
-          .then(result => {
-            if (id !== requestId.current) return;
-            if (!result.checkpoints || !Number.isSafeInteger(result.total) || result.total < 0) {
-              throw new Error('请刷新后重试');
-            }
-            const items = records(result.items);
-            if (!items.length && page > 1) { setPage(1); return; }
-            setRows(items);
-            setTotal(result.total);
-          })
-          .catch(error=>{if(id===requestId.current&&!controller.signal.aborted){setRows([]);setTotal(0);message.error('收入监测记录读取失败：'+error.message);}})
-          .finally(()=>{if(id===requestId.current)setLoading(false);}),
-        api(prefix+'coverage-events?'+q,{signal:controller.signal,cache:'no-store'})
-          .then(result=>{if(id===requestId.current)setCoverageRows(result.items||[]);})
-          .catch(error=>{if(id===requestId.current&&!controller.signal.aborted){setCoverageRows([]);message.error('覆盖率告警记录读取失败：'+error.message);}})
-          .finally(()=>{if(id===requestId.current)setCoverageLoading(false);})
-      ]);
-    } catch (error) { if (id === requestId.current) message.error('监测记录读取失败：' + error.message); }
-    finally { if (id === requestId.current) {setLoading(false);setCoverageLoading(false);} }
-  };
-  const loadMeta = async () => {
-    if (channelMode) { setSettings(null); setAccounts([]); setChannels([]); return; }
-    const results = await Promise.allSettled([
-      api('/api/admin/regression/settings'), api('/api/admin/gam-accounts'),
-      api('/api/admin/regression/channels')
-    ]);
-    if (results[0].status === 'fulfilled') setSettings(results[0].value.settings);
-    if (results[1].status === 'fulfilled') setAccounts(results[1].value.items || []);
-    if (results[2].status === 'fulfilled') setChannels(results[2].value.items || []);
-    if (results.some(result => result.status === 'rejected')) message.error('部分监测信息读取失败，请刷新重试');
-  };
-  useEffect(() => { void loadMeta(); }, [channelMode]);
-  useEffect(() => { const timer = window.setTimeout(loadEvents, domain ? 250 : 0); return () => { window.clearTimeout(timer); requestId.current += 1; eventRequest.current?.abort(); }; }, [channelMode, page, range?.[0]?.valueOf(), range?.[1]?.valueOf(), accountId, channelId, domain, alertsOnly, sort]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setCoverageLoading(true);
+    api(coveragePath,{signal,cache:'no-store'}).then(result => {
+      if (!signal.aborted) setCoverageRows(records(result.items));
+    }).catch(error => {
+      if (signal.aborted) return;
+      setCoverageRows([]);
+      message.error('覆盖率告警记录读取失败：'+error.message);
+    }).finally(() => { if (!signal.aborted) setCoverageLoading(false); });
+    return () => controller.abort();
+  }, [coveragePath, refresh]);
+
+  useEffect(() => {
+    if (channelMode) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const resources = [
+      ['regression/settings', result => setSettings(result.settings)],
+      ['gam-accounts', result => setAccounts(records(result.items))],
+      ['regression/channels', result => setChannels(records(result.items))]
+    ];
+    let warned = false;
+    for (const [path,apply] of resources) {
+      api('/api/admin/'+path,{signal}).then(result => {
+        if (!signal.aborted) apply(result);
+      }).catch(() => {
+        if (!signal.aborted && !warned) message.error('部分监测信息读取失败，请刷新重试');
+        warned = true;
+      });
+    }
+    return () => controller.abort();
+  }, [channelMode, metaRevision]);
   const updateFilter = setter => value => { setPage(1); setter(value); };
   const openSettings = () => {
     form.setFieldsValue({ feishuEnabled: Boolean(settings?.feishuEnabled),
@@ -184,7 +200,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   ];
   return <Space direction="vertical" size={16} className="page-stack regression-monitor">
     <div className="page-heading"><div><Title level={2}>{channelMode?'我的数据回退':'数据回退监测'}</Title><Text type="secondary">{channelMode?'仅显示已分配域名的分成后收入回退和覆盖率告警。':'GAM REST · 按账号时区复查同一数据日的收入'}</Text></div>
-      <Space><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { if(!channelMode)void loadMeta(); void loadEvents(); }}>刷新记录</Button>
+      <Space><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { setMetaRevision(n => n+1); setSubmitted(domain); if (typing) setPage(1); setRefresh(n => n+1); }}>刷新记录</Button>
         {!channelMode&&<Button icon={<SendOutlined/>} loading={testing} disabled={!settings?.webhookConfigured} onClick={sendTest}>发送测试告警</Button>}
         {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} onClick={openSettings}>通知条件设置</Button>}</Space></div>
     {!channelMode&&<Alert showIcon type="info" message={
@@ -194,10 +210,10 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       <ReportDateFilter value={range} onChange={dates => { setPage(1); setRange(dates); if (dates) setReportRange?.(dates); }} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
-      <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => {setPage(1); setDomain(event.target.value);}} onPressEnter={() => page === 1 ? loadEvents() : setPage(1)}/>
-      <Button onClick={() => page === 1 ? loadEvents() : setPage(1)}>搜索</Button>
+      <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => setDomain(event.target.value)} onPressEnter={search}/>
+      <Button onClick={search}>搜索</Button>
       {!channelMode && <Space><Switch aria-label="仅看已触发" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="达到收入回退阈值，包含已发送、待发送、发送失败及通知未启用的记录"><Text>仅看已触发</Text></Tooltip></Space>}
-      <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setDomain('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
+      <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setDomain('');setSubmitted('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
     </Space></Card>
     <Card className="regression-table rollback-table" title={'已回退（' + total + '）'}>
       <div className="rollback-hint">T 为数据日。仅显示最新复查低于 T+1 基准的记录，每天取最后一次成功拉取的金额。「—」表示暂无快照。</div>

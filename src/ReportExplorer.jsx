@@ -1,3 +1,4 @@
+import { defaultDimensions, reportParams } from './viewReads.js';
 import { AccountLabel } from './AccountLabel.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, AutoComplete, Button, Card, Checkbox, Drawer, Input, InputNumber, Select, Space, Tag, Typography, message } from 'antd';
@@ -35,12 +36,11 @@ const defaultMetrics = admin => admin
   ? ['revenue','upstreamRevenue','grossProfit','channelRevenue',
       'requests','impressions','clicks','ecpm','adjustedEcpm']
   : coreMetrics.map(([key]) => key);
-import { money, number, percent as pct, ratioPercent, finiteValue } from './formatAmounts.js';
+import { money, number, percent as pct, finiteValue } from './formatAmounts.js';
 const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advertiser:'', bd:'',
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
   minRevenue:'', minMatchRate:'', minEcpm:'' };
 const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(Boolean);
-const defaultDimensions = admin => admin ? ['url','account','channel'] : ['url'];
 const reportMoney = value => {
   const n = finiteValue(value);
   return n !== null && n !== 0 && Math.abs(n) < 0.01 ? '$' + n.toFixed(6) : money(n);
@@ -54,9 +54,10 @@ function useReportPage(user, path, revision, page, setPage) {
     if (!path) { setResult(null); return; }
     const controller = new AbortController();
     const { signal } = controller;
-    const saved = readCached(user, path)?.data;
+    const cachePath = '/ui/report-t1' + path;
+    const saved = readCached(user, cachePath)?.data;
     setResult({scope, data:saved, cached:Boolean(saved), loading:true});
-    const timer = setTimeout(async () => {
+    const load = async () => {
       try {
         const data = await sessionJson(path, { signal });
         if (signal.aborted) return;
@@ -66,16 +67,17 @@ function useReportPage(user, path, revision, page, setPage) {
         const items = records(data.items);
         if (!items.length && page > 1) { setPage(1); return; }
         if (!items.length && data.total > 0) throw new Error('incomplete_report_response');
-        rememberRead(user, path, data);
+        rememberRead(user, cachePath, data);
         setResult({scope,data});
       } catch (error) {
         if (!signal.aborted) setResult({scope,data:saved,cached:Boolean(saved),error:error.message});
       }
-    }, 100);
-    return () => { clearTimeout(timer); controller.abort(); };
+    };
+    void load();
+    return () => controller.abort();
   }, [scope, revision]);
   const current = result?.scope === scope ? result : {loading:Boolean(path)};
-  return { rows:current.data?.items ?? [], total:current.data?.total ?? 0, summary:current.data?.summary,
+  return { rows:current.data?.items ?? [], total:current.data?.total ?? 0,
     loading:!!current.loading, cached:!!current.cached, error:current.error };
 }
 
@@ -173,14 +175,8 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
   },[showLedger,dailyLedger,sort,dailySort]);
   const setFilter = (key, value) => setFilters(current => ({ ...current, [key]:value ?? '',
     ...(!admin && ['domain','domainMatch','source','upstreamAccount','country','hour'].includes(key)?{adUnit:''}:{}) }));
-  const params = (dims, pageNumber, size, extra = {}) => new URLSearchParams({
-    start:startDate, end:endDate,
-    comparison:'t1', dimensions:dims.join(','), page:String(pageNumber), pageSize:String(size),
-    ...(admin && !includeHistory ? {currentLinks:'1'} : {}),
-    ...Object.fromEntries(Object.entries(applied).filter(([key,value]) =>
-      String(value).trim() !== '' && (key !== 'domainMatch' || applied.domain.trim()))),
-    ...extra
-  });
+  const params = (dims, pageNumber, size, extra = {}) =>
+    reportParams(admin,startDate,endDate,dims,pageNumber,size,includeHistory,applied,extra);
   useEffect(() => {
     if (!admin) return;
     const controller=new AbortController();
@@ -212,19 +208,19 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         .then(data=>{if(!controller.signal.aborted)setUnitOptions(records(data.items).filter(item=>item.adUnit).map(item=>({value:item.adUnit,label:item.adUnit})));})
         .catch(error=>{if(!controller.signal.aborted)setUnitError(error.message);})
         .finally(()=>{if(!controller.signal.aborted)setUnitLoading(false);});
-    },250);
+    },filters.domain || filters.country ? 200 : 0);
     return ()=>{clearTimeout(timer);controller.abort();};
   },[admin,startDate,endDate,filters.domain,filters.domainMatch,filters.source,filters.upstreamAccount,filters.country,filters.hour,refresh]);
   const showDaily = selectedDimensions.includes('date');
   const detailPath = '/api/reports?' + params(selectedDimensions,page,pageSize,{
     ...(selectedDate && showDaily ? {drill:JSON.stringify({date:selectedDate})} : {}),
-    summary:'1', ...sortParams(sort,showLedger)
+    ...sortParams(sort,showLedger)
   });
   const dailyPath = showDaily ? '/api/reports?' + params(['date', ...(dailyBreakdown ? [dailyBreakdown] : [])],
     dailyPage,dailyPageSize,sortParams(dailySort,dailyLedger)) : '';
   const [queryRevision, setQueryRevision] = useState(0);
   const revision = refresh + queryRevision;
-  const { rows,total,summary,loading,cached:cachedRows,error } = useReportPage(user,detailPath,revision,page,setPage);
+  const { rows,total,loading,cached:cachedRows,error } = useReportPage(user,detailPath,revision,page,setPage);
   const daily = useReportPage(user,dailyPath,revision,dailyPage,setDailyPage);
   const { rows:dailyRows,total:dailyTotal,loading:dailyLoading,cached:dailyCached } = daily;
   const search = () => {
@@ -349,13 +345,6 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Button icon={<DownloadOutlined/>} loading={exporting} onClick={exportCsv}>导出 CSV</Button>
         <Button type="primary" icon={<BarChartOutlined/>} onClick={search}>查询收益</Button></div>
     </Card>
-    {summary && <div className="report-totals">
-      {[...(showLedger?[[admin?'次日基准':'次日基准收入',reportMoney(summary.firstRevenue)],['回退金额',reportMoney(summary.rollbackRevenue)],
-          ['净变动',reportMoney(summary.diffAmount)],[admin?'回退后原始流水':'回退后收入',reportMoney(summary.revenue)]]:[[admin?'原始流水':'收入',reportMoney(summary.revenue)]]),
-          ['请求次数',number(summary.requests)],['匹配次数',number(summary.matchedRequests)],
-        ['展示次数',number(summary.impressions)],['匹配率',ratioPercent(summary.matchedRequests,summary.requests)]].map(([label,value])=>
-        <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
-    </div>}
     <Card className="report-results-card" title="收益明细" extra={<Space wrap><Text type="secondary">{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')} · 共 {number(total)} 组</Text>
       {selectedDate && <Button size="small" onClick={() => { setPage(1); setSelectedDate(null); }}>全部日期</Button>}</Space>}>
       <ReportTable size="small" rowKey={(row,index) => String(page) + '-' + index} loading={loading && !cachedRows} dataSource={rows}

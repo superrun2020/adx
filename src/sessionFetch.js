@@ -19,7 +19,7 @@ export async function sessionFetch(path, options) {
 
 // A proxy's HTML error page or a truncated response must never look like an
 // empty report or a successful mutation. Do not retry writes automatically.
-export async function sessionJson(path, options = {}) {
+async function fetchJson(path, options) {
   const headers = new Headers(options.headers);
   if (typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -43,4 +43,55 @@ export function records(value) {
     throw new Error('invalid_list_response');
   }
   return value;
+}
+
+// Only the first render of the selected page may consume these GETs. No
+// response is cached across navigations, users, previews or mutations.
+const prepared = new Map();
+function discardReads() {
+  for (const entry of prepared.values()) {
+    clearTimeout(entry.expiry);
+    entry.controller.abort();
+  }
+  prepared.clear();
+}
+
+export function prepareReads(paths) {
+  discardReads();
+  for (const path of new Set(paths)) {
+    const key = previewApiPath(path);
+    const controller = new AbortController();
+    const promise = fetchJson(path, { signal:controller.signal, cache:'no-store' });
+    // A navigation may be abandoned before the component claims the result.
+    promise.catch(() => {});
+    const expiry = setTimeout(() => {
+      prepared.delete(key);
+      controller.abort();
+    }, 10000);
+    prepared.set(key, { controller, promise, expiry });
+  }
+}
+
+export async function sessionJson(path, options = {}) {
+  if ((options.method || 'GET').toUpperCase() !== 'GET') {
+    discardReads();
+    return fetchJson(path, options);
+  }
+  const key = previewApiPath(path);
+  const entry = prepared.get(key);
+  if (!entry || Object.keys(options).some(k => !['signal','cache','method'].includes(k)) ||
+      (options.cache && options.cache !== 'no-store')) return fetchJson(path, options);
+  prepared.delete(key);
+  clearTimeout(entry.expiry);
+  const signal = options.signal;
+  const abort = () => entry.controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort, {once:true});
+  try {
+    const data = await entry.promise;
+    signal?.throwIfAborted();
+    return data;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
 }

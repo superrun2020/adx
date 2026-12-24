@@ -97,14 +97,23 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const [activating, setActivating] = useState(''), [batchActivating, setBatchActivating] = useState(false);
   const [publishing, setPublishing] = useState(false), [retrying, setRetrying] = useState(null);
 
+  const creationsRequest = useRef(null);
   const loadCreations = async () => {
-    const [history, mapping] = await Promise.all([
-      api('/api/admin/gam-ad-units'), api('/api/admin/gam-ad-units/domain-map')
+    creationsRequest.current?.abort();
+    const controller = new AbortController();
+    creationsRequest.current = controller;
+    const { signal } = controller;
+    const results = await Promise.allSettled([
+      api('/api/admin/gam-ad-units',{signal}).then(data => { if (!signal.aborted) setCreations(records(data.items)); }),
+      api('/api/admin/gam-ad-units/domain-map',{signal}).then(data => { if (!signal.aborted) setDomainMap(records(data.items)); })
     ]);
-    setCreations(history.items || []);
-    setDomainMap(mapping.items || []);
+    const failed = results.find(result => result.status === 'rejected');
+    if (!signal.aborted && failed) throw failed.reason;
   };
-  useEffect(() => { loadCreations().catch(error => message.error(error.message)); }, []);
+  useEffect(() => {
+    loadCreations().catch(error => message.error(error.message));
+    return () => creationsRequest.current?.abort();
+  }, []);
   const creationByResource = useMemo(() => indexCreationRecords(domainMap), [domainMap]);
   const withDomain = row => ({ ...row, ...resolveAdUnitDomain(row,
     creationByResource.get(String(row.networkCode) + ':' + row.name)) });

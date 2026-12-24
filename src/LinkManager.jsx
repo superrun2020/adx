@@ -13,7 +13,7 @@ const snapshotPath = '/ui/link-catalog-v2';
 
 const api = (path, signal, options) => sessionJson(path, { signal, ...options });
 
-async function allSites(accountId, signal, force = false) {
+async function allSites(accountId, signal, force, onFirstPage) {
   const sites = [], seen = new Set();
   let pageToken = '';
   do {
@@ -23,6 +23,7 @@ async function allSites(accountId, signal, force = false) {
     const result = await api('/api/admin/gam-accounts/' + accountId + '/sites' + query, signal);
     sites.push(...records(result.items));
     pageToken = result.nextPageToken || '';
+    if (pageToken && seen.size === 1) onFirstPage([...sites]);
   } while (pageToken);
   return sites;
 }
@@ -140,6 +141,7 @@ export default function LinkManager({ user }) {
         if (previous?.reported?.[account.id]) reportedByAccount[account.id] = previous.reported[account.id];
       }
       let next = 0, done = 0;
+      const partialPages = new Set();
       let visibleRows;
       const publish = () => {
         if (current.signal.aborted) return;
@@ -149,6 +151,13 @@ export default function LinkManager({ user }) {
         setIssues([...failures]);
       };
       publish();
+      // Coalesce network replies in the same frame, but don't hold back a
+      // fast report-domain result while the GAM inventory is still paging.
+      let frame;
+      const schedule = () => {
+        if (frame || current.signal.aborted) return;
+        frame = requestAnimationFrame(() => { frame = null; publish(); });
+      };
       const worker = async () => {
         while (next < allAccounts.length && !current.signal.aborted) {
           const account = allAccounts[next++];
@@ -160,20 +169,33 @@ export default function LinkManager({ user }) {
             !sitesByAccount[account.id] || !reportedByAccount[account.id] || previous?.issues?.length) {
             const refresh = force && (changedId == null || account.id === changedId);
             await Promise.all([
-              allSites(account.id, current.signal, refresh)
-                .then(sites => { if (!current.signal.aborted) { sitesByAccount[account.id] = sites; } })
+              allSites(account.id, current.signal, refresh, firstPage => {
+                if (!current.signal.aborted && !sitesByAccount[account.id]?.length) {
+                  partialPages.add(account.id);
+                  sitesByAccount[account.id] = firstPage;
+                  schedule();
+                }
+              }).then(sites => { if (!current.signal.aborted) {
+                  partialPages.delete(account.id);
+                  sitesByAccount[account.id] = sites;
+                  schedule();
+                } })
                 .catch(error => { if (!current.signal.aborted) { failures.push(siteReadIssue(account, error)); } }),
               api('/api/admin/gam-accounts/' + account.id + '/site-domains' + (refresh ? '?refresh=1' : ''), current.signal)
-                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = reportedDomainNames(reported); } })
+                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = reportedDomainNames(reported); schedule(); } })
                 .catch(error => { if (!current.signal.aborted) { failures.push(account.networkCode + '：报表子域名读取失败（' + error.message + '）'); } })
             ]);
           }
           done += 1;
-          publish();
+          schedule();
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, allAccounts.length) }, worker));
+      if (frame) cancelAnimationFrame(frame);
       if (!current.signal.aborted) {
+        publish();
+        // Never replace a complete catalog with just the first GAM page.
+        if (partialPages.size) return;
         const stamp = new Date().toLocaleString('zh-CN');
         const snapshot = { sites: sitesByAccount, reported: reportedByAccount, accounts: allAccounts, rows: visibleRows,
           channels: channelOptions, issues: [...failures], lastLoaded: stamp };

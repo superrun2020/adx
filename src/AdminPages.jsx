@@ -57,8 +57,18 @@ function AdUnitBuilder() {
   const [file,setFile] = useState(null), [payload,setPayload] = useState(null), [preview,setPreview] = useState(null), [items,setItems] = useState([]), [accounts,setAccounts] = useState([]);
   const [busy,setBusy] = useState(''), [subdomains,setSubdomains] = useState([]), [types,setTypes] = useState([]), [sizes,setSizes] = useState([]);
   const [gamAccountId,setGamAccountId] = useState(null);
-  const load = async () => { const [u,a] = await Promise.all([api('/api/admin/ad-units'),api('/api/admin/gam-accounts')]); setItems(u.items); setAccounts(a.items); };
-  useEffect(() => { load().catch(e=>message.error(e.message)); }, []);
+  const load = async () => {
+    const result = await api('/api/admin/ad-units');
+    setItems(result.items || []);
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    const {signal} = controller;
+    api('/api/admin/gam-accounts',{signal})
+      .then(result => { if (!signal.aborted) setAccounts(result.items || []); })
+      .catch(error => { if (!signal.aborted) message.error(error.message); });
+    return () => controller.abort();
+  }, []);
   const choose = async e => { const picked=e.target.files?.[0]; if(!picked)return; try { setPayload(JSON.parse(await picked.text())); setFile(picked); setPreview(null); } catch { message.error('JSON 文件无法解析'); } };
   const runPreview = async () => {
     if(!payload)return message.warning('请先上传 JSON'); setBusy('preview');
@@ -84,7 +94,8 @@ function AdUnitBuilder() {
   const options=(values,setter)=><Select mode="tags" allowClear value={values} onChange={setter} style={{width:'100%'}} tokenSeparators={[',','，']} placeholder="可输入多个值"/>;
   return <Space direction="vertical" size={16} className="page-stack">
     <GamAdUnitCreator accounts={accounts}/>
-    <Collapse items={[{key:'legacy',label:'旧版 JSON 导入与创建任务',children:<Space direction="vertical" size={16} style={{width:'100%'}}>
+    <Collapse onChange={keys => { if (keys.includes('legacy')) load().catch(e=>message.error(e.message)); }}
+      items={[{key:'legacy',label:'旧版 JSON 导入与创建任务',children:<Space direction="vertical" size={16} style={{width:'100%'}}>
     <Alert type="info" showIcon message="JSON 导入兼容模式" description="已有 JSON 任务仍可在下方发布。新建广告单元推荐使用上方的 GAM Sites 域名和尺寸模板批量同步。"/>
     <Card title="JSON 任务生成规则"><Row gutter={[16,16]}><Col xs={24} md={8}><Text strong>子域名</Text>{options(subdomains,setSubdomains)}</Col><Col xs={24} md={8}><Text strong>广告位类型</Text>{options(types,setTypes)}</Col><Col xs={24} md={8}><Text strong>尺寸</Text>{options(sizes,setSizes)}</Col></Row>
       <Space wrap style={{marginTop:16}}><label className="file-button"><UploadOutlined/> {file?.name||'上传广告单元表 JSON'}<input type="file" accept="application/json,.json" onChange={choose}/></label><Button type="primary" loading={busy==='preview'} disabled={!payload} onClick={runPreview}>预览广告单元</Button></Space>
@@ -360,22 +371,29 @@ function Channels({ user }) {
         if(cacheKey)channelDomainCache.set(cacheKey,{accounts,sites:{...sites},reported:{...reported},options,domains});
       };
       publish();
+      let frame;
+      const schedule=()=>{
+        if (frame || controller.signal.aborted) return;
+        frame=requestAnimationFrame(()=>{frame=null;publish();});
+      };
       const activeAccounts=accounts.filter(account=>account.status==='active');
       const worker=async()=>{
         while(next<activeAccounts.length && !controller.signal.aborted){
           const account=activeAccounts[next++];
           await Promise.all([
             allChannelGamSites(account.id,controller.signal,firstPage=>{
-              if(!controller.signal.aborted && !sites[account.id]){sites[account.id]=firstPage;publish();}
-            },force).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;publish();}})
-              .catch(error=>{if(!controller.signal.aborted){delete sites[account.id];issues.push(siteReadIssue(account,error));publish();}}),
+              if(!controller.signal.aborted && !sites[account.id]){sites[account.id]=firstPage;schedule();}
+            },force).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;schedule();}})
+              .catch(error=>{if(!controller.signal.aborted){delete sites[account.id];issues.push(siteReadIssue(account,error));schedule();}}),
             api('/api/admin/gam-accounts/'+account.id+'/site-domains'+(force?'?refresh=1':''),{signal:controller.signal,cache:'no-store'})
-              .then(result=>{if(!controller.signal.aborted){reported[account.id]=reportedDomainNames(result);publish();}})
-              .catch(error=>{if(!controller.signal.aborted){delete reported[account.id];issues.push(account.networkCode+'：REST 报表子域名读取失败（'+error.message+'）');publish();}})
+              .then(result=>{if(!controller.signal.aborted){reported[account.id]=reportedDomainNames(result);schedule();}})
+              .catch(error=>{if(!controller.signal.aborted){delete reported[account.id];issues.push(account.networkCode+'：REST 报表子域名读取失败（'+error.message+'）');schedule();}})
           ]);
         }
       };
       await Promise.all(Array.from({length:Math.min(4,activeAccounts.length)},worker));
+      if(frame) cancelAnimationFrame(frame);
+      publish();
       if(!controller.signal.aborted){
         const updated=await api('/api/admin/link-metadata',{signal:controller.signal,cache:'no-store'});
         if(!controller.signal.aborted){metadata.splice(0,metadata.length,...updated.items);publish();}
@@ -724,16 +742,22 @@ function GamAccounts() {
     accountRequest.current?.abort();
     const controller = new AbortController();
     accountRequest.current = controller;
-    const [a,c,u,r] = await Promise.allSettled(
-      ['gam-accounts','channels','upstream-accounts','gam-sync/runs'].map(resource =>
-        api('/api/admin/' + resource, { signal:controller.signal })));
-    if (controller.signal.aborted) return;
-    if (a.status === 'rejected') { setLoadError('账号列表加载失败：' + a.reason.message); throw a.reason; }
-    setItems(a.value.items || []);
-    if (c.status === 'fulfilled') setChannels(c.value.items || []);
-    if (u.status === 'fulfilled') setUpstream(u.value.items || []);
-    if (r.status === 'fulfilled') setRuns(r.value.items || []);
-    setLoadError([c,u,r].some(result => result.status === 'rejected') ? '部分辅助信息加载失败，账号列表仍可使用；请刷新重试。' : '');
+    const { signal } = controller;
+    const resources = [['gam-accounts',setItems],['channels',setChannels],
+      ['upstream-accounts',setUpstream],['gam-sync/runs',setRuns]];
+    setLoadError('');
+    const results = await Promise.allSettled(resources.map(async ([resource,apply]) => {
+      const data = await api('/api/admin/'+resource,{signal});
+      if (!signal.aborted) apply(data.items || []);
+    }));
+    if (signal.aborted) return;
+    if (results[0].status === 'rejected') {
+      setLoadError('账号列表加载失败：' + results[0].reason.message);
+      throw results[0].reason;
+    }
+    if (results.some(result => result.status === 'rejected')) {
+      setLoadError('部分辅助信息加载失败，账号列表仍可使用；请刷新重试。');
+    }
   };
   useEffect(() => {
     load().catch(e => message.error(e.message));
