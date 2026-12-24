@@ -65,24 +65,7 @@ func (a *app) revenueSnapshotComparison(w http.ResponseWriter, r *http.Request) 
 	if q.Get("currentLinks") == "1" {
 		where = append(where, "(eff.raw_revenue<>0 OR eff.impressions<>0 OR eff.clicks<>0 OR "+currentLinkSQL("a.network_code", "k.site_domain")+")")
 	}
-	query := `WITH scoped AS (
- SELECT k.stat_date,k.site_domain,k.account_id,k.channel_id,k.source_kind,k.first_id,
- eff.raw_revenue reportRevenue,eff.pull_date effectivePull,
- COALESCE(a.name,u.name,k.account_id) accountName,a.network_code networkCode,
- a.rest_network_timezone timeZone,c.name channelName,
- CASE WHEN l.original_month IS NULL THEN 0 ELSE 1 END isClosed
- FROM revenue_daily_keys k JOIN revenue_raw_snapshots eff ON eff.id=k.latest_id
- LEFT JOIN upstream_accounts u ON u.account_key=k.account_id
- LEFT JOIN soap_accounts a ON a.id=u.soap_account_id
- LEFT JOIN channels c ON c.id=k.channel_id
- LEFT JOIN revenue_period_locks l ON l.original_month=SUBSTR(k.stat_date,1,7)
- WHERE ` + strings.Join(where, " AND ") + `
- ), ranked AS (` + rankedRevenuePulls("scoped", "s.pull_date>=k.stat_date") + `), daily AS (
- SELECT keyId,amount,pullDate,pulledAt,origin,ageDays,
- ROW_NUMBER() OVER(PARTITION BY keyId ORDER BY pullDate DESC) recency,
- ROUND(amount-LAG(amount) OVER(PARTITION BY keyId ORDER BY pullDate),9) changeAmount
- FROM ranked WHERE dayRank=1
- ) `
+	query := snapshotDailySQL(where)
 	detail := q.Get("keyId") != ""
 	if detail {
 		query += `SELECT pullDate,pulledAt,origin,ageDays,amount,changeAmount FROM daily ORDER BY pullDate DESC`
@@ -151,4 +134,27 @@ func (a *app) revenueSnapshotComparison(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "items": items, "total": total, "summary": summary})
+}
+
+// Both screens use the same account calendar, ownership interval and last
+// successful observation per pull date. The daily ledger remains read-only.
+func snapshotDailySQL(where []string) string {
+	return `WITH scoped AS (
+ SELECT k.stat_date,k.site_domain,k.account_id,k.channel_id,k.source_kind,k.first_id,u.soap_account_id,
+ eff.raw_revenue reportRevenue,eff.pull_date effectivePull,
+ COALESCE(a.name,u.name,k.account_id) accountName,a.network_code networkCode,
+ a.rest_network_timezone timeZone,c.name channelName,
+ CASE WHEN l.original_month IS NULL THEN 0 ELSE 1 END isClosed
+ FROM revenue_daily_keys k JOIN revenue_raw_snapshots eff ON eff.id=k.latest_id
+ LEFT JOIN upstream_accounts u ON u.account_key=k.account_id
+ LEFT JOIN soap_accounts a ON a.id=u.soap_account_id
+ LEFT JOIN channels c ON c.id=k.channel_id
+ LEFT JOIN revenue_period_locks l ON l.original_month=SUBSTR(k.stat_date,1,7)
+ WHERE ` + strings.Join(where, " AND ") + `
+ ), ranked AS (` + rankedRevenuePulls("scoped", "s.pull_date>=k.stat_date") + `), daily AS (
+ SELECT keyId,snapshotId,payout,amount,pullDate,pulledAt,origin,ageDays,
+ ROW_NUMBER() OVER(PARTITION BY keyId ORDER BY pullDate DESC) recency,
+ ROUND(amount-LAG(amount) OVER(PARTITION BY keyId ORDER BY pullDate),9) changeAmount
+ FROM ranked WHERE dayRank=1
+ ) `
 }

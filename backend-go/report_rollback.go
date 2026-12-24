@@ -37,7 +37,7 @@ func ledgerReportSource(source string) string {
 // Both report and monitor use this ranking. first_id is an ownership boundary,
 // not necessarily a chronologically sorted ID for migrated historical rows.
 func rankedRevenuePulls(keys, condition string) string {
-	return `SELECT k.first_id keyId,s.raw_revenue amount,s.channel_settlement payout,
+	return `SELECT k.first_id keyId,s.id snapshotId,s.raw_revenue amount,s.channel_settlement payout,
  s.pull_date pullDate,b.pulled_at pulledAt,b.origin,
  ROW_NUMBER() OVER(PARTITION BY k.first_id,s.pull_date ORDER BY b.pulled_at DESC,s.id DESC) dayRank,
  ` + dbSQL("CAST(julianday(s.pull_date)-julianday(k.stat_date) AS INTEGER)", "DATEDIFF(s.pull_date,k.stat_date)") + ` ageDays

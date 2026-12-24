@@ -1053,3 +1053,20 @@ body {
     font-size: 12px;
   }
 }
+.rollback-hint { padding: 10px 0 12px; color: #65748a; font-size: 12px; line-height: 1.6; }
+.rollback-table .fit-data-table { font-variant-numeric: tabular-nums; }
+.rollback-table .rollback-traffic { display: inline-grid; gap: 3px; font-size: 12px; }
+.rollback-traffic > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rollback-traffic .numeric-sort-header { color: #65748a; }
+@media (min-width: 851px) and (max-width: 1440px) {
+  .app-shell .rollback-table .fit-data-table .ant-table tr > .ant-table-cell { padding-inline: 3px !important; font-size: 12px; }
+  .rollback-table .table-identity > strong { font-size: 12px; }
+  .rollback-table .numeric-sort-header { gap: 1px; }
+  .rollback-table .numeric-sort-header > span:first-child, .rollback-traffic > div { white-space: nowrap; }
+  .rollback-traffic > div { gap: 3px; }
+}
+@media (min-width: 851px) and (max-width: 1199px) {
+  .rollback-table .fit-data-table .numeric-sort-header { flex-direction: column; gap: 0; }
+  .rollback-table .numeric-sort-actions { flex-direction: row; width: auto; }
+  .rollback-table .rollback-traffic > div { flex-wrap: wrap; justify-content: center; }
+}

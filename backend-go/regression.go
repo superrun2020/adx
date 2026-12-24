@@ -56,6 +56,8 @@ type regressionAlert struct {
 	DropStartDate string
 	DetectedAtUTC string
 	PauseExcluded bool
+	Checkpoint    int64
+	ChannelID     int64
 	Old, New      regressionMeasure
 }
 
@@ -365,6 +367,10 @@ func (a *app) listRegressionEvents(w http.ResponseWriter, r *http.Request, chann
 	}
 	if cadence != "" && cadence != "day" && cadence != "three_days" && cadence != "week" && cadence != "month" {
 		writeError(w, 400, "invalid_regression_cadence")
+		return
+	}
+	if q.Get("checkpoints") == "1" {
+		a.listCheckpointRollbacks(w, r, channelID)
 		return
 	}
 	sortFields := map[string]string{
@@ -939,48 +945,8 @@ func (a *app) runRegressionForAccount(ctx context.Context, account map[string]an
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM regression_runs WHERE (cadence='day' AND finished_at<"+dbSQL("datetime('now','-90 days')", "UTC_TIMESTAMP()-INTERVAL 90 DAY")+") OR (cadence<>'day' AND finished_at<"+dbSQL("datetime('now','-365 days')", "UTC_TIMESTAMP()-INTERVAL 365 DAY")+")"); err != nil {
 		log.Printf("regression_retention_failed: %v", err)
 	}
-	// Income notifications use same-day revisions. Period-over-period revenue
-	// changes are not rollback records and must not be sent as such.
-	if _, err := a.db.ExecContext(ctx, "UPDATE regression_events SET alert_status='paused_suppressed',alert_error='period_comparison_disabled' WHERE soap_account_id=? AND cadence<>'day' AND alert_status IN ('pending','failed')", intMap(account, "id")); err != nil {
-		log.Printf("regression_period_alert_suppress_failed account=%d error=%v", intMap(account, "id"), err)
-	}
-	a.retryRegressionAlerts(ctx, account)
-	var priorRunCutoff int64
-	if err := a.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM regression_runs").Scan(&priorRunCutoff); err != nil {
-		log.Printf("regression_baseline_cutoff_failed account=%d error=%v", intMap(account, "id"), err)
-		return
-	}
-	zone := importString(account["rest_network_timezone"])
-	for _, item := range regressionCadences {
-		if item.Name != "day" {
-			continue
-		}
-		lastEnd := ""
-		if item.Name == "three_days" || item.Name == "week" {
-			err := a.db.QueryRowContext(ctx, "SELECT period_end FROM regression_runs WHERE soap_account_id=? AND cadence=? AND status='success' ORDER BY period_end DESC,id DESC LIMIT 1", intMap(account, "id"), item.Name).Scan(&lastEnd)
-			if err != nil && err != sql.ErrNoRows {
-				log.Printf("regression_last_period_failed account=%d cadence=%s error=%v", intMap(account, "id"), item.Name, err)
-				continue
-			}
-		}
-		window, ready, err := regressionCycleWindowAt(zone, time.Now(), item.Name, lastEnd)
-		if err != nil {
-			log.Printf("regression_timezone_invalid account=%d error=%v", intMap(account, "id"), err)
-			return
-		}
-		if !ready {
-			continue
-		}
-		if item.Days == 1 {
-			yesterday := window
-			date, _ := time.Parse("2006-01-02", window.Start)
-			yesterday.Start = date.AddDate(0, 0, -1).Format("2006-01-02")
-			yesterday.End = yesterday.Start
-			a.runRegressionWindow(ctx, account, item.Days, window, priorRunCutoff)
-			a.runRegressionWindow(ctx, account, item.Days, yesterday, priorRunCutoff)
-		} else {
-			a.runRegressionWindow(ctx, account, item.Days, window, priorRunCutoff)
-		}
+	if err := a.checkpointAlerts(ctx, account, time.Now(), postFeishu); err != nil {
+		log.Printf("checkpoint_alert_failed account=%d error=%v", intMap(account, "id"), err)
 	}
 }
 
@@ -1192,6 +1158,10 @@ func (a *app) deliverRegressionAlerts(ctx context.Context, account map[string]an
 }
 
 func (a *app) deliverRegressionAlertsAt(ctx context.Context, account map[string]any, window regressionWindow, alerts []regressionAlert, now time.Time) {
+	a.sendRegressionBatch(ctx, account, window, alerts, now, postFeishu)
+}
+
+func (a *app) sendRegressionBatch(ctx context.Context, account map[string]any, window regressionWindow, alerts []regressionAlert, now time.Time, send func(context.Context, string, string, string) error) {
 	if !regressionWindowReadyToSend(importString(account["rest_network_timezone"]), window, now) {
 		return
 	}
@@ -1229,7 +1199,7 @@ func (a *app) deliverRegressionAlertsAt(ctx context.Context, account map[string]
 	for _, alert := range alerts {
 		owner := channelForGamDomainDate(domainAssignments, window.End, alert.Domain, windowChannel)
 		currentOwner := channelForGamDomainDate(domainAssignments, today, alert.Domain, currentChannel.Int64)
-		if !currentChannel.Valid || owner == 0 || owner != currentOwner {
+		if !currentChannel.Valid || owner == 0 || owner != currentOwner || (alert.Checkpoint > 0 && alert.ChannelID != owner) {
 			reason := "域名已转归其他渠道"
 			if !currentChannel.Valid || windowChannel != currentChannel.Int64 {
 				reason = "账号已转归其他渠道"
@@ -1270,7 +1240,7 @@ func (a *app) deliverRegressionAlertsAt(ctx context.Context, account map[string]
 				end = len(group)
 			}
 			batch := group[begin:end]
-			err = postFeishu(ctx, webhook, signingSecret, regressionAlertMessage(account, channelName, zone, sentAt, window, cadenceName, batch))
+			err = send(ctx, webhook, signingSecret, regressionAlertMessage(account, channelName, zone, sentAt, window, cadenceName, batch))
 			status, detail := "sent", ""
 			if err != nil {
 				status, detail = "failed", err.Error()
@@ -1310,7 +1280,9 @@ func regressionAlertMessage(account map[string]any, channelName, zone, sentAt st
 			lines = append(lines, "")
 		}
 		lines = append(lines, "域名："+alert.Domain, "渠道："+channelName)
-		if window.Cadence == "day" {
+		if alert.Checkpoint > 1 {
+			lines = append(lines, fmt.Sprintf("数据日：%s（T+1 基准 → T+%d 复查）", window.Start, alert.Checkpoint))
+		} else if window.Cadence == "day" {
 			lines = append(lines, "数据日："+window.Start)
 		} else {
 			lines = append(lines, fmt.Sprintf("区间：%s 至 %s（对比 %s 至 %s）", window.Start, window.End, window.BaselineStart, window.BaselineEnd))

@@ -169,7 +169,12 @@ func (a *app) channelContract(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) channelRegressionEvents(w http.ResponseWriter, r *http.Request) {
-	a.listRegressionEvents(w, r, currentUser(r).ChannelID.Int64)
+	id := currentUser(r).ChannelID
+	if !id.Valid || id.Int64 <= 0 {
+		writeError(w, 403, "channel_required")
+		return
+	}
+	a.listRegressionEvents(w, r, id.Int64)
 }
 
 func (a *app) channelCoverageEvents(w http.ResponseWriter, r *http.Request) {

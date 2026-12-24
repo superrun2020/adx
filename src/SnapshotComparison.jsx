@@ -3,6 +3,7 @@ import { Alert, Button, Card, Input, Modal, Select, Space, Switch, Tag, Typograp
 import Table from './FitTable.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
 import { reportPresetRange } from './reportDatePresets.js';
+import amount from './CheckpointAmount.jsx';
 import ReportDateFilter from './ReportDateFilter.jsx';
 import RevenueComparisonNote from './RevenueComparisonNote.jsx';
 import { money } from './formatAmounts.js';
@@ -11,18 +12,6 @@ import { monitorTime } from './monitorTime.js';
 const { Text } = Typography;
 const endpoint = '/api/admin/regression/snapshots?';
 const dateString = date => date.format('YYYY-MM-DD');
-const exact = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 9 });
-const compact = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-function amount(value, signed = false, full = false) {
-  if (value == null) return <Text type="secondary">—</Text>;
-  const style = signed && value !== 0 ? { color: value < 0 ? '#c63239' : '#137c56', fontWeight: 600 } : {};
-  const prefix = value < 0 ? '−$' : signed && value > 0 ? '+$' : '$';
-  const abs = Math.abs(value);
-  return <span style={{ ...style, fontVariantNumeric: 'tabular-nums' }} title={prefix + exact.format(abs)}>
-    {prefix}{(full || abs < 0.0001 ? exact : compact).format(abs)}
-  </span>;
-}
-
 function useSnapshots(api, query, refresh, delay = 0) {
   const [result, setResult] = useState({});
   useEffect(() => {
