@@ -101,7 +101,13 @@ function MetricCards({ summary, admin }) {
     ['匹配率', pending ? '—' : percent(summary.matchRate), <SafetyOutlined />],
     ['点击率', clickRate, <BarChartOutlined />]
   ];
-  return <Row gutter={[16, 16]}>{items.map(([title, value, icon]) => <Col xs={24} sm={12} xl={admin&&['展示量','匹配率','点击率'].includes(title)?8:6} key={title}><Card className="metric"><Statistic title={title} value={value} prefix={icon} /></Card></Col>)}</Row>;
+  return <div className={admin ? 'dashboard-metrics dashboard-metrics-admin' : 'dashboard-metrics'}>
+    {items.map(([title, value, icon]) => (
+      <Card className="metric" key={title}>
+        <Statistic title={title} value={value} prefix={icon} />
+      </Card>
+    ))}
+  </div>;
 }
 
 function DashboardTopLinks({ user, refreshKey }) {
@@ -134,14 +140,14 @@ function DashboardTopLinks({ user, refreshKey }) {
     return () => { request?.abort(); window.clearInterval(timer); };
   }, [user.id, refreshKey]);
   const columnsFor = period => [
-    { title:'排名', width:64, render:(_, row) => <span className={'rank-badge rank-' + row.rank}>{row.rank}</span> },
-    { title:'链接', dataIndex:'url', ellipsis:true, render:value => <strong className="rank-url" title={value}>{value || '—'}</strong> },
+    { title:'排名', width:48, render:(_, row) => <span className={'rank-badge rank-' + row.rank}>{row.rank}</span> },
+    { title:'链接', dataIndex:'url', width:222, render:value => <strong className="rank-url" title={value}>{value || '—'}</strong> },
     { title:<NumericSortHeader label="展示" direction={sorts[period]?.key === 'impressions' ? sorts[period].direction : ''}
       onSort={direction => setSorts(previous => ({ ...previous, [period]: { key:'impressions', direction } }))}/>,
-      dataIndex:'impressions', align:'right', className:'numeric-sort-column', width:110, render:number },
+      dataIndex:'impressions', align:'right', className:'numeric-sort-column', width:98, render:number },
     { title:<NumericSortHeader label="收益" direction={sorts[period]?.key === 'revenue' ? sorts[period].direction : ''}
       onSort={direction => setSorts(previous => ({ ...previous, [period]: { key:'revenue', direction } }))}/>,
-      dataIndex:'revenue', align:'right', className:'numeric-sort-column', width:120, render:value => <strong>{money(value)}</strong> }
+      dataIndex:'revenue', align:'right', className:'numeric-sort-column', width:102, render:value => <strong>{money(value)}</strong> }
   ];
   const sortedRows = (period, rows) => {
     const ranked = (Array.isArray(rows) ? rows : []).map((row, index) => ({ ...row, rank:index + 1 }));
@@ -152,9 +158,8 @@ function DashboardTopLinks({ user, refreshKey }) {
     }) : ranked;
   };
   return <Space direction="vertical" size={8} style={{width:'100%'}}>
-    <Text type="secondary">当日、当月按各 Ad Manager 账号时区计算，仅统计 REST 同步数据。</Text>
     {data?.timeZoneWarnings?.length > 0 && <Alert type="warning" showIcon message={'以下账号未配置有效时区，暂按 UTC 计算：' + data.timeZoneWarnings.join('、')}/>}
-    <Row gutter={[16,16]}>
+    <Row gutter={[12,12]}>
       {[['当日链接收益 Top 10', 'daily', data?.daily], ['当月链接收益 Top 10', 'monthly', data?.monthly]].map(([title, period, rows]) => <Col xs={24} xl={12} key={title}><Card className="highlight-ranking" title={title} extra="USD"><Table size="small" rowKey="url" pagination={false} columns={columnsFor(period)} dataSource={sortedRows(period, rows)} loading={loading && !data} scroll={{x:520}} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已同步数据"/>}}/></Card></Col>)}
     </Row>
   </Space>;
@@ -197,12 +202,11 @@ function DashboardCharts({ data, admin, start, end }) {
     {value:'ecpm',label:'eCPM',format:money}
   ];
   const selectedMetric = barOptions.find(option => option.value === barMetric) || barOptions[0];
-  return <Space direction="vertical" size={16} className="dashboard-charts">
-    <Text type="secondary"><span>图表统计区间</span> {start} — {end}</Text>
+  return <Space direction="vertical" size={12} className="dashboard-charts">
     <Card title="每日收入趋势" extra={<Text type="secondary">{revenueLabel}</Text>}>
       <div className="chart"><RevenueChart data={data?.trend} start={start} end={end} formatMoney={money} label={revenueLabel} color="#3159b8"/></div>
     </Card>
-    <Row gutter={[16,16]}>
+    <Row gutter={[12,12]}>
       <Col xs={24} xl={13}><Card title="每日指标对比" extra={<Select aria-label="柱状图指标" value={barMetric}
         onChange={setBarMetric} options={barOptions} style={{minWidth:115}}/>}>
         <div className="chart"><RevenueChart data={data?.trend} start={start} end={end} type="bar" metric={selectedMetric.value} formatMoney={selectedMetric.format}
@@ -212,10 +216,6 @@ function DashboardCharts({ data, admin, start, end }) {
         <div className="chart"><CoverageBreakdown summary={data?.summary} formatCount={formatCount} formatPercent={formatPercent}/></div>
       </Card></Col>
     </Row>
-    <div className="dashboard-chart-notes">
-      <Text type="secondary">图表跟随顶部日期筛选；匹配率＝匹配请求 ÷ 请求量，点击率＝点击量 ÷ 展示量。eCPM 按当前可见收入计算，每千次展示的收入以 USD 计。缺失日期不补零；当天数据尚未完整。</Text>
-      <Text type="secondary">{data?.lastSync ? '最近同步 ' + data.lastSync : '尚未同步'}</Text>
-    </div>
   </Space>;
 }
 
@@ -258,11 +258,18 @@ function Dashboard({ range, setRange, admin, user, initialDashboard }) {
     }, 15 * 60 * 1000);
     return () => { request.current?.abort(); window.clearInterval(timer); };
   }, [rangeKey]);
-  return <Space direction="vertical" size={16} className="page-stack report-dashboard">
-    <div className="page-heading"><div><Title level={2}>经营总览</Title><Text type="secondary">收入、流量质量与渠道结算一屏掌握</Text>{showingCached && <Tag color="gold" style={{marginLeft:10}}>{loading ? '已显示缓存，正在更新' : '已显示缓存数据'}</Tag>}</div><Space wrap><ReportDateFilter value={range} onChange={setRange}/><Button icon={<ReloadOutlined />} loading={loading} onClick={() => { load(true); setHighlightRefresh(value => value + 1); }}>刷新</Button></Space></div>
-    <Text type="secondary">所选区间：{range[0].format('YYYY-MM-DD')} 至 {range[1].format('YYYY-MM-DD')}</Text>
+  return <Space direction="vertical" size={12} className="page-stack report-dashboard">
+    <div className="page-heading">
+      <Space wrap>
+        <Title level={2}>经营总览</Title>
+        {showingCached && <Tag color="gold" style={{marginLeft:10}}>{loading ? '已显示缓存，正在更新' : '已显示缓存数据'}</Tag>}
+      </Space>
+      <Space wrap className="dashboard-filters">
+        <ReportDateFilter value={range} onChange={setRange}/>
+        <Button title={currentData?.lastSync ? '最近同步 ' + currentData.lastSync : undefined} icon={<ReloadOutlined />} loading={loading} onClick={() => { load(true); setHighlightRefresh(value => value + 1); }}>刷新</Button>
+      </Space>
+    </div>
     <MetricCards summary={currentData?.summary} admin={admin} />
-    {admin && <Text type="secondary">对账链路：原始流水 → 上游应结算 → 平台留存（上游应结算减渠道结算）→ 渠道结算。结算金额按配置计算，不代表实际到账。</Text>}
     <DashboardTopLinks user={user} refreshKey={highlightRefresh}/>
     <PageErrorBoundary><DashboardCharts data={currentData} admin={admin} start={start} end={end}/></PageErrorBoundary>
   </Space>;
