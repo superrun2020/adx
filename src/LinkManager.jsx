@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Col, Empty, Form, Input, Modal, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { siteReadIssue, catalogLinksWithManual, hostname, parseSubsiteList } from './link-catalog.mjs';
+import { reportedDomainNames, siteReadIssue, catalogLinksWithManual, hostname, parseSubsiteList } from './link-catalog.mjs';
 import { matchingDomainAssignment, resolveChannelAssignment } from './channel-domain-catalog.mjs';
 import { sessionJson, records } from './sessionFetch.js';
 
@@ -164,7 +164,7 @@ export default function LinkManager({ user }) {
                 .then(sites => { if (!current.signal.aborted) { sitesByAccount[account.id] = sites; } })
                 .catch(error => { if (!current.signal.aborted) { failures.push(siteReadIssue(account, error)); } }),
               api('/api/admin/gam-accounts/' + account.id + '/site-domains' + (refresh ? '?refresh=1' : ''), current.signal)
-                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = records(reported.items); } })
+                .then(reported => { if (!current.signal.aborted) { reportedByAccount[account.id] = reportedDomainNames(reported); } })
                 .catch(error => { if (!current.signal.aborted) { failures.push(account.networkCode + '：报表子域名读取失败（' + error.message + '）'); } })
             ]);
           }

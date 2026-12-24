@@ -1,3 +1,13 @@
+// GET /gam-accounts/{id}/site-domains returns strings, unlike /sites.
+// Reject a malformed response before it can replace the last known catalog.
+export function reportedDomainNames(response) {
+  const items = response?.items;
+  if (!Array.isArray(items) || items.some(domain => typeof domain !== 'string' || !domain.trim())) {
+    throw new Error('invalid_site_domains_response');
+  }
+  return items;
+}
+
 export function siteReadIssue(account, error) {
   const code = account.networkCode || account.name;
   if (error.message.includes('gam_sites_adsense_invalid') || /AdSense account is invalid/i.test(error.message)) {

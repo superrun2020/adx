@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import ChannelMail from './ChannelMail.jsx';
-import { siteReadIssue } from './link-catalog.mjs';
+import { reportedDomainNames, siteReadIssue } from './link-catalog.mjs';
 import GamAdUnitCreator from './GamAdUnitCreator.jsx';
 import NumericSortableTable from './NumericSortableTable.jsx';
 import { adminPermissionOptions, canVisit } from './navigation.js';
@@ -370,7 +370,7 @@ function Channels({ user }) {
             },force).then(allSites=>{if(!controller.signal.aborted){sites[account.id]=allSites;publish();}})
               .catch(error=>{if(!controller.signal.aborted){delete sites[account.id];issues.push(siteReadIssue(account,error));publish();}}),
             api('/api/admin/gam-accounts/'+account.id+'/site-domains'+(force?'?refresh=1':''),{signal:controller.signal,cache:'no-store'})
-              .then(result=>{if(!controller.signal.aborted){reported[account.id]=result.items || [];publish();}})
+              .then(result=>{if(!controller.signal.aborted){reported[account.id]=reportedDomainNames(result);publish();}})
               .catch(error=>{if(!controller.signal.aborted){delete reported[account.id];issues.push(account.networkCode+'：REST 报表子域名读取失败（'+error.message+'）');publish();}})
           ]);
         }

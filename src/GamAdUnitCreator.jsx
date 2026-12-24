@@ -1,5 +1,5 @@
 import { AccountLabel } from './AccountLabel.jsx';
-import { siteReadIssue } from './link-catalog.mjs';
+import { reportedDomainNames, siteReadIssue } from './link-catalog.mjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
@@ -150,7 +150,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
       .finally(() => { if (!controller.signal.aborted) setInventoryBusy(false); });
     api(base + '/site-domains?includeLinks=1&refresh=1', options).then(result => {
       if (controller.signal.aborted) return;
-      snapshot.domains = result.items || [];
+      snapshot.domains = reportedDomainNames(result);
       setKnownDomains(snapshot.domains);
     }).catch(() => { if (!controller.signal.aborted) setDomainsError('部分子域名读取失败，可刷新重试'); })
       .finally(() => { if (!controller.signal.aborted) setDomainsBusy(false); });

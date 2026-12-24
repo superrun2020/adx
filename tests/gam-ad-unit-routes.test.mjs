@@ -1,3 +1,4 @@
+import { reportedDomainNames, catalogLinksWithManual } from '../src/link-catalog.mjs';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -162,6 +163,19 @@ test('site domains are drawn from the selected account only', async () => {
   assert.equal(second.status, 200);
   assert.deepEqual(first.body.items, ['news.123456.example.com', 'sports.123456.example.com']);
   assert.deepEqual(second.body.items, ['shop.999999.example.com']);
+  // The report endpoint still supplies links when GAM Sites is unavailable.
+  for (const [id, response] of [[1, first], [2, second]]) {
+    const rows = catalogLinksWithManual({id}, [], [], reportedDomainNames(response.body), true);
+    assert.deepEqual(rows.map(row => row.domain), response.body.items);
+    assert.ok(rows.every(row => row.accountId === id && row.reported));
+  }
+});
+
+test('site domain lists accept an empty catalog but reject broken records', () => {
+  assert.deepEqual(reportedDomainNames({ok:true, items:[]}), []);
+  for (const items of [undefined, null, 'example.com', [{domain:'example.com'}], ['news.example.com', null], [' ']]) {
+    assert.throws(() => reportedDomainNames({ok:true,items}), /invalid_site_domains_response/);
+  }
 });
 
 test('available ad unit sizes use the selected GAM network', async () => {
