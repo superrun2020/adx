@@ -147,7 +147,8 @@ func (a *app) listCoverageEvents(w http.ResponseWriter, r *http.Request, channel
 			args = append(args, start)
 		}
 		if end != "" {
-			where = append(where, "e.period_start<=?")
+			// Unit windows carry HH:MM, while the inclusive filter ends on a calendar date.
+			where = append(where, "SUBSTR(e.period_start,1,10)<=?")
 			args = append(args, end)
 		}
 	}

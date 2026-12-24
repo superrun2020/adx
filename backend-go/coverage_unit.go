@@ -171,7 +171,7 @@ func (a *app) runAdUnitCoverageCadence(ctx context.Context, account map[string]a
 			continue
 		}
 		stamp := now.UTC().Format(time.DateTime)
-		_, err := a.db.ExecContext(ctx, insertOnce("INSERT INTO coverage_unit_alerts(soap_account_id,cadence,period_start,period_end,report_date,baseline_start,baseline_end,domain,ad_unit_id,ad_unit,channel_id,baseline_requests,baseline_matched,current_requests,current_matched,status,last_attempt_at,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", "soap_account_id"), accountID, cadence, window.Start.Format("2006-01-02 15:04"), window.End.Format("2006-01-02 15:04"), window.End.Format(time.DateOnly), window.BaselineStart.Format("2006-01-02 15:04"), window.BaselineEnd.Format("2006-01-02 15:04"), key.Domain, key.AdUnitID, key.AdUnit, currentOwner, pair.Before.Requests, pair.Before.Matched, pair.After.Requests, pair.After.Matched, "pending", stamp, "", stamp)
+		_, err := a.db.ExecContext(ctx, insertOnce("INSERT INTO coverage_unit_alerts(soap_account_id,cadence,period_start,period_end,report_date,baseline_start,baseline_end,domain,ad_unit_id,ad_unit,channel_id,baseline_requests,baseline_matched,current_requests,current_matched,status,last_attempt_at,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", "soap_account_id"), accountID, cadence, window.Start.Format("2006-01-02 15:04"), window.End.Format("2006-01-02 15:04"), window.End.Format(time.DateOnly), window.BaselineStart.Format("2006-01-02 15:04"), window.BaselineEnd.Format("2006-01-02 15:04"), key.Domain, key.AdUnitID, key.AdUnit, currentOwner, pair.Before.Requests, pair.Before.Matched, pair.After.Requests, pair.After.Matched, "pending", nil, "", stamp)
 		if err != nil {
 			return err
 		}
@@ -184,7 +184,8 @@ func (a *app) runAdUnitCoverageCadence(ctx context.Context, account map[string]a
 		if status == "sent" || attempts >= 5 {
 			continue
 		}
-		if previous.Valid {
+		// A newly queued record has not attempted delivery. Only retries need backoff.
+		if attempts > 0 && previous.Valid {
 			last, parseErr := time.Parse(time.DateTime, previous.String)
 			if parseErr == nil && now.Sub(last) < 15*time.Minute {
 				continue
@@ -213,7 +214,7 @@ func (a *app) runAdUnitCoverageCadence(ctx context.Context, account map[string]a
 	sort.Slice(owners, func(i, j int) bool { return owners[i] < owners[j] })
 	for _, owner := range owners {
 		notices := byChannel[owner]
-		sort.Slice(notices, func(i, j int) bool { return notices[i].Domain == notices[j].Domain && notices[i].AdUnit < notices[j].AdUnit })
+		sort.Slice(notices, func(i, j int) bool { if notices[i].Domain != notices[j].Domain { return notices[i].Domain < notices[j].Domain }; return notices[i].AdUnit < notices[j].AdUnit })
 		for start := 0; start < len(notices); start += 20 {
 			part := notices[start:min(start+20, len(notices))]
 			state, detail := "sent", ""

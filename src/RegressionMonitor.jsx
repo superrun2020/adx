@@ -1,7 +1,7 @@
 import { monitorPaths } from './viewReads.js';
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
-import Table from './FitTable.jsx';
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import FitTable from './FitTable.jsx';
 import { ReloadOutlined, SendOutlined, SettingOutlined } from '@ant-design/icons';
 import ReportDateFilter from './ReportDateFilter.jsx';
 import NumericSortHeader from './NumericSortHeader.jsx';
@@ -17,8 +17,39 @@ function dropRate(value) {
   if (n === null) return '—';
   return Math.abs(n) < 0.01 ? '<0.01%' : Math.abs(n).toFixed(2) + '%';
 }
-const traffic = [['请求','requestsDelta'],['展示','impressionsDelta'],['点击','clicksDelta']];
-const checkpoints = [1, 3, 7, 15];
+const followUps = [3, 7, 15];
+const sentStates = {
+  sent:['已发送','green'], failed:['发送失败','red'], pending:['待发送','blue'],
+  disabled:['通知已关'], ownership_suppressed:['归属已变']
+};
+
+function AlertReason({row, settings}) {
+  const event=sentStates[row.alertStatus];
+  if (event) return <Tag color={event[1]}>{event[0]}</Tag>;
+  const rate=finiteValue(row.differencePercent);
+  let reason='无发送记录';
+  if (!row.channelName) reason='待分配';
+  else if (settings && finiteValue(row.day1)!=null && row.day1<=settings.minRevenue) reason='基准金额低';
+  else if (settings && rate!=null && -rate<settings.minDropPercent-1e-9) reason='降幅未达标';
+  else if (settings && (!settings.feishuEnabled || !settings.webhookConfigured)) reason='通知已关';
+  return <Tag>{reason}</Tag>;
+}
+
+function AlertRules({settings:s}) {
+  if(!s) return null;
+  const hours=s.dispatchHoursBeijing?.map(h=>String(h).padStart(2,'0')+':00').join(' / ');
+  const status=on=><Tag color={on && s.webhookConfigured?'green':'default'}>{!on?'未启用':s.webhookConfigured?'已启用':'未配置机器人'}</Tag>;
+  return <div className="monitor-rules">
+    <div><strong>收入回退</strong>{status(s.feishuEnabled)}
+      <span>T+1 &gt; {money(s.minRevenue)}</span><span><span>降幅</span> ≥ {s.minDropPercent}%</span>
+      {hours && <span><span>北京时间</span> {hours} <span>当小时同步成功后发送</span></span>}
+    </div>
+    <div><strong>覆盖率下降</strong>{status(s.coverageFeishuEnabled)}
+      <span><span>当前覆盖率</span> &lt; 70%</span><span><span>下降</span> ≥ {s.minCoverageDropPoints} <span>个百分点</span></span>
+      <span><span>两期请求各 ≥</span> {s.minCoverageRequests}</span><span>同步后检查</span>
+    </div>
+  </div>;
+}
 
 export default function RegressionMonitor({ channelMode = false, reportRange, setReportRange }) {
   const [settings, setSettings] = useState(null);
@@ -28,6 +59,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const [coverageRows, setCoverageRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [coverageLoading,setCoverageLoading]=useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -61,6 +93,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     const controller = new AbortController();
     const { signal } = controller;
     setLoading(true);
+    setLoadError(false);
     api(incomePath,{signal,cache:'no-store'}).then(result => {
       if (signal.aborted) return;
       if (!result.checkpoints || !Number.isSafeInteger(result.total) || result.total < 0) {
@@ -72,7 +105,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
       setTotal(result.total);
     }).catch(error => {
       if (signal.aborted) return;
-      setRows([]); setTotal(0);
+      setRows([]); setTotal(0); setLoadError(true);
       message.error('收入监测记录读取失败：'+error.message);
     }).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -115,9 +148,9 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const updateFilter = setter => value => { setPage(1); setter(value); };
   const openSettings = () => {
     form.setFieldsValue({ feishuEnabled: Boolean(settings?.feishuEnabled),
-      coverageFeishuEnabled: settings?.coverageFeishuEnabled ?? true, minRevenue: settings?.minRevenue ?? 50,
-      minDropPercent: settings?.minDropPercent ?? 2,
-      minCoverageDropPoints: settings?.minCoverageDropPoints ?? 30,
+      coverageFeishuEnabled: settings?.coverageFeishuEnabled ?? true, minRevenue: settings?.minRevenue ?? 20,
+      minDropPercent: settings?.minDropPercent ?? 5,
+      minCoverageDropPoints: settings?.minCoverageDropPoints ?? 15,
       minCoverageRequests: settings?.minCoverageRequests ?? 100,
       webhook: '', signingSecret: '', clearWebhook: false, clearSigningSecret: false });
     setModal(true);
@@ -144,42 +177,34 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
   const numericTitle = (label, key) => <NumericSortHeader label={label}
     direction={sort?.key === key ? sort.direction : ''}
     onSort={direction => { setPage(1); setSort({ key, direction }); }}/>;
+  const identity = (title,dataIndex,limit) => ({
+    title, dataIndex, render:value=><Tooltip title={value} trigger={['hover','click']}>
+      <span className="monitor-label" style={{maxWidth:limit}}>{value || '—'}</span>
+    </Tooltip>
+  });
   const columns = [
-    {title:channelMode ? '域名' : '域名 / 账号 / 渠道',width:266,render:(_,row)=><div className="table-identity">
-      <strong title={row.domain}>{row.domain}</strong>
-      {!channelMode && <><span>{row.accountName}</span><span>{row.channelName || '待分配'}</span></>}
-    </div>},
-    {title:'数据日',className:'rollback-date',width:120,render:(_,row)=><div className="table-identity">
-      <strong>{row.statDate}</strong>
-      {Number(row.isClosed) === 1 && <span>已关账</span>}
-    </div>},
-    ...checkpoints.map(day => ({
-      title:numericTitle(day === 1 ? 'T+1 基准' : 'T+' + day, 'day' + day),
-      dataIndex:'day' + day, width:day === 1 ? 110 : 94,
-      render:value=>amount(value)
-    })),
-    {title:numericTitle('最新复查','latest'),width:115,render:(_,row)=>{
-      const time = monitorTime(row.latestAt,row.timeZone);
-      return <div className="table-identity" title={time.text + ' · ' + time.zone}>
-        <strong>{amount(row.latest)}</strong><span>T+{row.latestDay}</span>
-      </div>;
+    {...identity('域名','domain',185),fixed:'left'},
+    ...(channelMode ? [] : [identity('账号','accountName',142),identity('渠道','channelName',110)]),
+    {title:'数据日',render:(_,row)=><>{row.statDate} {Number(row.isClosed)===1 && <Tag>已关账</Tag>}</>},
+    {title:numericTitle('T+1 基准','day1'),dataIndex:'day1',render:v=>amount(v)},
+    {title:numericTitle('最新复查','latest'),render:(_,row)=>{
+      const time=monitorTime(row.latestAt,row.timeZone);
+      return <Tooltip title={time.text+' · '+time.zone} trigger={['hover','click']}>
+        <span><strong>{amount(row.latest)}</strong> <Text type="secondary">T+{row.latestDay}</Text></span>
+      </Tooltip>;
     }},
-    {title:numericTitle('回退差额','revenueDelta'),width:116,render:(_,row)=>
-      <div className="table-identity">
-        <strong>{amount(row.revenueDelta,true)}</strong>
-        <span>{numericTitle('降幅','differencePercent')} {dropRate(row.differencePercent)}</span>
-      </div>},
-    {title:'流量变化',className:'rollback-flow',width:132,render:(_,row)=><div className="rollback-traffic">
-      {traffic.map(([label,key]) => {
-        const n = finiteValue(row[key]);
-        return <div key={key}>{numericTitle(label,key)}<span>{n === null ? '—' : n.toLocaleString('en-US',{signDisplay:'exceptZero'})}</span></div>;
-      })}
-    </div>},
-    ...(channelMode ? [] : [{title:'通知状态',width:95,render:(_,row)=>
-      <Tag color={row.alertStatus==='sent'?'green':row.alertStatus==='failed'?'red':row.alertStatus==='pending'?'blue':'default'}>
-        {({sent:'已发送',failed:'发送失败',pending:'待发送',disabled:'未启用',ownership_suppressed:'已跳过'})[row.alertStatus] || '未触发'}
-      </Tag>}])
-  ];
+    {title:numericTitle('回退差额','revenueDelta'),dataIndex:'revenueDelta',render:v=>amount(v,true)},
+    {title:numericTitle('降幅','differencePercent'),dataIndex:'differencePercent',render:dropRate},
+    ...(channelMode ? [] : [{title:'飞书通知',render:(_,row)=><AlertReason row={row} settings={settings}/>}]),
+    ...followUps.map(day=>({
+      title:numericTitle('T+'+day,'day'+day),dataIndex:'day'+day,
+      render:(v,row)=>v!=null?amount(v):<Text type="secondary">{row.latestDay>=day?'无快照':'—'}</Text>
+    })),
+    ...[['请求变化','requestsDelta'],['展示变化','impressionsDelta'],['点击变化','clicksDelta']].map(([label,key])=>({
+      title:numericTitle(label,key),dataIndex:key,
+      render:v=>finiteValue(v)?.toLocaleString('en-US',{signDisplay:'exceptZero'}) ?? '—'
+    }))
+  ].map(column=>({...column,align:'center'}));
   const coverageColumns = [
     {title:'周期 / 比较区间',width:270,render:(_,row)=><Space direction="vertical" size={2}>
       <Tag>{coverageCadences[row.cadence]||'历史小时'}</Tag>
@@ -202,33 +227,31 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     <div className="page-heading"><div><Title level={2}>{channelMode?'我的数据回退':'数据回退监测'}</Title><Text type="secondary">{channelMode?'仅显示已分配域名的分成后收入回退和覆盖率告警。':'GAM REST · 按账号时区复查同一数据日的收入'}</Text></div>
       <Space><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { setMetaRevision(n => n+1); setSubmitted(domain); if (typing) setPage(1); setRefresh(n => n+1); }}>刷新记录</Button>
         {!channelMode&&<Button icon={<SendOutlined/>} loading={testing} disabled={!settings?.webhookConfigured} onClick={sendTest}>发送测试告警</Button>}
-        {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} onClick={openSettings}>通知条件设置</Button>}</Space></div>
-    {!channelMode&&<Alert showIcon type="info" message={
-      '回退告警' + (settings?.feishuEnabled ? '已启用' : '未启用') + '；覆盖率告警' + (settings?.coverageFeishuEnabled ? '已启用' : '未启用')
-    } description={'回退条件：同一数据日 T+1 基准大于 ' + money(settings?.minRevenue ?? 50) + ' 且下降 ≥ ' + Number(settings?.minDropPercent ?? 2).toFixed(2) + '%。覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期。'}/>}
+        {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} disabled={!settings} onClick={openSettings}>通知条件设置</Button>}</Space></div>
+    {!channelMode&&<AlertRules settings={settings}/>}
     <Card className="regression-filters"><Space wrap size={12}>
       <ReportDateFilter value={range} onChange={dates => { setPage(1); setRange(dates); if (dates) setReportRange?.(dates); }} allowAll />
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" placeholder="全部账号" style={{width:210}} value={accountId} onChange={updateFilter(setAccountId)} options={accounts.map(account => ({value:account.id,label:account.name + ' (' + account.networkCode + ')'}))}/>}
       {!channelMode&&<Select allowClear showSearch optionFilterProp="label" aria-label="渠道" placeholder="全部渠道" style={{width:190}} value={channelId} onChange={updateFilter(setChannelId)} options={channels.map(channel => ({value:channel.id,label:channel.name}))}/>}
       <Input allowClear placeholder="域名筛选" style={{width:205}} value={domain} onChange={event => setDomain(event.target.value)} onPressEnter={search}/>
       <Button onClick={search}>搜索</Button>
-      {!channelMode && <Space><Switch aria-label="仅看已触发" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="达到收入回退阈值，包含已发送、待发送、发送失败及通知未启用的记录"><Text>仅看已触发</Text></Tooltip></Space>}
+      {!channelMode && <Space><Switch aria-label="仅看回退告警" checked={alertsOnly} onChange={updateFilter(setAlertsOnly)}/><Tooltip title="仅显示本次复查有告警记录的收入回退"><Text>仅看回退告警</Text></Tooltip></Space>}
       <Button onClick={() => {setRange(null);setAccountId(null);setChannelId(null);setDomain('');setSubmitted('');setAlertsOnly(false);setSort(null);setPage(1);}}>重置</Button>
     </Space></Card>
-    <Card className="regression-table rollback-table" title={'已回退（' + total + '）'}>
-      <div className="rollback-hint">T 为数据日。仅显示最新复查低于 T+1 基准的记录，每天取最后一次成功拉取的金额。「—」表示暂无快照。</div>
-      <Table rowKey="id" loading={loading} dataSource={rows} columns={columns} size="small"
-      pagination={{current:page,pageSize:100,total,showSizeChanger:false,onChange:setPage}} locale={{emptyText:'当前范围暂无低于 T+1 基准的回退记录'}}/></Card>
-    <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><Table rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
+    <Card className="regression-table rollback-table" title={<><span>已回退</span>（{total}）</>}>
+      <div className="rollback-hint">同一数据日的最新收入低于 T+1 才记为回退。各日取最后一次成功快照，空缺不按零计算。</div>
+      <Table tableLayout="auto" scroll={{x:'max-content'}} rowKey="id" loading={loading} dataSource={rows} columns={columns} size="small"
+      pagination={{current:page,pageSize:100,total,showSizeChanger:false,onChange:setPage}} locale={{emptyText:loadError?'读取失败，请刷新重试':'当前范围暂无低于 T+1 基准的回退记录'}}/></Card>
+    <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><FitTable rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
       columns={coverageColumns} size="small" scroll={{x:1200}} pagination={false} locale={{emptyText:'暂无覆盖率告警；每次 GAM REST 同步成功后自动检测'}}/></Card>
-    {!channelMode&&<Modal title="数据回退通知条件" open={modal} onCancel={() => setModal(false)} onOk={() => form.submit()} confirmLoading={saving} okText="保存条件" destroyOnHidden>
-      <Alert showIcon type="info" style={{marginBottom:16}} message="覆盖率按2小时、6小时、12小时、24小时、3天和一周比较前一等长周期；当前匹配率低于70%，两个周期请求量均需达标。"/>
+    {!channelMode&&<Modal title="飞书告警设置" open={modal} onCancel={() => setModal(false)} onOk={() => form.submit()} confirmLoading={saving} okText="保存条件" destroyOnHidden>
+      <Alert showIcon type="info" style={{marginBottom:16}} message="回退需同时满足基准金额和降幅。覆盖率按 2、6、12、24 小时及 3、7 天分别对比上一等长周期，当前低于 70% 才提醒。当天零匹配按域名请求量单独提醒。"/>
       <Form form={form} layout="vertical" onFinish={saveSettings}>
         <Form.Item name="feishuEnabled" label="收入回退飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Form.Item name="coverageFeishuEnabled" label="覆盖率下降飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
-        <Space align="start" style={{display:'flex'}}><Form.Item name="minRevenue" label="T+1 基准大于（美元）" rules={[{required:true}]}><InputNumber min={0} precision={2} style={{width:180}} prefix="$"/></Form.Item>
+        <Space wrap align="start" style={{display:'flex'}}><Form.Item name="minRevenue" label="T+1 基准大于（美元）" rules={[{required:true}]}><InputNumber min={0} precision={2} style={{width:180}} prefix="$"/></Form.Item>
           <Form.Item name="minDropPercent" label="回退幅度不低于（%）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}} suffix="%"/></Form.Item></Space>
-        <Space align="start" style={{display:'flex'}}><Form.Item name="minCoverageDropPoints" label="覆盖率下降至少（百分点）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}}/></Form.Item>
+        <Space wrap align="start" style={{display:'flex'}}><Form.Item name="minCoverageDropPoints" label="覆盖率下降至少（百分点）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}}/></Form.Item>
           <Form.Item name="minCoverageRequests" label="对比两周期各至少请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
         <Form.Item name="webhook" label={'飞书机器人 Webhook' + (settings?.webhookConfigured ? '（已配置；留空保持原值）' : '')}><Input.Password placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autoComplete="off"/></Form.Item>
         <Form.Item name="signingSecret" label="签名密钥（可选，留空保持原值）"><Input.Password autoComplete="off"/></Form.Item>

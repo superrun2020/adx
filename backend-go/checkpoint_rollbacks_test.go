@@ -120,3 +120,20 @@ func TestCheckpointRollbacks(t *testing.T) {
 	add(9, "2026-12-30 10:00:00", name, 110)
 	get(0, "", 0)
 }
+
+func TestCheckpointBeijingHours(t *testing.T) {
+	for _, month := range []time.Month{time.July, time.December} {
+		for hour := 0; hour < 24; hour++ {
+			now := time.Date(2026, month, 7, hour, 35, 0, 0, time.UTC)
+			want := hour == 2 || hour == 9
+			w := regressionWindow{Cadence: "checkpoint", End: "2026-06-30"}
+			if checkpointDue(now) != want || regressionWindowReadyToSend("Asia/Singapore", w, now) != want {
+				t.Fatal(now, want)
+			}
+			w.End = now.Add(8 * time.Hour).Format(time.DateOnly)
+			if regressionWindowReadyToSend("Asia/Singapore", w, now) {
+				t.Fatal("current day", now)
+			}
+		}
+	}
+}

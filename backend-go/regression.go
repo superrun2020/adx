@@ -80,7 +80,11 @@ func regressionDispatchDue(now time.Time) bool {
 }
 
 func regressionWindowReadyToSend(networkZone string, window regressionWindow, now time.Time) bool {
-	if !regressionDispatchDue(now) {
+	if window.Cadence == "checkpoint" {
+		if !checkpointDue(now) {
+			return false
+		}
+	} else if !regressionDispatchDue(now) {
 		return false
 	}
 	today, err := localGamDateAt(networkZone, now, 0)
@@ -165,7 +169,7 @@ func (a *app) regressionSettings(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "settings": map[string]any{
 		"feishuEnabled": c.Enabled, "coverageFeishuEnabled": c.CoverageEnabled, "minRevenue": c.MinRevenue,
-		"minDropPercent": c.MinDropPercent, "minCoverageDropPoints": c.MinCoverageDropPoints,
+		"dispatchHoursBeijing": checkpointHours, "minDropPercent": c.MinDropPercent, "minCoverageDropPoints": c.MinCoverageDropPoints,
 		"minCoverageRequests": c.MinCoverageRequests, "webhookConfigured": c.Ciphertext != "",
 	}})
 }
@@ -1275,6 +1279,13 @@ func regressionDetectionTime(value, zone string) string {
 
 func regressionAlertMessage(account map[string]any, channelName, zone, sentAt string, window regressionWindow, cadenceName string, alerts []regressionAlert) string {
 	lines := []string{"【AdX 收入回退】", fmt.Sprintf("账号：%s（%s）", importString(account["name"]), importString(account["network_code"]))}
+	if window.Cadence == "checkpoint" {
+		var loss float64
+		for _, a := range alerts {
+			loss += a.Old.Revenue - a.New.Revenue
+		}
+		lines = append(lines, fmt.Sprintf("本条消息共 %d 个子域名，较同一数据日 T+1 合计减少 $%.2f（GAM 预估流水）", len(alerts), loss))
+	}
 	for _, alert := range alerts {
 		if len(lines) > 2 {
 			lines = append(lines, "")

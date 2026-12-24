@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+// Dispatch at the first successful sync in each Beijing hour. Keep this
+// separate from the legacy Pacific schedule for period comparisons.
+var checkpointHours = [...]int{10, 17}
+
+func checkpointDue(now time.Time) bool {
+	hour := now.UTC().Add(8 * time.Hour).Hour()
+	for _, h := range checkpointHours {
+		if hour == h {
+			return true
+		}
+	}
+	return false
+}
+
 // Tie delivery to a ledger ownership interval, even if a link later returns
 // to the same channel. Legacy intraday events are retained for audit only.
 func checkpointKeySQL(id, age string) string {
@@ -88,7 +102,7 @@ func (a *app) checkpointAlerts(ctx context.Context, account map[string]any, now 
 				return err
 			}
 		}
-		if state == "disabled" || !regressionDispatchDue(now) {
+		if state == "disabled" || !checkpointDue(now) {
 			continue
 		}
 		byDate[date] = append(byDate[date], regressionAlert{ID: eventID, Domain: domain, DetectedAtUTC: importString(row["latestAt"]), Checkpoint: intMap(row, "latestDay"), ChannelID: intMap(row, "channel_id"), Old: regressionMeasure{Revenue: before}, New: regressionMeasure{Revenue: after}})

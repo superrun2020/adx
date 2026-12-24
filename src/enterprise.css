@@ -15,6 +15,19 @@ body {
   background: var(--workspace-bg);
   -webkit-font-smoothing: antialiased;
 }
+/* Select popups are mounted outside the page shell. Keep spacing on each
+   option so the virtual list includes it when measuring long lists. */
+.ant-select-dropdown .ant-select-item-option {
+  margin-block: 3px;
+  margin-inline-end: 10px;
+  align-items: center;
+}
+.ant-select-dropdown .ant-select-item-option.ant-select-item-option-selected {
+  border-radius: 6px;
+}
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item + .ant-dropdown-menu-item {
+  margin-block-start: 6px;
+}
 .app-shell {
   background: var(--workspace-bg);
 }
@@ -1116,19 +1129,37 @@ body {
   }
 }
 .rollback-hint { padding: 10px 0 12px; color: #65748a; font-size: 12px; line-height: 1.6; }
-.rollback-table .fit-data-table { font-variant-numeric: tabular-nums; }
-.rollback-table .rollback-traffic { display: inline-grid; gap: 3px; font-size: 12px; }
-.rollback-traffic > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.rollback-traffic .numeric-sort-header { color: #65748a; }
-@media (min-width: 851px) and (max-width: 1440px) {
-  .app-shell .rollback-table .fit-data-table .ant-table tr > .ant-table-cell { padding-inline: 3px !important; font-size: 12px; }
-  .rollback-table .table-identity > strong { font-size: 12px; }
-  .rollback-table .numeric-sort-header { gap: 1px; }
-  .rollback-table .numeric-sort-header > span:first-child, .rollback-traffic > div { white-space: nowrap; }
-  .rollback-traffic > div { gap: 3px; }
+.monitor-rules {
+  background: #f7faff;
+  padding: 12px 18px;
+  border: 1px solid #dce6f8;
+  border-radius: 10px;
+  color: #445676;
 }
-@media (min-width: 851px) and (max-width: 1199px) {
-  .rollback-table .fit-data-table .numeric-sort-header { flex-direction: column; gap: 0; }
-  .rollback-table .numeric-sort-actions { flex-direction: row; width: auto; }
-  .rollback-table .rollback-traffic > div { flex-wrap: wrap; justify-content: center; }
+.monitor-rules > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.monitor-rules > div + div { margin-top: 9px; }
+.monitor-rules strong { min-width: 6em; color: #223857; }
+.monitor-rules .ant-tag, .rollback-table .ant-tag { margin: 0; }
+.rollback-table .monitor-label {
+  display: inline-block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  vertical-align: middle;
+}
+.app-shell .rollback-table .ant-table tr > .ant-table-cell {
+  padding: 10px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.rollback-table .ant-table-measure-row > td > div { display: none; }
+.rollback-table .numeric-sort-column .numeric-sort-header,
+.rollback-table .ant-table-cell .numeric-sort-header { display: inline-flex; gap: 2px; }
+@media (max-width: 850px) {
+  .rollback-table td:first-child .monitor-label { width: min(30vw, 134px); }
+  .monitor-rules { padding: 12px; }
+  .monitor-rules > div { gap: 6px 10px; }
+  .regression-monitor .page-heading > .ant-space { flex-wrap: wrap; }
 }
