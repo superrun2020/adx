@@ -1,9 +1,9 @@
 import React from 'react';
 import { CaretDownOutlined, CaretUpOutlined } from '@ant-design/icons';
 
-export default function NumericSortHeader({ label, direction, onSort }) {
+export default function NumericSortHeader({ label, direction, onSort, hint }) {
   return <span className="numeric-sort-header">
-    <span>{label}</span>
+    <span>{hint || label}</span>
     <span className="numeric-sort-actions">
       <button type="button" className={direction === 'asc' ? 'active' : ''}
         aria-label={label + '升序'} title={label + '升序'}

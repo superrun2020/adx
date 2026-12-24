@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,19 +64,83 @@ func revisedBillDays(ctx context.Context, tx *sql.Tx, id int64, account, month s
 	return days, version, rows.Err()
 }
 
+// Use the account calendar stored with each pull, not the server's UTC date.
+func snapshotAgeSQL(pull, stat string) string {
+	return dbSQL("CAST(julianday("+pull+")-julianday("+stat+") AS INTEGER)", "DATEDIFF("+pull+","+stat+")")
+}
+
+func billBaselineSQL() string {
+	age := snapshotAgeSQL("s.pull_date", "l.stat_date")
+	return ",MIN(" + age + ") firstDayMin,MAX(" + age + ") firstDayMax,GROUP_CONCAT(DISTINCT f.origin) baselineOrigins"
+}
+
+// Read only on demand. The journal's first and effective pointers preserve
+// the ownership interval and the closed book even after later observations.
+func (a *app) billSnapshotRows(w http.ResponseWriter, r *http.Request, month string) {
+	q := r.URL.Query()
+	network := strings.TrimSpace(q.Get("snapshotNetwork"))
+	page, err := strconv.Atoi(q.Get("page"))
+	if network == "" || len(network) > 128 || err != nil || page < 1 || page > 100000 {
+		writeError(w, 400, "invalid_snapshot_filter")
+		return
+	}
+	args := []any{month + "-01", month + "-31", network}
+	filter := ""
+	if q.Has("domain") || q.Has("channelId") {
+		id, err := strconv.ParseInt(q.Get("channelId"), 10, 64)
+		if err != nil || id < 0 || q.Get("domain") == "" || len(q.Get("domain")) > 253 {
+			writeError(w, 400, "invalid_snapshot_filter")
+			return
+		}
+		filter = " AND l.site_domain=? AND l.channel_id=?"
+		args = append(args, q.Get("domain"), id)
+	}
+	if q.Has("account") {
+		filter += " AND l.account_id=?"
+		args = append(args, q.Get("account"))
+	}
+	rows, err := a.db.QueryContext(r.Context(), `SELECT l.stat_date statDate,l.site_domain domain,c.name channel,
+ s.raw_revenue firstAmount,eff.raw_revenue currentAmount,f.origin,f.id batchId,f.pulled_at pulledAt,
+ v.id currentBatchId,v.pulled_at currentAt,v.origin currentOrigin,`+snapshotAgeSQL("s.pull_date", "l.stat_date")+` firstDay,`+snapshotAgeSQL("eff.pull_date", "l.stat_date")+` currentDay,
+ COUNT(*) OVER() totalRows FROM revenue_daily_keys l
+ JOIN revenue_raw_snapshots s ON s.id=l.first_id JOIN revenue_pull_batches f ON f.id=s.pull_batch_id
+ JOIN revenue_raw_snapshots eff ON eff.id=l.latest_id JOIN revenue_pull_batches v ON v.id=eff.pull_batch_id
+ LEFT JOIN upstream_accounts u ON u.account_key=l.account_id LEFT JOIN soap_accounts sa ON sa.id=u.soap_account_id
+ LEFT JOIN channels c ON c.id=l.channel_id
+ WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND COALESCE(sa.network_code,l.account_id)=?`+filter+
+		" ORDER BY l.stat_date DESC,l.site_domain,l.channel_id,l.first_id LIMIT 40 OFFSET ?", append(args, (page-1)*40)...)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	items, err := scanMaps(rows)
+	if err != nil {
+		a.billingError(w, err)
+		return
+	}
+	var total int64
+	if len(items) > 0 {
+		total = intMap(items[0], "totalRows")
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "items": items, "total": total})
+}
+
 type ledgerAmounts struct {
-	First        decimal.Decimal `json:"first"`
-	Current      decimal.Decimal `json:"current"`
-	Rollback     decimal.Decimal `json:"rollback"`
-	Observed     decimal.Decimal `json:"observed"`
-	Days         int             `json:"days"`
-	BaselineOnly int             `json:"baselineOnly"`
+	FirstDayMin     int             `json:"firstDayMin"`
+	FirstDayMax     int             `json:"firstDayMax"`
+	BaselineOrigins string          `json:"baselineOrigins"`
+	First           decimal.Decimal `json:"first"`
+	Current         decimal.Decimal `json:"current"`
+	Rollback        decimal.Decimal `json:"rollback"`
+	Observed        decimal.Decimal `json:"observed"`
+	Days            int             `json:"days"`
+	BaselineOnly    int             `json:"baselineOnly"`
 }
 
 func readBillLedger(ctx context.Context, tx *sql.Tx, b *monthlyBill) error {
 	rows, err := tx.QueryContext(ctx, `SELECT l.site_domain,l.channel_id,SUM(l.first_raw_revenue),SUM(l.raw_revenue),
  SUM(CASE WHEN l.diff_amount<0 THEN -l.diff_amount ELSE 0 END),SUM(l.observed_revenue),COUNT(*),
- SUM(CASE WHEN f.origin='baseline' AND l.first_id=l.latest_id THEN 1 ELSE 0 END)
+ SUM(CASE WHEN l.first_id=l.latest_id THEN 1 ELSE 0 END)`+billBaselineSQL()+`
  FROM revenue_daily_current l JOIN upstream_accounts u ON u.account_key=l.account_id
  JOIN revenue_raw_snapshots s ON s.id=l.first_id JOIN revenue_pull_batches f ON f.id=s.pull_batch_id
  WHERE u.soap_account_id=? AND l.stat_date BETWEEN ? AND ? AND l.source_kind='G'
@@ -88,13 +153,24 @@ func readBillLedger(ctx context.Context, tx *sql.Tx, b *monthlyBill) error {
 		var domain string
 		var channel int64
 		var m ledgerAmounts
-		if err := rows.Scan(&domain, &channel, &m.First, &m.Current, &m.Rollback, &m.Observed, &m.Days, &m.BaselineOnly); err != nil {
+		if err := rows.Scan(&domain, &channel, &m.First, &m.Current, &m.Rollback, &m.Observed, &m.Days, &m.BaselineOnly, &m.FirstDayMin, &m.FirstDayMax, &m.BaselineOrigins); err != nil {
 			return err
 		}
 		if b.Ledger == nil {
 			b.Ledger = &ledgerAmounts{}
 		}
 		sum := b.Ledger
+		if sum.Days == 0 || m.FirstDayMin < sum.FirstDayMin {
+			sum.FirstDayMin = m.FirstDayMin
+		}
+		if sum.Days == 0 || m.FirstDayMax > sum.FirstDayMax {
+			sum.FirstDayMax = m.FirstDayMax
+		}
+		for _, origin := range strings.Split(m.BaselineOrigins, ",") {
+			if !strings.Contains(","+sum.BaselineOrigins+",", ","+origin+",") {
+				sum.BaselineOrigins = strings.TrimPrefix(sum.BaselineOrigins+","+origin, ",")
+			}
+		}
 		sum.First = sum.First.Add(m.First)
 		sum.Current = sum.Current.Add(m.Current)
 		sum.Rollback = sum.Rollback.Add(m.Rollback)
@@ -123,6 +199,10 @@ func (a *app) reconciliation(w http.ResponseWriter, r *http.Request) {
 	month := r.URL.Query().Get("month")
 	if !validBillMonth(month) {
 		writeError(w, 400, "invalid_bill_month")
+		return
+	}
+	if r.Method == "GET" && r.URL.Query().Has("snapshotNetwork") {
+		a.billSnapshotRows(w, r, month)
 		return
 	}
 	ctx := r.Context()
@@ -178,7 +258,7 @@ func (a *app) reconciliation(w http.ResponseWriter, r *http.Request) {
  SUM(l.first_raw_revenue) firstAmount,SUM(l.raw_revenue) currentAmount,
  SUM(CASE WHEN l.diff_amount<0 THEN -l.diff_amount ELSE 0 END) rollbackAmount,
  SUM(l.observed_revenue) observed,COUNT(*) recordCount,
- SUM(CASE WHEN f.origin='baseline' AND l.first_id=l.latest_id THEN 1 ELSE 0 END) baselineOnly
+ SUM(CASE WHEN l.first_id=l.latest_id THEN 1 ELSE 0 END) baselineOnly`+billBaselineSQL()+`
  FROM revenue_daily_current l JOIN revenue_raw_snapshots s ON s.id=l.first_id
  JOIN revenue_pull_batches f ON f.id=s.pull_batch_id
  LEFT JOIN upstream_accounts u ON u.account_key=l.account_id LEFT JOIN soap_accounts sa ON sa.id=u.soap_account_id

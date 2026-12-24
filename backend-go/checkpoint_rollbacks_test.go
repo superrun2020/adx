@@ -51,8 +51,8 @@ func TestCheckpointRollbacks(t *testing.T) {
 		}
 		return result.Items[0]
 	}
-	row := get(0, "sortBy=day30&sortDir=asc&channelId=1&accountId=1&domain=NEWS&start=2026-11-30&end=2026-11-30", 1)
-	for key, want := range map[string]any{"day1": 100.0, "day3": 80.0, "day7": 0.0, "day30": nil, "latest": 0.0, "latestDay": 7.0, "revenueDelta": -100.0, "differencePercent": -100.0, "isClosed": 1.0, "requestsDelta": 3.0, "channelName": "One"} {
+	row := get(0, "sortBy=day15&sortDir=asc&channelId=1&accountId=1&domain=NEWS&start=2026-11-30&end=2026-11-30", 1)
+	for key, want := range map[string]any{"day1": 100.0, "day3": 80.0, "day7": 0.0, "day15": nil, "day30": nil, "latest": 0.0, "latestDay": 7.0, "revenueDelta": -100.0, "differencePercent": -100.0, "isClosed": 1.0, "requestsDelta": 3.0, "channelName": "One"} {
 		if row[key] != want {
 			t.Fatalf("%s got %v", key, row)
 		}
@@ -100,12 +100,19 @@ func TestCheckpointRollbacks(t *testing.T) {
 		t.Fatal(row)
 	}
 	get(2, "channelId=1", 0)
+	add(10, "2026-12-15 08:00:00", name, 85)
+	if v := get(0, "sortBy=day15&sortDir=desc", 1); v["day15"] != 85.0 || v["latestDay"] != 15.0 || v["day30"] != nil {
+		t.Fatal(v)
+	}
+	if v := get(1, "sortBy=day15&sortDir=asc", 1); v["day15"] != 51.0 || v["revenueDelta"] != -9.0 {
+		t.Fatal(v)
+	}
 	exec("UPDATE link_metadata SET channel_id=2")
 	get(1, "", 0)
 	get(2, "", 0)
 	add(7, "2026-12-30 08:00:00", name, 99.999999)
 	row = get(0, "", 1)
-	if row["day30"] != 99.999999 || row["revenueDelta"] != -0.000001 || row["alertStatus"] != nil {
+	if row["day15"] != 85.0 || row["day30"] != 99.999999 || row["revenueDelta"] != -0.000001 || row["alertStatus"] != nil {
 		t.Fatal(row)
 	}
 	add(8, "2026-12-30 09:00:00", name, 100)

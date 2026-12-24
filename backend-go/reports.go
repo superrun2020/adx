@@ -142,6 +142,8 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	ledgerSorts := map[string]string{
 		"firstRevenue":    "CASE WHEN baselineCount>0 THEN firstRevenue END",
 		"rollbackRevenue": "CASE WHEN comparedCount>0 THEN rollbackRevenue END",
+		"recoveryRevenue": "CASE WHEN comparedCount>0 THEN comparableDelta+rollbackRevenue END",
+		"diffAmount":      "CASE WHEN comparedCount>0 THEN comparableDelta END",
 		"dataStatus":      "CASE WHEN lockedCount=ledgerCount THEN 3 WHEN lockedCount>0 THEN 2 WHEN rollbackRevenue>0 THEN 1 ELSE 0 END",
 	}
 	sortBy, sortDir := q.Get("sortBy"), q.Get("sortDir")
@@ -385,7 +387,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			expression = expr
 		}
 		order = "(" + expression + ") " + strings.ToUpper(sortDir) + "," + order
-		if sortBy == "firstRevenue" || sortBy == "rollbackRevenue" || sortBy == "adjustedEcpm" {
+		if sortBy == "firstRevenue" || sortBy == "rollbackRevenue" || sortBy == "adjustedEcpm" || sortBy == "recoveryRevenue" || sortBy == "diffAmount" {
 			order = "CASE WHEN (" + expression + ") IS NULL THEN 1 ELSE 0 END," + order
 		}
 	}
@@ -505,6 +507,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		if ledger && q.Get("ledger") == "1" {
 			columns = append(columns, "firstRevenue", "diffAmount", "rollbackRevenue", "postRollbackRevenue", "dataStatus")
+			if q.Get("breakdown") == "1" {
+				columns = append(columns, "recoveryRevenue", "uncomparedAmount")
+			}
 		}
 		var output bytes.Buffer
 		output.Write([]byte{0xef, 0xbb, 0xbf})
@@ -518,6 +523,11 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 				value := ""
 				if item[key] != nil {
 					value = fmt.Sprint(item[key])
+					// Preserve the existing public magnitude. The new UI export
+					// uses signed changes so a spreadsheet can sum the columns.
+					if key == "rollbackRevenue" && q.Get("breakdown") == "1" && numberValue(item[key]) > 0 {
+						value = "-" + value
+					}
 				}
 				if reportDimensions[key] != "" {
 					trimmed := strings.TrimLeft(value, " \t")

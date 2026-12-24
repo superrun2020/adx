@@ -1,5 +1,9 @@
-import React, {useState} from 'react';
-import {Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Typography, message} from 'antd';
+import {Hint,USD,ageLabel,clockText,originText,ledgerLabels} from './LedgerCells.jsx';
+import {movement,ledgerTotal} from './ledgerAmounts.js';
+import {finiteValue} from './formatAmounts.js';
+import {sessionJson,records} from './sessionFetch.js';
+import React, {useEffect,useState} from 'react';
+import {Alert, Drawer, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Typography, message} from 'antd';
 import Table from './FitTable.jsx';
 import dayjs from 'dayjs';
 
@@ -8,37 +12,117 @@ export function MonthTitle({title, month}) {
   return <Space wrap size={10}><span>{title}</span><Tag color="blue">{month}</Tag></Space>;
 }
 
-const precise = value => value == null ? '—' : '$' + Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
+const precise = value => <USD value={value}/>;
 export function rollbackCell(ledger) {
-  if (!ledger || Number(ledger.days) === Number(ledger.baselineOnly)) return '—';
-  return <Text strong type={Number(ledger.rollback)>0?'danger':undefined}>{precise(ledger.rollback)}</Text>;
+  return <USD signed value={movement(ledger).loss} empty={ledger?'待复查':'暂无快照'}/>;
 }
 
-export function AccountLedger({data, month, bills}) {
-  return <Card title={<MonthTitle title="GAM 流水回退" month={month}/>}>
-    <Table className="bill-table" rowKey="account" dataSource={data.accounts || []} pagination={false} columns={[
-      {title:'GAM 账户',dataIndex:'networkCode'},
-      {title:'首次流水',align:'right',render:(_,r)=>precise(r.first)},
-      {title:'回退金额',align:'right',render:(_,r)=>rollbackCell(r)},
-      {title:'净变动',align:'right',render:(_,r)=>Number(r.days)===Number(r.baselineOnly)?'—':precise(Number(r.current)-Number(r.first))},
-      {title:'回退后原始流水',align:'right',render:(_,r)=><Text strong>{precise(r.current)}</Text>},
-      {title:'日表减账单流水',align:'right',render:(_,r)=>{
-        const bill=bills.find(b=>b.networkCode===r.networkCode);
-        if(!bill)return '—';
-        const diff=(Math.round(Number(r.current)*100)-Math.round(Number(bill.grossUsd)*100))/100;
-        return <Text type={diff?'warning':undefined}>{precise(diff)}</Text>;
-      }},
-      ...(data.locked?[{title:'关账后变动',align:'right',render:(_,r)=>precise(Number(r.observed)-Number(r.current))}]:[]),
-      {title:'可比记录',align:'right',render:(_,r)=><Space wrap size={4}>
-        {Number(r.baselineOnly)>0 && <Tag color="orange">{Number(r.days)===Number(r.baselineOnly)?'仅有基准':'部分可比'}</Tag>}
+function SnapshotDrawer({target,month,close}) {
+  const [page,setPage]=useState(1);
+  const [result,setResult]=useState(null);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const params=new URLSearchParams({month,snapshotNetwork:target.networkCode,page});
+    if(target.domain) { params.set('domain',target.domain);params.set('channelId',target.channelId); }
+    else params.set('account',target.account);
+    setResult(null);
+    sessionJson('/api/admin/billing/reconciliation?'+params,{signal:controller.signal,cache:'no-store'})
+      .then(data=>{if(!controller.signal.aborted)setResult({rows:records(data.items),total:data.total});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({error:true});});
+    return ()=>controller.abort();
+  },[page,target,month]);
+  const stamp=(day,time,id,origin)=><>
+    <strong>{ageLabel(day)}</strong> · {originText(origin)}
+    <div>{clockText(time)}</div><span className="ledger-sub">批次 #{id}</span>
+  </>;
+  return <Drawer open onClose={close} width={920} title={'快照记录 · '+month+' · '+target.networkCode}>
+    <p>抓取时间为北京时间，T 按账号当地数据日计算。已关账月份只对比至锁定批次。</p>
+    {result?.error?<Alert type="error" message="快照读取失败，请重新打开"/>:
+      <Table rowKey={r=>[r.statDate,r.domain,r.batchId,r.currentBatchId,r.channel].join(':')}
+        size="small" loading={!result} dataSource={result?.rows||[]}
+        pagination={{current:page,pageSize:40,showSizeChanger:false,total:result?.total||0,onChange:setPage}}
+        columns={[
+          {title:'数据日',dataIndex:'statDate',width:106},
+          {title:'域名 / 渠道',render:(_,r)=><>{r.domain}<span className="ledger-sub">{r.channel||'待分配'}</span></>},
+          {title:'期初快照',width:190,render:(_,r)=>stamp(r.firstDay,r.pulledAt,r.batchId,r.origin)},
+          {title:'有效快照',width:190,render:(_,r)=>stamp(r.currentDay,r.currentAt,r.currentBatchId,r.currentOrigin)},
+          {title:'期初 → 当前',width:128,render:(_,r)=><><USD value={r.firstAmount}/><div>→ <USD value={r.currentAmount}/></div></>}
+        ]}/>}
+  </Drawer>;
+}
+
+export function BillBasis({row,month}) {
+  const [open,setOpen]=useState(false);
+  const ledger=row.ledger||row;
+  if(!ledger.days)return <span className="ledger-empty">暂无快照</span>;
+  return <>
+    <button className="baseline-link" type="button" onClick={()=>setOpen(true)} title="查看快照记录">
+      {ageLabel(ledger.firstDayMin,ledger.firstDayMax)}
+    </button>
+    <span className="ledger-sub">{originText(ledger.baselineOrigins)}</span>
+    {open && <SnapshotDrawer target={row} month={month} close={()=>setOpen(false)}/>}
+  </>;
+}
+
+export function LedgerValue({ledger,field}) {
+  const value=movement(ledger)[field];
+  return <USD value={value} strong={field==='current'} signed={['gain','loss','net'].includes(field)}
+    empty={!ledger?'暂无快照':ledger.days===ledger.baselineOnly?'待复查':'待核对'}/>;
+}
+
+function Rules({close}) {
+  return <Drawer open title="数据来源与结算口径" onClose={close} width={520}>
+    <div className="ledger-rule"><strong>日表快照</strong>
+      GAM REST v1 · AD_EXCHANGE_REVENUE · USD
+      <div>账单中心按数据日、账号、域名和渠道取首次留存值。T+0 为当天，T+1 为次日。历史回填和迁移基准无法还原更早的变化。</div>
+      <div>数据报告按账号当地 T+1 最后一次成功抓取的快照对比，导入数据取首次导入值。缺少基准的流水不计作回升。</div>
+    </div>
+    <div className="ledger-rule"><strong>快照变动</strong>
+      每条明细先与期初比较，再分别加总增加和减少的部分。扣减已带负号，期初加回升再加扣减等于当前流水。仅有一次记录的明细待复查。合计先汇总再四舍五入。
+    </div>
+    <div className="ledger-rule"><strong>账单与付款</strong>
+      月末满两天后自动拉取 GAM 月报。日表与月账单的差额不等于回退。结算按付款单收入减当月核减，再按各数据日的有效比例分配，不重复扣日表回退。已关账月份保留锁定值。
+    </div>
+    <div className="ledger-rule"><strong>汇率</strong>
+      印尼盾按月末可用的最近一期 ECB 参考汇率折算为美元。具体汇率和日期见账户结算汇总。下发时的美元金额以保存的记录为准。
+    </div>
+  </Drawer>;
+}
+
+export function AccountLedger({data,month,period,bills,loadError}) {
+  const [rules,setRules]=useState(false);
+  const accounts=data.accounts||[];
+  const total=ledgerTotal(accounts);
+  const billByNetwork=new Map(bills.map(b=>[b.networkCode,b]));
+  const duplicateNetworks=new Set(accounts.filter((row,i)=>accounts.findIndex(other=>other.networkCode===row.networkCode)!==i).map(r=>r.networkCode));
+  const gap=r=>{
+    if(duplicateNetworks.has(r.networkCode))return null;
+    const bill=billByNetwork.get(r.networkCode);
+    const gross=finiteValue(bill?.grossUsd), current=finiteValue(r.current);
+    return gross==null||current==null?null:Math.round((current-gross)*1e9)/1e9;
+  };
+  const gaps=accounts.map(gap);
+  const gapTotal=gaps.every(v=>v!=null) && new Set(accounts.map(r=>r.networkCode)).size===accounts.length && accounts.length===bills.length
+    ?Math.round(gaps.reduce((a,b)=>a+b,0)*1e9)/1e9:null;
+  return <Card title={<MonthTitle title="GAM 流水回退" month={month}/>}
+    extra={<Button type="link" onClick={()=>setRules(true)}>数据来源与结算口径</Button>}>
+    <Table className="bill-table ledger-overview" rowKey={r=>r.total?'sum':'acct-'+r.account}
+      rowClassName={r=>r.total?'ledger-total':''} dataSource={total?[...accounts,total]:[]} pagination={false}
+      locale={{emptyText:'本月暂无日表快照'}} columns={[
+      {title:'GAM 账户',width:126,render:(_,r)=>r.total?'合计':r.networkCode},
+      {title:<Hint label="对比口径" field="basis"/>,width:142,render:(_,r)=>r.total?accounts.length+' 个账号':<BillBasis row={r} month={period}/>},
+      ...['first','gain','loss','net','current'].map(key=>({key,title:<Hint label={ledgerLabels[key]} field={key}/>,width:126,
+        render:(_,r)=><LedgerValue ledger={r} field={key}/>})),
+      {title:<Hint field="gap" label={ledgerLabels.gap}/>,width:138,render:(_,r)=>
+        <USD signed value={loadError?null:r.total?gapTotal:gap(r)} empty={loadError?'读取失败':r.total && bills.length?'待齐账':billByNetwork.has(r.networkCode)?'待核对':'待出账'}/>},
+      ...(data.locked?[{title:'关账后变动',width:120,render:(_,r)=><USD signed value={r.observed==null?null:Number(r.observed)-Number(r.current)}/> }]:[]),
+      {title:'可比记录',width:112,render:(_,r)=><>
         {Number(r.days)-Number(r.baselineOnly)} / {r.days}
-      </Space>}
+        {Number(r.baselineOnly)>0 && <span className="ledger-sub">{Number(r.days)===Number(r.baselineOnly)?'仅有基准':'部分可比'}</span>}
+      </>}
     ]}/>
-    <div className="recon-note">金额单位为 USD。按数据日、账号、渠道和域名累计较首次快照减少的金额，净变动包含回升。仅有基准的记录无法还原更早的回退。</div>
-    <details className="recon-note"><summary>数据来源与结算口径</summary>
-      <code>GAM REST v1 · POST networks/…/reports/…:run → GET networks/…/reports/…/results/…:fetchRows · AD_EXCHANGE_REVENUE</code>
-      <div>付款单收入取自 Google 月度付款明细。日表与月报的差额不计作回退。月结按付款单收入减全月核减，回退后的流水用于分配权重，不再重复扣款。</div>
-    </details>
+    <p className="ledger-note">本表用于监控 GAM 日表预估波动。最终分成以正式账单及付款记录为准。</p>
+    {rules && <Rules close={()=>setRules(false)}/>}
   </Card>;
 }
 

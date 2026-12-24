@@ -19,7 +19,7 @@ test('Both portals open directly on checkpoint rollbacks and coverage alerts', a
     const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
     for (const channelMode of [true,false]) {
       const monitor = render(Monitor, { channelMode });
-      for (const label of ['已回退', 'T+1 基准', 'T+3', 'T+7', 'T+30', '最新复查', '回退差额']) {
+      for (const label of ['已回退', 'T+1 基准', 'T+3', 'T+7', 'T+15', '最新复查', '回退差额']) {
         assert.ok(monitor.includes(label), label);
       }
       assert.doesNotMatch(monitor, /同日流水对照|监测与告警|对比同日上次快照|最早确认下修日/);

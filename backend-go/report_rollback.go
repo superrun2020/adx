@@ -37,7 +37,7 @@ func ledgerReportSource(source string) string {
 // Both report and monitor use this ranking. first_id is an ownership boundary,
 // not necessarily a chronologically sorted ID for migrated historical rows.
 func rankedRevenuePulls(keys, condition string) string {
-	return `SELECT k.first_id keyId,s.id snapshotId,s.raw_revenue amount,s.channel_settlement payout,
+	return `SELECT k.first_id keyId,s.id snapshotId,s.pull_batch_id batchId,s.raw_revenue amount,s.channel_settlement payout,
  s.pull_date pullDate,b.pulled_at pulledAt,b.origin,
  ROW_NUMBER() OVER(PARTITION BY k.first_id,s.pull_date ORDER BY b.pulled_at DESC,s.id DESC) dayRank,
  ` + dbSQL("CAST(julianday(s.pull_date)-julianday(k.stat_date) AS INTEGER)", "DATEDIFF(s.pull_date,k.stat_date)") + ` ageDays
@@ -87,6 +87,14 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 		outer = ",ROUND(SUM(" + frozen("upstream_payable", "upstream") + "),6) upstreamRevenue,ROUND(SUM(d.upWeight)/SUM(d.factCount),2) upstreamSharePercent,ROUND(SUM(d.channelWeight)/SUM(d.factCount),2) channelSharePercent"
 	} else {
 		value = payout
+	}
+	// Only admins can see internal batch IDs. The T+1 references are
+	// already ranked, so metadata needs no second scan of the journal.
+	if admin {
+		age := snapshotAgeSQL("l.pull_date", "d.ledgerDate")
+		outer += ",MIN(ref.batchId) firstBatchMin,MAX(ref.batchId) firstBatchMax,MIN(ref.pulledAt) firstAtMin,MAX(ref.pulledAt) firstAtMax," +
+			"GROUP_CONCAT(DISTINCT CASE WHEN d.ledgerKind='I' AND l.first_id IS NOT NULL THEN 'import' ELSE ref.origin END) baselineOrigins," +
+			"MIN(" + age + ") currentDayMin,MAX(" + age + ") currentDayMax"
 	}
 	if summary {
 		outer += ",SUM(" + value + ") summaryAmount"
@@ -140,6 +148,7 @@ func reportLedgerFields(row map[string]any, revenue float64) {
 	row["baselineIncomplete"] = coverage < count
 	row["baselineOnly"] = coverage - compared
 	row["diffAmount"] = nil
+	row["recoveryRevenue"] = nil
 	if coverage == 0 {
 		row["firstRevenue"] = nil
 	} else {
@@ -148,8 +157,13 @@ func reportLedgerFields(row map[string]any, revenue float64) {
 	if compared == 0 {
 		row["rollbackRevenue"] = nil
 	} else {
+		row["recoveryRevenue"] = math.Max(0, math.Round((numberValue(row["comparableDelta"])+numberValue(row["rollbackRevenue"]))*1e6)/1e6)
 		row["diffAmount"] = math.Round(numberValue(row["comparableDelta"])*1e6) / 1e6
 		row["rollbackRevenue"] = math.Round(numberValue(row["rollbackRevenue"])*1e6) / 1e6
+	}
+	// Missing T+1 days are not recoveries. Keep their contribution separate.
+	if compared < count {
+		row["uncomparedAmount"] = math.Round((revenue-numberValue(row["firstRevenue"])-numberValue(row["diffAmount"]))*1e6) / 1e6
 	}
 	delete(row, "comparableDelta")
 }

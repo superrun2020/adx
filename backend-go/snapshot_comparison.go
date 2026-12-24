@@ -51,7 +51,7 @@ func (a *app) revenueSnapshotComparison(w http.ResponseWriter, r *http.Request) 
 	order := "statDate DESC,domain,keyId"
 	if field, dir := q.Get("sortBy"), q.Get("sortDir"); field != "" || dir != "" {
 		switch field {
-		case "day0", "day1", "day3", "day7", "day30", "latest", "netChange", "lastChange", "reportRevenue", "reportChange", "rollbackRevenue":
+		case "day0", "day1", "day3", "day7", "day15", "day30", "latest", "netChange", "lastChange", "reportRevenue", "reportChange", "rollbackRevenue":
 		default:
 			writeError(w, 400, "invalid_regression_sort")
 			return
@@ -76,6 +76,7 @@ func (a *app) revenueSnapshotComparison(w http.ResponseWriter, r *http.Request) 
  MAX(CASE WHEN ageDays=1 THEN amount END) day1,
  MAX(CASE WHEN ageDays=3 THEN amount END) day3,
  MAX(CASE WHEN ageDays=7 THEN amount END) day7,
+ MAX(CASE WHEN ageDays=15 THEN amount END) day15,
  MAX(CASE WHEN ageDays=30 THEN amount END) day30,
  MAX(CASE WHEN recency=1 THEN amount END) latest,
  MAX(CASE WHEN recency=1 THEN changeAmount END) lastChange,
@@ -88,7 +89,7 @@ func (a *app) revenueSnapshotComparison(w http.ResponseWriter, r *http.Request) 
  ), aligned AS (
  SELECT k.first_id keyId,k.stat_date statDate,k.site_domain domain,k.channel_id channelId,
  k.accountName,k.networkCode,k.timeZone,k.channelName,k.isClosed,k.reportRevenue,
- s.day0,s.day1,s.day3,s.day7,s.day30,s.latest,s.latestDay,s.latestAt,s.lastChange,s.netChange,COALESCE(s.drops,0) drops,
+ s.day0,s.day1,s.day3,s.day7,s.day15,s.day30,s.latest,s.latestDay,s.latestAt,s.lastChange,s.netChange,COALESCE(s.drops,0) drops,
  CASE WHEN k.effectivePull>` + nextDaySQL("k.stat_date") + ` THEN ROUND(k.reportRevenue-s.day1,9) END reportChange
  FROM scoped k LEFT JOIN summary s ON s.keyId=k.first_id
  ), visible AS (

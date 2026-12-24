@@ -136,7 +136,7 @@ func (a *app) rollRevenue(ctx context.Context, account map[string]any, now time.
 	}
 	// Recheck fixed revision checkpoints in the publisher's calendar.
 	// A failed checkpoint remains due and is retried on the next cycle.
-	for _, offset := range []int{1, 3, 7, 30} {
+	for _, offset := range []int{1, 3, 7, 15} {
 		date, dateErr := localGamDateAt(zone, now, -offset)
 		if dateErr != nil {
 			return dateErr

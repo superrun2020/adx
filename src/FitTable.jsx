@@ -19,7 +19,7 @@ function fitColumns(columns, mobile) {
     width: (weights[index] / total * 100) + '%',
     ...(column.children ? { children: fitColumns(column.children, mobile) } : mobile ? {
       render(value, record, rowIndex) {
-        const label = column.title?.props?.label ?? column.title;
+        const label = column.title?.props?.hint ?? (column.title?.props?.onSort ? column.title.props.label : column.title);
         return <>
           <span className="mobile-cell-label">{label}</span>
           <div className="mobile-cell-value">{column.render ? column.render(value, record, rowIndex) : value}</div>

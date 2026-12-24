@@ -18,7 +18,7 @@ function dropRate(value) {
   return Math.abs(n) < 0.01 ? '<0.01%' : Math.abs(n).toFixed(2) + '%';
 }
 const traffic = [['请求','requestsDelta'],['展示','impressionsDelta'],['点击','clicksDelta']];
-const checkpoints = [1, 3, 7, 30];
+const checkpoints = [1, 3, 7, 15];
 
 export default function RegressionMonitor({ channelMode = false, reportRange, setReportRange }) {
   const [settings, setSettings] = useState(null);

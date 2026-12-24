@@ -24,16 +24,17 @@ func checkpointRollbacksSQL(where []string, channel bool) string {
 	return snapshotDailySQL(where) + `, checkpoints AS (
  SELECT d.keyId,d.ageDays,` + value + ` projected
  FROM daily d JOIN daily n ON n.keyId=d.keyId AND n.recency=1
- WHERE n.ageDays>1 AND d.ageDays IN (1,3,7,30)
+ WHERE n.ageDays>1 AND d.ageDays IN (1,3,7,15,30)
  ), stages AS (
  SELECT keyId,MAX(CASE WHEN ageDays=1 THEN projected END) day1,
  MAX(CASE WHEN ageDays=3 THEN projected END) day3,
  MAX(CASE WHEN ageDays=7 THEN projected END) day7,
+ MAX(CASE WHEN ageDays=15 THEN projected END) day15,
  MAX(CASE WHEN ageDays=30 THEN projected END) day30
  FROM checkpoints GROUP BY keyId
  ), reductions AS (
  SELECT k.first_id id,k.stat_date statDate,k.site_domain domain,k.timeZone,k.isClosed,` + identity + `
- p.day1,p.day3,p.day7,p.day30,n.ageDays latestDay,n.pulledAt latestAt,n.pullDate latestDate,` +
+ p.day1,p.day3,p.day7,p.day15,p.day30,n.ageDays latestDay,n.pulledAt latestAt,n.pullDate latestDate,` +
 		latest + ` latest,
  ROUND(` + latest + `-p.day1,9) revenueDelta,
  l.requests-b.requests requestsDelta,l.impressions-b.impressions impressionsDelta,l.clicks-b.clicks clicksDelta
@@ -92,7 +93,7 @@ func (a *app) listCheckpointRollbacks(w http.ResponseWriter, r *http.Request, ch
 	order := "statDate DESC,domain,id"
 	if field, dir := q.Get("sortBy"), q.Get("sortDir"); field != "" || dir != "" {
 		switch field {
-		case "day1", "day3", "day7", "day30", "latest", "revenueDelta", "differencePercent", "requestsDelta", "impressionsDelta", "clicksDelta":
+		case "day1", "day3", "day7", "day15", "day30", "latest", "revenueDelta", "differencePercent", "requestsDelta", "impressionsDelta", "clicksDelta":
 		default:
 			writeError(w, 400, "invalid_regression_sort")
 			return

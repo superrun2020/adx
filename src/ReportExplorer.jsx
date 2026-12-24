@@ -1,3 +1,4 @@
+import {Hint,USD,ReportBasis,ledgerLabels} from './LedgerCells.jsx';
 import { defaultDimensions, reportParams } from './viewReads.js';
 import { AccountLabel } from './AccountLabel.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -36,15 +37,12 @@ const defaultMetrics = admin => admin
   ? ['revenue','upstreamRevenue','grossProfit','channelRevenue',
       'requests','impressions','clicks','ecpm','adjustedEcpm']
   : coreMetrics.map(([key]) => key);
-import { money, number, percent as pct, finiteValue } from './formatAmounts.js';
+import { number, percent as pct } from './formatAmounts.js';
 const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advertiser:'', bd:'',
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
   minRevenue:'', minMatchRate:'', minEcpm:'' };
 const splitDomains = value => String(value || '').split(/[,，;；\s]+/).filter(Boolean);
-const reportMoney = value => {
-  const n = finiteValue(value);
-  return n !== null && n !== 0 && Math.abs(n) < 0.01 ? '$' + n.toFixed(6) : money(n);
-};
+const reportMoney = value => <USD value={value}/>;
 // The URL is the query identity. A superseded response must never update a
 // different page, sort order, preview, or date range.
 function useReportPage(user, path, revision, page, setPage) {
@@ -54,7 +52,7 @@ function useReportPage(user, path, revision, page, setPage) {
     if (!path) { setResult(null); return; }
     const controller = new AbortController();
     const { signal } = controller;
-    const cachePath = '/ui/report-t1' + path;
+    const cachePath = '/ui/report-t1-v2' + path;
     const saved = readCached(user, cachePath)?.data;
     setResult({scope, data:saved, cached:Boolean(saved), loading:true});
     const load = async () => {
@@ -81,7 +79,7 @@ function useReportPage(user, path, revision, page, setPage) {
     loading:!!current.loading, cached:!!current.cached, error:current.error };
 }
 
-const ledgerSortKeys = ['firstRevenue','rollbackRevenue','dataStatus'];
+const ledgerSortKeys = ['firstRevenue','rollbackRevenue','recoveryRevenue','diffAmount','dataStatus'];
 const supportsLedger = (dims, filters) => !filters.adUnit && !filters.adUnitId && !filters.country && filters.hour==='' &&
   !dims.some(key=>['hour','country','adUnit','adUnitId'].includes(key));
 function metricColumns(selected, admin, sort, onSort) {
@@ -240,7 +238,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     setExporting(true);
     try {
       const query = params(selectedDimensions,1,50000,{
-        metrics:selectedMetrics.join(','), ledger:'1',
+        metrics:selectedMetrics.join(','), ledger:'1',breakdown:'1',
         ...(selectedDate && selectedDimensions.includes('date') ? {drill:JSON.stringify({date:selectedDate})} : {}),
         ...sortParams(sort,showLedger)
       });
@@ -259,34 +257,49 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
       : key==='account' && admin && accountFor(value)?.networkCode
         ? <span className="report-account"><AccountLabel value={accountFor(value).name || value}/><small>{accountFor(value).networkCode}</small></span> : String(value)
   }));
-  const rollbackColumns = (enabled,order,onSort) => enabled ? [
-    {title:admin?'次日基准':'次日基准收入',dataIndex:'firstRevenue',render:reportMoney},
-    {title:'回退金额',dataIndex:'rollbackRevenue',render:(value,row)=><>
-      <Text type={Number(value)>0?'danger':undefined} strong={Number(value)>0}>{reportMoney(value)}</Text>
-      {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
-    </>},
-    {title:'数据状态',dataIndex:'dataStatus',render:(value,row)=><Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>
-      {value}{row.firstRevenue==null?<small>缺少基准</small>:row.rollbackRevenue==null?<small>待复查</small>:row.baselineIncomplete||Number(row.baselineOnly)>0?<small>部分可比</small>:null}</Tag>},
-  ].map(column=>({...column,className:'numeric-sort-column',align:'center',title:
-    <NumericSortHeader label={column.title} direction={order?.key===column.dataIndex?order.direction:''}
-      onSort={direction=>onSort({key:column.dataIndex,direction})}/> })) : [];
-  const metrics = metricColumns(selectedMetrics,admin,sort,value => { setPage(1); setSort(value); });
-  if (showLedger && selectedMetrics.includes('revenue')) {
-    const current = metrics.find(column=>column.dataIndex==='revenue');
-    current.title=<NumericSortHeader label={admin?'回退后原始流水':'回退后收入'} direction={sort?.key==='revenue'?sort.direction:''}
-      onSort={direction=>{setPage(1);setSort({key:'revenue',direction});}}/>;
-    current.render=(value,row)=><div><strong>{reportMoney(value)}</strong>
-      {row.diffAmount!=null && <div className="report-delta">净变动 {reportMoney(row.diffAmount)}</div>}</div>;
-  }
-  const columns = [...dimensionColumns(selectedDimensions),...rollbackColumns(showLedger,sort,value=>{setPage(1);setSort(value);}),...metrics];
+  const ledgerColumns = (enabled,order,onSort) => {
+    const metrics=metricColumns(selectedMetrics,admin,order,onSort);
+    if(!enabled)return metrics;
+    // The API orders the magnitude of a rollback, the visible column is negative.
+    const directionFor=(key,dir)=>key==='rollbackRevenue'?(dir==='asc'?'desc':'asc'):dir;
+    const sortable = (dataIndex,label,field,render) => ({
+      dataIndex,render,align:'center',className:'numeric-sort-column',
+      title:<NumericSortHeader label={label} hint={field?<Hint label={label} field={field} report/>:null}
+        direction={order?.key===dataIndex?directionFor(dataIndex,order.direction):''}
+        onSort={direction=>onSort({key:dataIndex,direction:directionFor(dataIndex,direction)})}/>
+    });
+    const waiting=row=>row.firstRevenue==null?'缺少基准':'待复查';
+    const current=metrics.find(c=>c.dataIndex==='revenue');
+    if(current)Object.assign(current,sortable('revenue',admin?ledgerLabels.current:'当前最新收入','current',(value,row)=><>
+      <USD value={value} strong/>
+      {row.firstRevenue!=null && Number(row.uncomparedAmount)!==0 && row.uncomparedAmount!=null &&
+        <span className="ledger-sub">未参与对比 <USD value={row.uncomparedAmount}/></span>}
+    </>));
+    return [
+      sortable('dataStatus','数据状态',null,(value,row)=><div>
+        <Tag color={value==='已关账'?'blue':value==='已核减'?'orange':'default'}>{value}</Tag>
+        <div><ReportBasis row={row} admin={admin}/></div>
+        {row.firstRevenue!=null && (row.rollbackRevenue==null||row.baselineIncomplete||Number(row.baselineOnly)>0) &&
+          <span className="ledger-sub">{row.rollbackRevenue==null?'待复查':'部分可比'}</span>}
+      </div>),
+      sortable('firstRevenue',admin?ledgerLabels.first:'期初快照收入','first',v=><USD value={v} empty="缺少基准"/>),
+      sortable('recoveryRevenue',ledgerLabels.gain,'gain',(v,row)=><USD signed value={row.firstRevenue==null?null:v} empty={waiting(row)}/>),
+      sortable('rollbackRevenue',ledgerLabels.loss,'loss',(v,row)=><>
+        <USD signed value={row.firstRevenue==null||v==null?null:-Math.abs(v)} empty={waiting(row)}/>
+        {Number(row.rollbackAlert)>0 && <Tag color="red">渠道日告警</Tag>}
+      </>),
+      sortable('diffAmount',ledgerLabels.net,'net',(v,row)=><USD signed value={row.firstRevenue==null?null:v} empty={waiting(row)}/>),
+      ...metrics
+    ];
+  };
+  const columns = [...dimensionColumns(selectedDimensions),...ledgerColumns(showLedger,sort,value=>{setPage(1);setSort(value);})];
   const detailColumnWeight = column => ['url','adUnit','account'].includes(column.dataIndex) ? 2.45
-    : ['dataStatus','adjustedEcpm','revenue','channel','upstreamRevenue'].includes(column.dataIndex) ? 1.45
+    : ['dataStatus','adjustedEcpm','revenue','channel','upstreamRevenue','firstRevenue','rollbackRevenue','recoveryRevenue','diffAmount'].includes(column.dataIndex) ? 1.45
     : ['adUnitId','advertiser','bd','date'].includes(column.dataIndex) ? 1.15 : 1.2;
   const fitReport = list => list.map(column => ({...column, align:'center', width:100 * detailColumnWeight(column)}));
   const dailyColumns = [{title:'日期',dataIndex:'date',width:130,align:'center'},
     ...dimensionColumns(dailyBreakdown ? [dailyBreakdown] : []),
-    ...rollbackColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);}),
-    ...metricColumns(selectedMetrics,admin,dailySort,value => { setDailyPage(1); setDailySort(value); })];
+    ...ledgerColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);})];
   return <Space direction="vertical" size={12} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
       <Text type="secondary">{admin?'按多维度查询、分析 Ad Manager 原始收益数据':'按网站和广告单元查看分成后收入'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>

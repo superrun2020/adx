@@ -1,0 +1,35 @@
+.ledger-heading { display:inline; line-height:1.55; }
+.ledger-help,.baseline-link { background:none; border:0; cursor:pointer; padding:0; font:inherit; }
+.ledger-help { color:#7186a4; padding-inline-start:3px; cursor:help; vertical-align:baseline; }
+.baseline-link { color:#305bb9; font-size:12px; line-height:1.6; text-decoration:underline dotted; text-underline-offset:3px; }
+.ledger-money { font-variant-numeric:tabular-nums; cursor:help; overflow-wrap:anywhere; }
+.ledger-money.strong { font-weight:650; }
+.ledger-money.loss { color:#c73535; }
+.ledger-money.gain { color:#087747; }
+.ledger-empty,.ledger-sub { font-size:12px; color:#657690; }
+.ledger-sub { display:block; line-height:1.55; }
+.snapshot-tip { line-height:1.75; }
+.ledger-rule { line-height:1.8; margin-bottom:18px; }
+.ledger-rule strong { display:block; margin-bottom:3px; }
+.app-shell .bill-table .ledger-total > td { background:#edf4ff!important; font-weight:600; }
+@media(min-width:851px) {
+  .app-shell .bill-table .ledger-total > td { position:sticky; bottom:0; z-index:1; }
+  .app-shell .bill-table.ledger-overview .ant-table-cell { padding:12px 5px; font-size:13px; }
+}
+.ledger-overview .ant-tag { margin:2px; }
+.ledger-status { font-weight:500; font-size:16px; color:#677992; }
+.ledger-note { margin:12px 0 0; font-size:13px; color:#516682; }
+
+@media(max-width:850px) {
+  .billing-center .billing-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .billing-center .billing-summary > .ant-card:last-child { grid-column:1/-1; }
+  .billing-center .billing-summary .ant-statistic-content { font-size:17px; }
+  .billing-center .billing-summary .ant-card .ant-card-body { padding:10px 6px; }
+  .billing-center .ant-card-head-wrapper { flex-wrap:wrap; padding-block:8px; }
+}
+
+@media(min-width:851px){
+ .report-detail-table .numeric-sort-header:has(.ledger-heading) { grid-template-columns:minmax(0,1fr) 12px; }
+ .report-detail-table .numeric-sort-header:has(.ledger-heading) > span:first-child { grid-column:1; }
+ .report-detail-table .numeric-sort-header:has(.ledger-heading) > .numeric-sort-actions { grid-column:2; }
+}

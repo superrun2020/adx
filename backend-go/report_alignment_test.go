@@ -83,7 +83,49 @@ func TestReportAndMonitorUseSamePublisherDay(t *testing.T) {
 	exec("INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,revenue,source_file) VALUES(1,'2026-11-30','y.test','y.test','acct','banner',10,'gam-rest:123:test')")
 	pull(6, "2026-12-08", 90)
 	check(100.0, 10.0, -10.0, 100)
+	// The missing T+1 contribution is neither a recovery nor a rollback.
+	if row := read("report"); row["uncomparedAmount"] != 10.0 || row["recoveryRevenue"] != 0.0 {
+		t.Fatal(row)
+	}
+	for _, path := range []string{"/api/reports?start=2026-11-30&end=2026-11-30&dimensions=url&sortBy=recoveryRevenue&sortDir=desc", "/api/reports?start=2026-11-30&end=2026-11-30&dimensions=url&sortBy=diffAmount&sortDir=asc"} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		a.reports(w, req.WithContext(context.WithValue(req.Context(), userKey{}, user{Role: "admin"})))
+		var report struct{ Items []map[string]any }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &report) != nil || len(report.Items) != 2 || report.Items[0]["firstBatchMin"] != 3.0 || report.Items[0]["currentDayMax"] != 8.0 || report.Items[0]["baselineOrigins"] != "gam" {
+			t.Fatal(w.Body.String())
+		}
+	}
+	billRead := func(extra string) map[string]any {
+		req := httptest.NewRequest("GET", "/api/admin/billing/reconciliation?month=2026-11"+extra, nil)
+		w := httptest.NewRecorder()
+		a.reconciliation(w, req)
+		var body map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return body
+	}
+	acct := billRead("")["accounts"].([]any)[0].(map[string]any)
+	if acct["firstDayMin"] != 0.0 || acct["firstDayMax"] != 8.0 || acct["baselineOnly"] != 1.0 || acct["first"] != 10.0 || acct["current"] != 100.0 {
+		t.Fatal(acct)
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := monthlyBill{GAMAccountID: 1, Month: "2026-11", Links: []billLink{{Domain: "x.test", ChannelID: 1}}}
+	err = readBillLedger(context.Background(), tx, &b)
+	tx.Rollback()
+	if err != nil || b.Links[0].Ledger == nil || b.Links[0].Ledger.BaselineOrigins != "gam" {
+		t.Fatal(err, b.Links)
+	}
 	exec("INSERT INTO revenue_period_locks(original_month,locked_by) VALUES('2026-11','test')")
 	pull(7, "2026-12-09", 50)
 	check(100.0, 10.0, -10.0, 100)
+	detail := billRead("&snapshotNetwork=123&domain=x.test&channelId=1&page=1")
+	snap := detail["items"].([]any)[0].(map[string]any)
+	if detail["total"] != 1.0 || snap["batchId"] != 1.0 || snap["currentAmount"] != 90.0 || snap["firstDay"] != 0.0 || snap["currentDay"] != 8.0 || snap["pulledAt"] == nil {
+		t.Fatal(detail)
+	}
 }
