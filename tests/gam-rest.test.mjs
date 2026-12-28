@@ -108,7 +108,9 @@ test('REST report run polls and reads all result pages', async () => {
     paths.push(url.pathname + url.search);
     if (url.pathname.endsWith(':run')) return json({ name: 'networks/123456/operations/reports/runs/1', done: false });
     if (url.pathname.endsWith('/runs/1')) return json({ name: 'networks/123456/operations/reports/runs/1', done: true, response: { reportResult: 'networks/123456/reports/42/results/7' } });
-    if (url.searchParams.get('pageToken') === 'next') return json({ rows: [row] });
+    if (url.searchParams.get('pageToken') === 'next') return json({ rows: [
+      { ...row, dimensionValues: [row.dimensionValues[0], { intValue: '14' }, ...row.dimensionValues.slice(2)] }
+    ] });
     return json({ dateRanges: [{ startDate: { year: 2026, month: 10, day: 31 }, endDate: { year: 2026, month: 10, day: 31 } }], rows: [row], nextPageToken: 'next' });
   };
   const result = await fetchRestReport(network, 'token', 'networks/123456/reports/42', { fetchImpl, sleep: async () => {} });
@@ -120,6 +122,13 @@ test('REST report run polls and reads all result pages', async () => {
   assert.equal(facts[0].reportDate, '2026-10-31');
   assert.equal(facts[0].hour, 13);
   assert.equal(facts[0].requests, 100);
+  const mapping = { channelId: 1, accountKey: 'upstream-a', sourceFile: 'test', moneyDivisor: 1000000 };
+  assert.throws(() => normalizeRestReportRows([row, row], mapping), /duplicate_rest_report_row/);
+  for (const bad of [null, false, ' ', 'NaN', 'Infinity']) {
+    const malformed = structuredClone(row);
+    malformed.metricValueGroups[0].primaryValues[4].doubleValue = bad;
+    assert.throws(() => normalizeRestReportRows([malformed], mapping), /invalid_rest_report_revenue/);
+  }
   const corrected = { ...row, metricValueGroups: [{ primaryValues: row.metricValueGroups[0].primaryValues.map((value,index) => index === 2 ? { intValue:'-1' } : value) }] };
   assert.equal(normalizeRestReportRows([corrected], { channelId:1, accountKey:'upstream-a', sourceFile:'test', moneyDivisor:1000000 })[0].impressions, -1);
   const negativeHour = { ...row, dimensionValues: [row.dimensionValues[0], { intValue:'-1' }, ...row.dimensionValues.slice(2)] };
@@ -127,6 +136,22 @@ test('REST report run polls and reads all result pages', async () => {
   assert.throws(() => normalizeRestReportRows([{ ...row, metricValueGroups: [] }], { channelId: 1, accountKey: 'upstream-a', sourceFile: 'test', moneyDivisor: 1 }), /columns_mismatch/);
   const six = { ...row, dimensionValues: [...row.dimensionValues, { stringValue:'unit-99' }] };
   assert.equal(normalizeRestReportRows([six], { channelId:1, accountKey:'upstream-a', sourceFile:'test', moneyDivisor:1000000 })[0].adUnitId, 'unit-99');
+});
+
+test('report pages must belong to the requested report and be complete', async () => {
+  const report = 'networks/123456/reports/42';
+  const run = (pages, name=report) => fetchRestReport(network, 'token', report, {
+    fetchImpl: async url => json(url.pathname.endsWith(':run') ? {
+      name: 'networks/123456/operations/reports/runs/1', done: true,
+      response: { reportResult: name + '/results/7' }
+    } : pages.shift())
+  });
+  const page = { dateRanges: [{}], totalRowCount: 2, rows: [{}] };
+  await assert.rejects(run([], 'networks/123456/reports/421'), /invalid_rest_report_result/);
+  await assert.rejects(run([page]), /row_count_mismatch/);
+  await assert.rejects(run([{ ...page, rows: null }]), /invalid_rest_report_rows/);
+  await assert.rejects(run([{ ...page, nextPageToken: 'p' }, { dateRanges: [{ day: 3 }], rows: [{}] }]), /ranges_mismatch/);
+  assert.equal((await run([{ ...page, nextPageToken: 'p' }, { rows: [{}] }])).rows.length, 2);
 });
 
 test('immutable legacy report is replaced with six-dimensional REST report', async () => {

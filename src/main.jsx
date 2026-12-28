@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   App as AntApp, Alert, Avatar, Button, Card, Col, ConfigProvider, Empty,
-  Drawer, Layout, Menu, Popconfirm, Row, Select, Space, Statistic, Tag, Typography, message
+  Drawer, Layout, Menu, Popconfirm, Row, Select, Space, Statistic, Tag, Tooltip, Typography, message
 } from 'antd';
 import Table from './FitTable.jsx';
 import {
@@ -28,6 +28,7 @@ import NumericSortHeader from './NumericSortHeader.jsx';
 import './styles.css';
 import './enterprise.css';
 import './mobile.css';
+import './workspace.css';
 import useMobileLayout from './useMobileLayout.js';
 import { enterpriseTheme } from './enterpriseTheme.js';
 
@@ -142,7 +143,7 @@ function DashboardTopLinks({ user, refreshKey }) {
   }, [user.id, refreshKey]);
   const columnsFor = period => [
     { title:'排名', width:48, render:(_, row) => <span className={'rank-badge rank-' + row.rank}>{row.rank}</span> },
-    { title:'链接', dataIndex:'url', width:222, render:value => <strong className="rank-url" title={value}>{value || '—'}</strong> },
+    { title:'链接', dataIndex:'url', width:222, render:value => <Tooltip title={value}><strong className="rank-url">{value || '—'}</strong></Tooltip> },
     { title:<NumericSortHeader label="展示" direction={sorts[period]?.key === 'impressions' ? sorts[period].direction : ''}
       onSort={direction => setSorts(previous => ({ ...previous, [period]: { key:'impressions', direction } }))}/>,
       dataIndex:'impressions', align:'right', className:'numeric-sort-column', width:98, render:number },
@@ -267,7 +268,7 @@ function Dashboard({ range, setRange, admin, user, initialDashboard }) {
       </Space>
       <Space wrap className="dashboard-filters">
         <ReportDateFilter value={range} onChange={setRange}/>
-        <Button title={currentData?.lastSync ? '最近同步 ' + currentData.lastSync : undefined} icon={<ReloadOutlined />} loading={loading} onClick={() => { load(true); setHighlightRefresh(value => value + 1); }}>刷新</Button>
+        <Tooltip title={currentData?.lastSync ? '最近同步 ' + currentData.lastSync : undefined}><Button icon={<ReloadOutlined />} loading={loading} onClick={() => { load(true); setHighlightRefresh(value => value + 1); }}>刷新</Button></Tooltip>
       </Space>
     </div>
     <MetricCards summary={currentData?.summary} admin={admin} />
@@ -305,7 +306,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     if (key !== view) startViewReads(key,user,range[0].format('YYYY-MM-DD'),range[1].format('YYYY-MM-DD'));
     setView(key);
   };
-  const sidebarItem = (key, icon, title) => ({ key, title,
+  const sidebarItem = (key, icon, title) => ({ key, title: <span>{title}</span>,
     icon: <a className="sidebar-icon-link" href={previewPagePath(viewPaths[key])} tabIndex={-1} aria-hidden="true">{icon}</a>,
     label: <a className="sidebar-route-link" href={previewPagePath(viewPaths[key])} onFocus={()=>preloadView(key)} onPointerEnter={()=>preloadView(key)}>{title}</a> });
   const menu=useMemo(()=>[
@@ -324,7 +325,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     {type:'group',label:'开发能力',children:[...(!admin?[sidebarItem('channel-api-key',<KeyOutlined/>,'我的 API Key')]:[]),sidebarItem('api',<ApiOutlined/>,'渠道 API')]}
   ].map(group=>({...group,children:group.children.filter(item=>canVisit(user,item.key))})).filter(group=>group.children.length),[user]);
   const body=view==='dashboard'?<Dashboard range={range} setRange={setRange} admin={admin} user={user} initialDashboard={initialDashboard}/>:view==='reports'?<Reports range={range} setRange={setRange} admin={admin} user={user}/>:view==='links'?<LinkManager key={user?.id} user={user}/>:view==='regression'?<RegressionMonitor reportRange={range} setReportRange={setRange}/>:view==='channel-regression'?<RegressionMonitor channelMode/>:view==='channel-billing'||view==='settlement'?<ChannelBilling publisher={!admin}/>:view==='channel-links'||view==='channel-contract'?<ChannelPortalPage view={view} user={user}/>:view==='channel-api-key'?<ChannelApiKeyPage user={user} onOpenDocs={()=>navigate('api')}/>:view==='bot-report'?<BotReport/>:<AdminPages view={view} user={user}/>;
-  const sidebar = <><div className="side-brand"><img src="/google-g.png" alt="Google" />{(mobile || !collapsed)&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(!mobile && collapsed?' sidebar-profile-collapsed':'')} title={user.name||user.email}>
+  const sidebar = <><div className="side-brand"><img src="/google-g.png" alt="Google" />{(mobile || !collapsed)&&<div><b>{admin?'AdX Control':'AdX Publisher'}</b><small>{admin?'平台管理端':'渠道工作台'}</small></div>}</div><Menu theme="dark" mode="inline" selectedKeys={[view]} items={menu} onClick={({key,domEvent})=>{if(!shouldNavigateInPlace(domEvent))return;domEvent?.preventDefault();navigate(key);}}/><div className={'sidebar-profile'+(!mobile && collapsed?' sidebar-profile-collapsed':'')} aria-label={user.name||user.email}>
       <Avatar size={36} className="sidebar-avatar">{Array.from(user.name||user.email||'?')[0].toUpperCase()}</Avatar>
       {(mobile || !collapsed)&&<div className="sidebar-profile-text"><strong>{user.name||user.email}</strong><span>{user.isSuperAdmin?'最高管理员':admin?'平台管理员':user.status==='pending'?'待完成签约':'渠道账号'}</span></div>}
     </div></>;
@@ -332,7 +333,7 @@ function Shell({ user, onLogout, initialView = 'dashboard', initialDashboard, on
     {mobile ? <Drawer placement="left" size="min(320px, 88vw)" title={admin ? '运营工作台' : '渠道工作台'}
       rootClassName="mobile-navigation" open={menuOpen} onClose={() => setMenuOpen(false)}>
       {sidebar}
-    </Drawer> : <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={248}>{sidebar}</Sider>}
+    </Drawer> : <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={224}>{sidebar}</Sider>}
     <Layout><Header>
       {mobile && <Button className="mobile-menu-button" type="text" icon={<MenuOutlined/>} aria-label="打开导航菜单"
         aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}/>}

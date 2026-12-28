@@ -128,9 +128,19 @@ async function openApp(user) {
 }
 
 retryButton.addEventListener('click', () => window.location.reload());
+form.noValidate = true;
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (button.disabled || mounted || opening) return;
+  const email = form.elements.namedItem('email');
+  const password = form.elements.namedItem('password');
+  if (!email.value.trim() || email.validity?.typeMismatch || !password.value) {
+    const invalidEmail = !email.value.trim() || email.validity?.typeMismatch;
+    status.classList.remove('loading');
+    status.textContent = invalidEmail ? '请输入有效的登录邮箱' : '请输入密码';
+    (invalidEmail ? email : password).focus();
+    return;
+  }
   submitted = true;
   button.disabled = true;
   button.textContent = '正在登录…';

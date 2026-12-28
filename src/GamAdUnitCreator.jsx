@@ -1,7 +1,7 @@
 import { AccountLabel } from './AccountLabel.jsx';
 import { reportedDomainNames, siteReadIssue } from './link-catalog.mjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Col, Collapse, Empty, Input, Modal, Popconfirm, Row, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
 import { CloseOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { belongsToSite, defaultBatchUnitTemplates, gamBrowserSizes, gamPlacementLabel, gamSiteTargets, numberGamUnitCodes, prepareGamUnitItems, siteDomain } from './gam-unit-plan.mjs';
@@ -470,7 +470,7 @@ export default function GamAdUnitCreator({ accounts = [] }) {
   const selectedActivatable = selectedRows.filter(row => ['ARCHIVED', 'INACTIVE'].includes(row.status));
   const historyColumns = [
     { title: '账号', dataIndex: 'networkCode', width: 135 }, { title: '网站', dataIndex: 'domain', width: 170 },
-    { title: '广告单元', dataIndex: 'displayName', width: 210, render: value => <span title={value}>{gamPlacementLabel(value)}</span> },
+    { title: '广告单元', dataIndex: 'displayName', width: 210, render: value => <Tooltip title={value}><span>{gamPlacementLabel(value)}</span></Tooltip> },
     { title: '代码', dataIndex: 'adUnitCode', width: 200 },
     { title: '状态', dataIndex: 'status', width: 95, render: value => <Tag color={value === 'created' ? 'green' : 'red'}>{value === 'created' ? '已同步' : '失败'}</Tag> },
     { title: 'GAM 资源名 / 错误', width: 280, ellipsis: true, render: (_, row) => row.providerId || row.publishError },

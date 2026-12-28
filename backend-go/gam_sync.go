@@ -114,10 +114,27 @@ func (a *app) gamMapping(account map[string]any) (int64, string, error) {
 	}
 	return channelID, importString(upstream["accountKey"]), nil
 }
+
+var errGamBusy = errors.New("gam_account_busy")
+
+// Only background jobs wait for a short-lived lock. A busy result precedes
+// creation of a sync run, so this never replays a request that reached GAM.
+func (a *app) scheduledGamPull(ctx context.Context, account map[string]any, date string) (map[string]any, error) {
+	for attempt := 0; ; attempt++ {
+		result, err := a.executeGam(ctx, account, date, date, true)
+		if !errors.Is(err, errGamBusy) || attempt >= 4 {
+			return result, err
+		}
+		if err := sleepContext(ctx, time.Second<<attempt); err != nil {
+			return nil, err
+		}
+	}
+}
+
 func (a *app) executeGam(ctx context.Context, account map[string]any, start, end string, write bool) (out map[string]any, failure error) {
 	id := intMap(account, "id")
 	if !a.lockGam(id) {
-		return nil, errors.New("gam_account_busy")
+		return nil, errGamBusy
 	}
 	defer a.unlockGam(id)
 	account, err := a.gamAccount(id)
@@ -225,15 +242,25 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 		if err = lockUnitDays(ctx, tx); err != nil {
 			return nil, err
 		}
-		previous, previousErr := tx.QueryContext(ctx, "SELECT DISTINCT channel_id FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
+		previous, previousErr := tx.QueryContext(ctx, "SELECT DISTINCT channel_id,report_date FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
 		if previousErr != nil {
 			return nil, previousErr
 		}
-		hadFacts := false
+		days := make(map[string]bool)
+		for key := range resolved {
+			days[key.date] = true
+		}
 		for previous.Next() {
-			hadFacts = true
 			var prior int64
-			if err = previous.Scan(&prior); err != nil {
+			var day string
+			if err = previous.Scan(&prior, &day); err != nil {
+				break
+			}
+			if !days[day] {
+				err = errors.New("incomplete_report_would_remove_day")
+				if len(facts) == 0 {
+					err = errors.New("empty_report_would_remove_facts")
+				}
 				break
 			}
 			affected[prior] = true
@@ -251,66 +278,28 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 			return nil, err
 		}
 		pull := revenuePull{origin: "gam", run: runID, date: pullDate, start: start, end: end, account: accountKey, file: "gam-rest:" + code + ":" + start + "_" + end}
-		if len(facts) == 0 {
-			if hadFacts {
-				return nil, errors.New("empty_report_would_remove_facts")
-			}
-			if err = recordRevenuePull(ctx, tx, pull); err != nil {
-				return nil, err
-			}
-			if err = tx.Commit(); err != nil {
-				return nil, err
-			}
-			if result.reportName != importString(account["rest_report_name"]) {
-				if _, err = a.db.ExecContext(ctx, "UPDATE soap_accounts SET rest_report_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", result.reportName, id); err != nil {
-					return nil, err
-				}
-			}
-			_, err = a.db.ExecContext(ctx, "UPDATE soap_sync_runs SET status='success',stage='complete',rows_written=0,timings_json=?,finished_at=CURRENT_TIMESTAMP WHERE id=?", marshalText(timings), runID)
-			return map[string]any{"rows": 0, "start": start, "end": end, "revenue": 0, "moneyDivisor": intMap(account, "rest_money_divisor"), "timingsMs": timings}, err
-		}
-		if hadFacts && start != end {
-			days, err := tx.QueryContext(ctx, "SELECT DISTINCT report_date FROM "+dbSQL("revenue_facts", "adx_unit_daily")+" WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
+		if len(facts) > 0 {
+			_, err = tx.ExecContext(ctx, "DELETE FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
 			if err != nil {
 				return nil, err
 			}
-			seen := map[string]bool{}
-			for k := range resolved {
-				seen[k.date] = true
-			}
-			for days.Next() {
-				var day string
-				if err = days.Scan(&day); err != nil {
-					days.Close()
-					return nil, err
-				}
-				if !seen[day] {
-					days.Close()
-					return nil, errors.New("incomplete_report_would_remove_day")
-				}
-			}
-			days.Close()
-			if err = days.Err(); err != nil {
+			if err = writeGamFacts(ctx, tx, facts); err != nil {
 				return nil, err
 			}
-		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?", accountKey, start, end, "gam-rest:"+code+":%")
-		if err != nil {
-			return nil, err
-		}
-		if err = writeGamFacts(ctx, tx, facts); err != nil {
-			return nil, err
-		}
-		domains := make([]string, 0, len(resolved))
-		seenDomains := make(map[string]bool)
-		for key := range resolved {
-			if !seenDomains[key.domain] && len(key.domain) <= 253 && hostnamePattern.MatchString(key.domain) {
-				domains = append(domains, key.domain)
-				seenDomains[key.domain] = true
+			domains := make([]string, 0, len(resolved))
+			seenDomains := make(map[string]bool)
+			for key := range resolved {
+				if !seenDomains[key.domain] && len(key.domain) <= 253 && hostnamePattern.MatchString(key.domain) {
+					domains = append(domains, key.domain)
+					seenDomains[key.domain] = true
+				}
 			}
-		}
-		if err = storeGamDomains(ctx, tx, code, domains); err != nil {
-			return nil, err
+			if err = storeGamDomains(ctx, tx, code, domains); err != nil {
+				return nil, err
+			}
+			if err = refreshUnitDays(ctx, tx, start, end); err != nil {
+				return nil, err
+			}
 		}
 		if result.reportName != importString(account["rest_report_name"]) {
 			_, err = tx.ExecContext(ctx, "UPDATE soap_accounts SET rest_report_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", result.reportName, id)
@@ -318,22 +307,29 @@ func (a *app) executeGam(ctx context.Context, account map[string]any, start, end
 				return nil, err
 			}
 		}
-		if err = refreshUnitDays(ctx, tx, start, end); err != nil {
+		if err = recordRevenuePull(ctx, tx, pull); err != nil {
 			return nil, err
 		}
-		if err = recordRevenuePull(ctx, tx, pull); err != nil {
+		// Successful single-day runs and actual rows from the live sync
+		// satisfy a checkpoint on the publisher's date at write time.
+		if start == end {
+			days[start] = true
+		}
+		if err = markRevenueRoll(ctx, tx, id, pullDate, days); err != nil {
+			return nil, err
+		}
+		checkpoint("persist")
+		_, err = tx.ExecContext(ctx, "UPDATE soap_sync_runs SET status='success',stage='complete',rows_read=?,rows_written=?,timings_json=?,finished_at=CURRENT_TIMESTAMP WHERE id=?", result.rowsRead, len(facts), marshalText(timings), runID)
+		if err != nil {
 			return nil, err
 		}
 		if err = tx.Commit(); err != nil {
 			return nil, err
 		}
-		for affectedChannel := range affected {
-			a.refreshDailySafely(affectedChannel, start, end)
-		}
-		checkpoint("persist")
-		_, err = a.db.ExecContext(ctx, "UPDATE soap_sync_runs SET status='success',stage='complete',rows_read=?,rows_written=?,timings_json=?,finished_at=CURRENT_TIMESTAMP WHERE id=?", result.rowsRead, len(facts), marshalText(timings), runID)
-		if err != nil {
-			return nil, err
+		if len(facts) > 0 {
+			for affectedChannel := range affected {
+				a.refreshDailySafely(affectedChannel, start, end)
+			}
 		}
 	} else {
 		_, err = a.db.ExecContext(ctx, "UPDATE soap_accounts SET rest_last_preview_at=CURRENT_TIMESTAMP,rest_last_preview_rows=? WHERE id=?", len(facts), id)
@@ -549,7 +545,7 @@ func (a *app) runScheduledGamSync() {
 	for _, account := range accounts {
 		id := intMap(account, "id")
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		result, err := a.executeGam(ctx, account, "", "", true)
+		result, err := a.scheduledGamPull(ctx, account, "")
 		cancel()
 		if err != nil {
 			log.Printf("gam_rest_sync_failed account=%d error=%v", id, err)

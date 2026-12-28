@@ -3,7 +3,7 @@ import {movement,ledgerTotal} from './ledgerAmounts.js';
 import {finiteValue} from './formatAmounts.js';
 import {sessionJson,records} from './sessionFetch.js';
 import React, {useEffect,useState} from 'react';
-import {Alert, Drawer, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Typography, message} from 'antd';
+import {Alert, Drawer, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message} from 'antd';
 import Table from './FitTable.jsx';
 import dayjs from 'dayjs';
 
@@ -56,9 +56,9 @@ export function BillBasis({row,month}) {
   const ledger=row.ledger||row;
   if(!ledger.days)return <span className="ledger-empty">暂无快照</span>;
   return <>
-    <button className="baseline-link" type="button" onClick={()=>setOpen(true)} title="查看快照记录">
+    <Tooltip title="查看快照记录"><button className="baseline-link" type="button" onClick={()=>setOpen(true)}>
       {ageLabel(ledger.firstDayMin,ledger.firstDayMax)}
-    </button>
+    </button></Tooltip>
     <span className="ledger-sub">{originText(ledger.baselineOrigins)}</span>
     {open && <SnapshotDrawer target={row} month={month} close={()=>setOpen(false)}/>}
   </>;

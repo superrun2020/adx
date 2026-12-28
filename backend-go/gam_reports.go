@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -160,7 +161,11 @@ func (a *app) fetchRestReport(ctx context.Context, network, token, name string) 
 	if err := resourceForNetwork(resultPattern, resultName, network, "invalid_rest_report_result"); err != nil {
 		return restResult{}, err
 	}
+	if !strings.HasPrefix(resultName, name+"/results/") {
+		return restResult{}, errors.New("invalid_rest_report_result")
+	}
 	result := restResult{name: resultName, rows: make([]any, 0)}
+	var expected int64 = -1
 	seen := make(map[string]bool)
 	pageToken := ""
 	for {
@@ -172,8 +177,25 @@ func (a *app) fetchRestReport(ctx context.Context, network, token, name string) 
 		if err != nil {
 			return restResult{}, err
 		}
-		if result.dateRanges == nil {
+		if pageToken == "" {
 			result.dateRanges = array(page["dateRanges"])
+		} else if ranges, ok := page["dateRanges"]; ok && !reflect.DeepEqual(ranges, result.dateRanges) {
+			return restResult{}, errors.New("rest_report_date_ranges_mismatch")
+		}
+		if total, ok := page["totalRowCount"]; ok {
+			count, err := strconv.ParseInt(importString(total), 10, 32)
+			if err != nil || count < 0 || (expected >= 0 && count != expected) {
+				return restResult{}, errors.New("rest_report_row_count_mismatch")
+			}
+			expected = count
+		}
+		if rows, ok := page["rows"]; ok && array(rows) == nil {
+			return restResult{}, errors.New("invalid_rest_report_rows")
+		}
+		if token, ok := page["nextPageToken"]; ok {
+			if _, valid := token.(string); !valid {
+				return restResult{}, errors.New("invalid_rest_page_token")
+			}
 		}
 		result.rows = append(result.rows, array(page["rows"])...)
 		if len(result.rows) > 200000 {
@@ -188,6 +210,9 @@ func (a *app) fetchRestReport(ctx context.Context, network, token, name string) 
 		}
 		seen[pageToken] = true
 	}
+	if expected >= 0 && int64(len(result.rows)) != expected {
+		return restResult{}, errors.New("rest_report_row_count_mismatch")
+	}
 	if len(result.dateRanges) != 1 {
 		return restResult{}, errors.New("rest_report_date_ranges_mismatch")
 	}
@@ -197,18 +222,28 @@ func restScalar(value any) (any, error) {
 	entry := object(value)
 	for _, key := range []string{"intValue", "doubleValue", "stringValue"} {
 		if v, ok := entry[key]; ok {
+			if v == nil {
+				return nil, errors.New("missing_rest_report_value")
+			}
 			return v, nil
 		}
 	}
 	return nil, errors.New("missing_rest_report_value")
 }
-func restInteger(value any) (int64, error) {
+func restNumber(value any) (float64, error) {
 	scalar, err := restScalar(value)
 	if err != nil {
 		return 0, err
 	}
-	number := importNumber(scalar)
-	if math.IsNaN(number) || math.IsInf(number, 0) || math.Abs(number) > 9007199254740991 || number != math.Trunc(number) {
+	number, err := strconv.ParseFloat(importString(scalar), 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+		return 0, errors.New("invalid_rest_report_number")
+	}
+	return number, nil
+}
+func restInteger(value any) (int64, error) {
+	number, err := restNumber(value)
+	if err != nil || math.Abs(number) > 9007199254740991 || number != math.Trunc(number) {
 		return 0, errors.New("invalid_rest_report_integer")
 	}
 	return int64(number), nil
@@ -239,6 +274,11 @@ func normalizeRestRows(rows []any, channelID int64, accountKey, sourceFile strin
 		return nil, errors.New("invalid_rest_report_mapping")
 	}
 	facts := make([]map[string]any, 0, len(rows))
+	type factKey struct {
+		date, url, country, unit, id string
+		hour                         int64
+	}
+	seen := make(map[factKey]bool, len(rows))
 	for _, value := range rows {
 		row := object(value)
 		dimensions := array(row["dimensionValues"])
@@ -287,12 +327,13 @@ func normalizeRestRows(rows []any, channelID int64, accountKey, sourceFile strin
 				return nil, err
 			}
 		}
-		scalar, err := restScalar(metrics[4])
-		if err != nil {
-			return nil, err
+		key := factKey{date, urlValue, country, unit, unitID, hour}
+		if seen[key] {
+			return nil, errors.New("duplicate_rest_report_row")
 		}
-		revenue := importNumber(scalar)
-		if math.IsNaN(revenue) || math.IsInf(revenue, 0) {
+		seen[key] = true
+		revenue, err := restNumber(metrics[4])
+		if err != nil {
 			return nil, errors.New("invalid_rest_report_revenue")
 		}
 		raw, _ := json.Marshal(row)

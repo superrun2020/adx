@@ -86,6 +86,7 @@ func TestMockGamSyncWritesFactsAndRun(t *testing.T) {
 	definition := map[string]any{"dimensions": gamReportDimensions, "metrics": gamReportMetrics, "timeZoneSource": "PUBLISHER", "currencyCode": "USD", "reportType": "HISTORICAL", "dateRange": map[string]any{"fixed": map[string]any{"startDate": date, "endDate": date}}}
 	report := map[string]any{"name": "networks/123456/reports/11", "reportDefinition": definition}
 	row := map[string]any{"dimensionValues": []any{map[string]any{"stringValue": "20261101"}, map[string]any{"intValue": "13"}, map[string]any{"stringValue": "https://example.test"}, map[string]any{"stringValue": "US"}, map[string]any{"stringValue": "unit"}, map[string]any{"stringValue": "42"}}, "metricValueGroups": []any{map[string]any{"primaryValues": []any{map[string]any{"intValue": "10"}, map[string]any{"intValue": "9"}, map[string]any{"intValue": "8"}, map[string]any{"intValue": "1"}, map[string]any{"doubleValue": 1250000.0}}}}}
+	replies := make(chan map[string]any, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("unexpected token")
@@ -97,7 +98,12 @@ func TestMockGamSyncWritesFactsAndRun(t *testing.T) {
 		case "/v1/networks/123456/reports/11:run":
 			value = map[string]any{"name": "networks/123456/operations/reports/runs/99", "done": true, "response": map[string]any{"reportResult": "networks/123456/reports/11/results/22"}}
 		case "/v1/networks/123456/reports/11/results/22:fetchRows":
-			value = map[string]any{"dateRanges": []any{map[string]any{"startDate": date, "endDate": date}}, "rows": []any{row}}
+			select {
+			case reply := <-replies:
+				value = reply
+			default:
+				value = map[string]any{"dateRanges": []any{map[string]any{"startDate": date, "endDate": date}}, "rows": []any{row}, "totalRowCount": 1}
+			}
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -127,6 +133,24 @@ func TestMockGamSyncWritesFactsAndRun(t *testing.T) {
 	}
 	if !a.exists("SELECT id FROM soap_sync_runs WHERE status='success' AND rows_written=1") {
 		t.Fatal("missing successful sync run")
+	}
+	for _, test := range []struct {
+		rows  any
+		total int
+		want  string
+	}{
+		{[]any{row}, 2, "rest_report_row_count_mismatch"},
+		{[]any{row, row}, 2, "duplicate_rest_report_row"},
+		{nil, 0, "invalid_rest_report_rows"},
+		{[]any{}, 0, "empty_report_would_remove_facts"},
+	} {
+		replies <- map[string]any{"dateRanges": []any{map[string]any{"startDate": date, "endDate": date}}, "rows": test.rows, "totalRowCount": test.total}
+		if _, err := a.executeGam(context.Background(), account, "2026-11-01", "2026-11-01", true); err == nil || err.Error() != test.want {
+			t.Fatalf("got %v, want %s", err, test.want)
+		}
+		if !a.exists("SELECT 1 FROM revenue_facts WHERE revenue=1.25") || a.exists("SELECT 1 FROM revenue_pull_batches WHERE id>1") {
+			t.Fatal("invalid report changed committed data")
+		}
 	}
 	for _, statement := range []string{
 		"INSERT INTO channels(id,name,email,share_percent) VALUES(2,'Rinser','rinser@example.test',75)",

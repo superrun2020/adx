@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -51,6 +50,7 @@ func validateDiagnosticReport(report map[string]any, network, kind string) error
 	definition := object(report["reportDefinition"])
 	if !reflect.DeepEqual(stringSlice(definition["dimensions"]), []string{"DATE", diagnosticDimensions[kind]}) ||
 		!reflect.DeepEqual(stringSlice(definition["metrics"]), diagnosticMetrics) ||
+		len(array(definition["filters"])) != 0 || definition["comparisonDateRange"] != nil || definition["timePeriodColumn"] != nil ||
 		definition["timeZoneSource"] != "PUBLISHER" || definition["currencyCode"] != "USD" || definition["reportType"] != "HISTORICAL" {
 		return errors.New("diagnostic_report_definition_mismatch")
 	}
@@ -145,14 +145,11 @@ func normalizeDiagnosticRows(rows []any, start, end string, divisor int64) ([]di
 		if err != nil {
 			return nil, err
 		}
-		revenueValue, err := restScalar(metrics[1])
+		revenueValue, err := restNumber(metrics[1])
 		if err != nil {
 			return nil, err
 		}
-		revenue := importNumber(revenueValue) / float64(divisor)
-		if math.IsNaN(revenue) || math.IsInf(revenue, 0) {
-			return nil, errors.New("invalid_diagnostic_revenue")
-		}
+		revenue := revenueValue / float64(divisor)
 		measurable, err := restInteger(metrics[2])
 		if err != nil {
 			return nil, err
@@ -192,6 +189,27 @@ func (a *app) syncDiagnosticKind(ctx context.Context, account map[string]any, ki
 	}
 	defer tx.Rollback()
 	id, network := intMap(account, "id"), importString(account["network_code"])
+	days := make(map[string]bool)
+	for _, fact := range facts {
+		days[fact.date] = true
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT report_date FROM gam_diagnostic_facts WHERE account_id=? AND network_code=? AND kind=? AND report_date BETWEEN ? AND ?", id, network, kind, start, end)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var day string
+		if err = rows.Scan(&day); err != nil {
+			return err
+		}
+		if !days[day] {
+			return errors.New("incomplete_diagnostic_report_would_remove_day")
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM gam_diagnostic_facts WHERE account_id=? AND network_code<>?", id, network); err != nil {
 		return err
 	}

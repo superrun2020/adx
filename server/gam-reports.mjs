@@ -1,4 +1,5 @@
 import { gamApiRequest } from './gam-beta.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 export const REPORT_DIMENSIONS = ['DATE', 'HOUR', 'SITE', 'COUNTRY_CODE', 'AD_UNIT_NAME', 'AD_UNIT_ID'];
 const LEGACY_REPORT_DIMENSIONS = REPORT_DIMENSIONS.slice(0, -1);
@@ -38,6 +39,7 @@ export function validateReportDefinition(report, network, { allowLegacy = false 
     throw new Error('invalid_rest_report_name');
   }
   const definition = report.reportDefinition || {};
+  if (!allowLegacy && definition.filters?.length) throw new Error('rest_report_has_filters');
   const dimensions = JSON.stringify(definition.dimensions);
   if ((dimensions !== JSON.stringify(REPORT_DIMENSIONS) &&
        !(allowLegacy && dimensions === JSON.stringify(LEGACY_REPORT_DIMENSIONS))) ||
@@ -68,6 +70,7 @@ export async function setReportRange(network, token, reportName, start, end, fet
   const dateRange = buildReportDefinition(start, end).dateRange;
   const current = await gamApiRequest(network, token, reportName, { fetchImpl });
   const currentDefinition = validateReportDefinition(current, network, { allowLegacy: true });
+  if (currentDefinition.filters?.length) return createRestReport(network, token, start, end, fetchImpl);
   if (JSON.stringify(currentDefinition.dimensions) === JSON.stringify(REPORT_DIMENSIONS)) {
     const report = await gamApiRequest(network, token, reportName, {
       method: 'PATCH', query: { updateMask: 'reportDefinition.dateRange' }, fetchImpl,
@@ -104,24 +107,35 @@ export async function fetchRestReport(network, token, reportName, { fetchImpl, s
   if (!operation.done) throw new Error('rest_report_timeout');
   if (operation.error) throw new Error('rest_report_failed: ' + String(operation.error.message || 'unknown').slice(0, 400));
   const resultName = operation.response?.reportResult;
-  if (!RESULT_NAME.test(String(resultName || '')) || RESULT_NAME.exec(resultName)[1] !== String(network)) {
+  if (!RESULT_NAME.test(String(resultName || '')) || !resultName.startsWith(reportName + '/results/')) {
     throw new Error('invalid_rest_report_result');
   }
   const rows = [];
   const seen = new Set();
   let pageToken = '';
   let dateRanges;
+  let expected;
   do {
     const page = await gamApiRequest(network, token, resultName + ':fetchRows', {
       query: { pageSize: 10000, pageToken }, fetchImpl
     });
-    if (!dateRanges) dateRanges = page.dateRanges;
+    if (!pageToken) dateRanges = page.dateRanges;
+    else if ('dateRanges' in page && !isDeepStrictEqual(page.dateRanges, dateRanges)) throw new Error('rest_report_date_ranges_mismatch');
+    if ('totalRowCount' in page) {
+      const count = Number(page.totalRowCount);
+      if (!/^\d+$/.test(String(page.totalRowCount)) || !Number.isSafeInteger(count) ||
+          (expected !== undefined && expected !== count)) throw new Error('rest_report_row_count_mismatch');
+      expected = count;
+    }
+    if ('rows' in page && !Array.isArray(page.rows)) throw new Error('invalid_rest_report_rows');
+    if ('nextPageToken' in page && typeof page.nextPageToken !== 'string') throw new Error('invalid_rest_page_token');
     rows.push(...(page.rows || []));
     if (rows.length > 200000) throw new Error('rest_report_too_large');
     pageToken = page.nextPageToken || '';
     if (pageToken && seen.has(pageToken)) throw new Error('rest_report_repeated_page');
     if (pageToken) seen.add(pageToken);
   } while (pageToken);
+  if (expected !== undefined && rows.length !== expected) throw new Error('rest_report_row_count_mismatch');
   if (!Array.isArray(dateRanges) || dateRanges.length !== 1) throw new Error('rest_report_date_ranges_mismatch');
   return { rows, dateRanges, resultName };
 }
@@ -133,8 +147,14 @@ function scalar(value) {
   throw new Error('missing_rest_report_value');
 }
 
+function numeric(value) {
+  const raw = scalar(value);
+  if (typeof raw === 'number' || (typeof raw === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim()))) return Number(raw);
+  return NaN;
+}
+
 function integer(value) {
-  const number = Number(scalar(value));
+  const number = numeric(value);
   if (!Number.isSafeInteger(number)) throw new Error('invalid_rest_report_integer');
   return number;
 }
@@ -151,6 +171,7 @@ export function normalizeRestReportRows(rows, { channelId, accountKey, sourceFil
   if (!Number.isSafeInteger(channelId) || channelId < 1 || !accountKey || ![1, 1000000].includes(moneyDivisor)) {
     throw new Error('invalid_rest_report_mapping');
   }
+  const seen = new Set();
   return rows.map(row => {
     const dimensions = row.dimensionValues || [];
     const metrics = row.metricValueGroups?.[0]?.primaryValues || [];
@@ -163,7 +184,10 @@ export function normalizeRestReportRows(rows, { channelId, accountKey, sourceFil
     const country = String(scalar(dimensions[3]) || '').trim();
     const adUnit = String(scalar(dimensions[4]) || '').trim();
     const adUnitId = dimensions[5] ? String(scalar(dimensions[5]) || '').trim() : '';
-    const revenueRaw = Number(scalar(metrics[4]));
+    const key = JSON.stringify([date, hour, url, country, adUnit, adUnitId]);
+    if (seen.has(key)) throw new Error('duplicate_rest_report_row');
+    seen.add(key);
+    const revenueRaw = numeric(metrics[4]);
     if (!Number.isFinite(revenueRaw)) throw new Error('invalid_rest_report_revenue');
     return {
       channelId, reportDate: date, hour, url, account: accountKey, adUnit, adUnitId, country,

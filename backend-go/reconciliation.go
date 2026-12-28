@@ -44,9 +44,8 @@ func recordRevenuePull(ctx context.Context, tx *sql.Tx, p revenuePull) error {
 		// before replacement, never interpreted as a zero-valued report.
 		_, err = tx.ExecContext(ctx, `INSERT INTO revenue_raw_snapshots(`+snapshotFields+`)
      SELECT ?,?,k.stat_date,k.site_domain,k.account_id,k.channel_id,'G',0,0,0,0,0,0,0
-     FROM revenue_daily_keys k JOIN revenue_raw_snapshots o ON k.observed_id=o.id
+     FROM revenue_daily_keys k
      WHERE k.stat_date BETWEEN ? AND ? AND k.account_id=? AND k.source_kind='G'
-     AND (o.raw_revenue<>0 OR o.requests<>0 OR o.impressions<>0 OR o.clicks<>0)
      AND NOT EXISTS (SELECT 1 FROM revenue_raw_snapshots n WHERE n.pull_batch_id=? AND n.stat_date=k.stat_date AND n.site_domain=k.site_domain AND n.account_id=k.account_id)`,
 			batch, p.date, p.start, p.end, p.account, batch)
 		if err != nil {
@@ -117,39 +116,86 @@ func (a *app) rollRevenue(ctx context.Context, account map[string]any, now time.
 		return err
 	}
 	id := intMap(account, "id")
-	rows, err := a.db.QueryContext(ctx, "SELECT stat_date FROM revenue_roll_days WHERE account_id=? AND pull_date=?", id, today)
-	if err != nil {
+	date, err := a.nextRevenueRoll(ctx, id, today)
+	if err != nil || date == "" {
 		return err
+	}
+	_, err = a.scheduledGamPull(ctx, account, date)
+	return err
+}
+
+// Pick the least recently attempted outstanding date. A repeatedly failing
+// report must not starve the later checkpoints. One request per tick per account.
+func (a *app) nextRevenueRoll(ctx context.Context, id int64, today string) (string, error) {
+	day, err := time.Parse(time.DateOnly, today)
+	if err != nil {
+		return "", err
+	}
+	dates := make([]string, 0, 4)
+	for _, offset := range revenueOffsets {
+		dates = append(dates, day.AddDate(0, 0, -offset).Format(time.DateOnly))
+	}
+	rows, err := a.db.QueryContext(ctx, "SELECT stat_date FROM revenue_roll_days WHERE account_id=? AND pull_date=? AND stat_date IN (?,?,?,?)", id, today, dates[0], dates[1], dates[2], dates[3])
+	if err != nil {
+		return "", err
 	}
 	done := map[string]bool{}
 	for rows.Next() {
-		var d string
-		if err = rows.Scan(&d); err != nil {
+		var date string
+		if err := rows.Scan(&date); err != nil {
 			rows.Close()
-			return err
+			return "", err
 		}
-		done[d] = true
+		done[date] = true
 	}
 	rows.Close()
-	if err = rows.Err(); err != nil {
+	if err = rows.Err(); err != nil || len(done) == len(dates) {
+		return "", err
+	}
+	// Once all four dates are complete, no run history needs to be scanned.
+	failed, err := a.db.QueryContext(ctx, `SELECT window_start, MAX(id) FROM soap_sync_runs WHERE soap_account_id=? AND window_start=window_end
+	 AND window_start IN (?,?,?,?) AND status='failed' GROUP BY window_start`, id, dates[0], dates[1], dates[2], dates[3])
+	if err != nil {
+		return "", err
+	}
+	defer failed.Close()
+	attempts := map[string]int64{}
+	for failed.Next() {
+		var date string
+		var attempt int64
+		if err := failed.Scan(&date, &attempt); err != nil {
+			return "", err
+		}
+		attempts[date] = attempt
+	}
+	if err := failed.Err(); err != nil {
+		return "", err
+	}
+	next := ""
+	for _, date := range dates {
+		if !done[date] && (next == "" || attempts[date] < attempts[next]) {
+			next = date
+		}
+	}
+	return next, nil
+}
+
+var revenueOffsets = [...]int{1, 3, 7, 15}
+
+func markRevenueRoll(ctx context.Context, tx *sql.Tx, id int64, today string, days map[string]bool) error {
+	day, err := time.Parse(time.DateOnly, today)
+	if err != nil {
 		return err
 	}
-	// Recheck fixed revision checkpoints in the publisher's calendar.
-	// A failed checkpoint remains due and is retried on the next cycle.
-	for _, offset := range []int{1, 3, 7, 15} {
-		date, dateErr := localGamDateAt(zone, now, -offset)
-		if dateErr != nil {
-			return dateErr
-		}
-		if done[date] {
+	for _, offset := range revenueOffsets {
+		date := day.AddDate(0, 0, -offset).Format(time.DateOnly)
+		if !days[date] {
 			continue
 		}
-		_, err = a.executeGam(ctx, account, date, date, true)
+		_, err = tx.ExecContext(ctx, "INSERT INTO revenue_roll_days(account_id,stat_date,pull_date) VALUES(?,?,?)"+onConflictUpdate("account_id,stat_date", "pull_date=excluded.pull_date"), id, date, today)
 		if err != nil {
 			return err
 		}
-		_, err = a.db.ExecContext(ctx, "INSERT INTO revenue_roll_days(account_id,stat_date,pull_date) VALUES(?,?,?)"+onConflictUpdate("account_id,stat_date", "pull_date=excluded.pull_date"), id, date, today)
-		return err
 	}
 	return nil
 }

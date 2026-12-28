@@ -140,7 +140,13 @@ export function createGamSync({ db, transaction, tokenFor, normalizedDomain, aud
           transaction(() => {
             // A completed REST run replaces that account's previous rows for
             // the same dates, including legacy five-dimensional rows.
-            for (const row of db.prepare('SELECT DISTINCT channel_id channelId FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?').all(accountKey, from, through, 'gam-rest:' + account.network_code + ':%')) affected.add(row.channelId);
+            const days = new Set(facts.map(fact => fact.reportDate));
+            const previous = db.prepare('SELECT DISTINCT channel_id channelId, report_date FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?')
+              .all(accountKey, from, through, 'gam-rest:' + account.network_code + ':%');
+            for (const row of previous) {
+              if (!days.has(row.report_date)) throw new Error('incomplete_report_would_remove_day');
+              affected.add(row.channelId);
+            }
             db.prepare('DELETE FROM revenue_facts WHERE account=? AND report_date BETWEEN ? AND ? AND source_file LIKE ?')
               .run(accountKey, from, through, 'gam-rest:' + account.network_code + ':%');
             for (const fact of facts) upsert.run(

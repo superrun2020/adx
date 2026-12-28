@@ -25,11 +25,11 @@ export const enterpriseTheme = {
     Layout: { headerBg:'#ffffff', siderBg:'#142237', triggerBg:'#101c2e', headerHeight:64 },
     Menu: {
       darkItemBg:'transparent', darkSubMenuItemBg:'transparent',
-      darkItemColor:'#a5b3c7', darkItemHoverBg:'#1d304d', darkItemHoverColor:'#ffffff',
+      darkItemColor:'#c2cee0', darkItemHoverBg:'#1d304d', darkItemHoverColor:'#ffffff',
       darkItemSelectedBg:'#263f66', darkItemSelectedColor:'#ffffff',
-      darkGroupTitleColor:'#657c99', itemHeight:42, itemBorderRadius:7, iconSize:16
+      darkGroupTitleColor:'#8ea4c0', itemHeight:40, itemBorderRadius:8, iconSize:16
     },
-    Card: { headerFontSize:14, headerHeight:54, bodyPadding:22 },
+    Card: { headerFontSize:14, headerHeight:50, bodyPadding:18 },
     Table: {
       headerBg:'#f7f9fc', headerColor:'#66748a', headerSplitColor:'transparent',
       borderColor:'#edf0f5', rowHoverBg:'#f5f8fe',
@@ -41,6 +41,15 @@ export const enterpriseTheme = {
     Statistic: { contentFontSize:30, titleFontSize:12 },
     Modal: { titleFontSize:17 },
     Input: { activeShadow:'0 0 0 3px rgba(49,89,184,.08)' },
-    Select: { optionSelectedBg:'#eef3fe' }
+    Select: {
+      optionHeight:36, optionPadding:'7px 12px', optionActiveBg:'#f4f7fc',
+      optionSelectedColor:'#244a9e', optionSelectedBg:'#eaf1ff', optionSelectedFontWeight:600
+    },
+    Dropdown: { controlItemBgHover:'#f1f5fc', borderRadiusLG:10 },
+    DatePicker: { activeShadow:'0 0 0 3px rgba(49,89,184,.08)', cellHeight:28 },
+    InputNumber: { activeShadow:'0 0 0 3px rgba(49,89,184,.08)' },
+    Tooltip: { colorBgSpotlight:'#20334f', borderRadius:7, fontSize:12 },
+    Pagination: { itemActiveBg:'#eef3fe', itemSize:32 },
+    Tabs: { horizontalItemGutter:24, titleFontSize:14 }
   }
 };

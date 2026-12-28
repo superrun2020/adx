@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Checkbox, Col, Collapse, DatePicker, Descriptions, Drawer, Dropdown, Empty, Form,
   Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Spin, Statistic, Switch,
-  Tabs, Tag, Typography, message
+  Tabs, Tag, Tooltip, Typography, message
 } from 'antd';
 import {
   ApiOutlined, BarChartOutlined, CopyOutlined, DashboardOutlined, DollarOutlined, EllipsisOutlined, FileProtectOutlined, KeyOutlined,
@@ -556,7 +556,7 @@ function Channels({ user }) {
     <Button size="small" icon={<EllipsisOutlined/>} title="更多操作" aria-label="更多操作"/>
   </Dropdown>;
   const channelIdentity = row => <div className="table-identity"><strong>{row.name||row.companyName}</strong>
-    <span className="table-contact" title={row.email}>{row.email||'仅内部管理'}</span></div>;
+    <Tooltip title={row.email}><span className="table-contact">{row.email||'仅内部管理'}</span></Tooltip></div>;
   const columns=[
     {title:'渠道 / 联系方式',key:'identity',width:250,className:'inventory-identity-cell',render:(_,row)=>channelIdentity(row)},
     accountColumn,
@@ -624,7 +624,7 @@ function Channels({ user }) {
         loading={registrationLoading} pagination={{pageSize:8,showSizeChanger:false,hideOnSinglePage:true}} columns={[
         {title:'渠道主体 / 联系方式',key:'identity',width:280,className:'inventory-identity-cell',render:(_,row)=><div className="table-identity">
           <strong>{row.companyName}</strong>{row.contactName && row.contactName !== row.companyName && <span>{row.contactName}</span>}
-          <span className="table-contact" title={row.email}>{row.email}</span>
+          <Tooltip title={row.email}><span className="table-contact">{row.email}</span></Tooltip>
           {row.channelName && row.channelName !== row.companyName && <span>{row.channelName}</span>}
         </div>},
         {title:'已分配网站',key:'sites',width:300,render:(_,row)=>{
