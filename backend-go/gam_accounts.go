@@ -31,7 +31,7 @@ func parseGamMetadata(input map[string]any) (gamMetadata, error) {
 			return meta, errors.New("invalid_gam_account_email")
 		}
 	}
-	if len(meta.advertiser) > 200 || len(meta.bd) > 200 || len(meta.notes) > 2000 || (meta.operation != "normal" && meta.operation != "limited" && meta.operation != "unknown") {
+	if len(meta.advertiser) > 200 || len(meta.bd) > 200 || len(meta.notes) > 2000 || !slices.Contains([]string{"normal", "limited", "unavailable", "unknown"}, meta.operation) {
 		return meta, errors.New("invalid_gam_account_metadata")
 	}
 	if value, exists := input["advertiserSharePercent"]; exists && value != nil {
@@ -70,7 +70,7 @@ func (a *app) publicGamAccount(id int64) map[string]any {
 func (a *app) gamAccounts(w http.ResponseWriter, r *http.Request) {
 	columns := gamAccountColumns
 	if !currentUser(r).canView("gam") {
-		columns = "id,name,network_code networkCode,status,enabled,CASE WHEN rest_channel_id IN (SELECT id FROM channels WHERE status='sync_only') THEN NULL ELSE rest_channel_id END channelId,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured"
+		columns = "id,name,network_code networkCode,status,operation_status operationStatus,enabled,CASE WHEN rest_channel_id IN (SELECT id FROM channels WHERE status='sync_only') THEN NULL ELSE rest_channel_id END channelId,rest_network_timezone timeZone,channel_locked_to_account channelLocked,CASE WHEN rest_report_name<>'' AND rest_upstream_account_id IS NOT NULL THEN 1 ELSE 0 END reportConfigured"
 	}
 	a.sendItems(w, "SELECT "+columns+" FROM soap_accounts ORDER BY id DESC")
 }

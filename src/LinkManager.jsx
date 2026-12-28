@@ -161,6 +161,12 @@ export default function LinkManager({ user }) {
       const worker = async () => {
         while (next < allAccounts.length && !current.signal.aborted) {
           const account = allAccounts[next++];
+          if (account.operationStatus === 'unavailable') {
+            // Keep locally assigned and cached sites without requesting a restricted inventory.
+            done += 1;
+            schedule();
+            continue;
+          }
           if (account.status !== 'active') {
             failures.push(account.name + '：账号未连接，无法读取 GAM Sites');
             setIssues([...failures]);

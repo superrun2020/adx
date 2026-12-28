@@ -442,6 +442,14 @@ test('Ad Manager account edit preserves credentials and pauses disabled sync', a
   const db = new DatabaseSync(path.join(dir, 'test.sqlite'));
   const original = db.prepare('SELECT credential_ciphertext FROM soap_accounts WHERE id=?').get(id).credential_ciphertext;
   db.prepare("UPDATE soap_accounts SET status='active',rest_sync_enabled=1,rest_report_name='networks/2331234567/reports/1' WHERE id=?").run(id);
+  const unavailable = await request('/api/admin/gam-accounts/' + id, { method: 'PUT', body: JSON.stringify({
+    name: 'Network A', networkCode: '2331234567', accountEmail: 'owner@example.com',
+    operationStatus: 'unavailable', enabled: true
+  }) });
+  assert.equal(unavailable.response.status, 200);
+  assert.equal(unavailable.body.item.operationStatus, 'unavailable');
+  assert.equal(unavailable.body.item.enabled, 1);
+  assert.equal(db.prepare('SELECT rest_sync_enabled FROM soap_accounts WHERE id=?').get(id).rest_sync_enabled, 1);
   const updated = await request('/api/admin/gam-accounts/' + id, { method: 'PUT', body: JSON.stringify({
     name: 'Network A edited', networkCode: '2331234567', accountEmail: 'owner@example.com',
     advertiser: 'Advertiser B', bd: 'BD B', advertiserSharePercent: 15,

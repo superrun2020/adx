@@ -53,7 +53,7 @@ export function registerGamRoutes(app, { db, requireAuth, requireAdmin, encryptC
     const notes = String(body?.notes || '').trim();
     if ((email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || advertiser.length > 200 || bd.length > 200 ||
         notes.length > 2000 || !Number.isFinite(share) || share < 0 || share > 100 ||
-        !['normal', 'limited', 'unknown'].includes(operation) || enabled === null) throw new Error('invalid_gam_account_metadata');
+        !['normal', 'limited', 'unavailable', 'unknown'].includes(operation) || enabled === null) throw new Error('invalid_gam_account_metadata');
     return { email, advertiser, bd, share, operation, enabled, notes };
   };
   const route = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {

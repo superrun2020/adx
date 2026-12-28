@@ -708,6 +708,8 @@ export default {
   "运营状态": "Operation status",
   "正常": "normal",
   "限流": "Current limiting",
+  "不可用（含封禁）": "Unavailable (including banned accounts)",
+  "不可用": "Unavailable",
   "未设置": "not set",
   "启用状态": "Enabled status",
   "已启用": "Enabled",

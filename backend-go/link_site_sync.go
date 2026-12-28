@@ -237,7 +237,7 @@ func (a *app) retryLinkSiteSync(w http.ResponseWriter, r *http.Request) error {
 // created in any active, enabled GAM account. It deliberately does not assign
 // a channel, so new sites remain available for manual allocation.
 func (a *app) runScheduledGamSiteSync() {
-	accounts, err := queryMaps(a.db, "SELECT * FROM soap_accounts WHERE status='active' AND enabled=1")
+	accounts, err := queryMaps(a.db, "SELECT * FROM soap_accounts WHERE status='active' AND enabled=1 AND operation_status<>'unavailable'")
 	if err != nil {
 		log.Printf("gam_site_sync_accounts_failed: %v", err)
 		return

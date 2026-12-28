@@ -376,7 +376,7 @@ function Channels({ user }) {
         if (frame || controller.signal.aborted) return;
         frame=requestAnimationFrame(()=>{frame=null;publish();});
       };
-      const activeAccounts=accounts.filter(account=>account.status==='active');
+      const activeAccounts=accounts.filter(account=>account.status==='active' && account.operationStatus!=='unavailable');
       const worker=async()=>{
         while(next<activeAccounts.length && !controller.signal.aborted){
           const account=activeAccounts[next++];
@@ -729,6 +729,20 @@ function DataImport() {
   return <Space direction="vertical" size={16} className="page-stack"><div className="page-heading"><div><Title level={2}>JSON 数据导入</Title><Text type="secondary">按 Google Ad Manager API 字段口径预检，重复数据按维度键更新</Text></div></div><Alert type="info" showIcon message="Google Ad Manager 字段说明" description={<span>API 专用维度与指标需要在互动式报告中开启“访问 API 字段”后才能显示；部分维度与指标不可组合。系统会标准化核心字段，并完整保留其他原始字段。</span>}/><Card title="上传数据"><Space wrap><Select placeholder="选择所属渠道" value={channelId} onChange={setChannelId} style={{width:260}} options={channels.map(c=>({value:c.id,label:c.name}))}/><label className="file-button"><UploadOutlined/> {file?.name||'选择 JSON 文件'}<input type="file" accept="application/json,.json" onChange={choose}/></label><Button type="primary" loading={busy} disabled={!payload||!channelId} onClick={preflight}>预检字段</Button></Space>{preview&&<div className="import-preview"><Alert type={preview.rejected?'warning':'success'} showIcon message={`共 ${preview.totalRows} 条；通过 ${preview.accepted} 条，拒绝 ${preview.rejected} 条`} description={<Space direction="vertical" size={4}><span>字段映射：{preview.fieldMappings.map(v=>`${v.source} → ${v.field}`).join('、')||'未识别'}</span>{preview.missingRequiredFields.length>0&&<Text type="danger">缺少核心字段：{preview.missingRequiredFields.join('、')}</Text>}{preview.preservedFields.length>0&&<span>仅保留原值：{preview.preservedFields.join('、')}</span>}</Space>}/><Button type="primary" danger={preview.rejected>0} disabled={!preview.accepted} loading={busy} onClick={commit}>确认导入</Button></div>}</Card><Card title="导入记录"><Table rowKey="id" dataSource={runs} numericKeys={['totalRows','acceptedRows','rejectedRows']} columns={[{title:'时间',dataIndex:'createdAt'},{title:'渠道',dataIndex:'channelName'},{title:'文件',dataIndex:'sourceFile',ellipsis:true},{title:'总数',dataIndex:'totalRows'},{title:'成功',dataIndex:'acceptedRows'},{title:'拒绝',dataIndex:'rejectedRows'},{title:'状态',dataIndex:'status'}]}/></Card></Space>;
 }
 
+const operationStatuses = [
+  { value:'normal', label:'正常', color:'green' },
+  { value:'limited', label:'限流', color:'gold' },
+  { value:'unavailable', label:'不可用（含封禁）', shortLabel:'不可用', color:'red' },
+  { value:'unknown', label:'未设置', color:'default' }
+];
+const operationOptions = operationStatuses.map(({value,label}) => ({value,label}));
+
+function operationTag(value) {
+  const status = operationStatuses.find(item => item.value === value) ?? operationStatuses.find(item => item.value === 'unknown');
+  const tag = <Tag className="state-tag" color={status.color}>{status.shortLabel || status.label}</Tag>;
+  return status.shortLabel ? <Tooltip title={status.label}>{tag}</Tooltip> : tag;
+}
+
 function GamAccounts() {
   const [items,setItems] = useState([]), [channels,setChannels] = useState([]), [upstream,setUpstream] = useState([]), [runs,setRuns] = useState([]);
   const [loadError,setLoadError] = useState('');
@@ -844,7 +858,7 @@ function GamAccounts() {
       <Form.Item name="search"><Input allowClear placeholder="账号名称 / 邮箱"/></Form.Item>
       <Form.Item name="advertiser"><Select allowClear placeholder="广告主" options={advertiserOptions}/></Form.Item>
       <Form.Item name="bd"><Select allowClear placeholder="BD" options={bdOptions}/></Form.Item>
-      <Form.Item name="operationStatus"><Select allowClear placeholder="运营状态" options={[{value:'normal',label:'正常'},{value:'limited',label:'限流'},{value:'unknown',label:'未设置'}]}/></Form.Item>
+      <Form.Item name="operationStatus"><Select allowClear placeholder="运营状态" options={operationOptions}/></Form.Item>
       <Form.Item name="enabled"><Select allowClear placeholder="启用状态" options={[{value:true,label:'已启用'},{value:false,label:'已停用'}]}/></Form.Item>
       <Form.Item><Space><Button type="primary" htmlType="submit">搜索</Button><Button onClick={()=>{filterForm.resetFields();setFilters({});}}>重置</Button></Space></Form.Item>
     </Form></Card>
@@ -853,7 +867,7 @@ function GamAccounts() {
       {title:'Network Code',width:145,render:(_,item)=><div className="account-identity">{item.networkCode}<small>{item.timeZone||'时区待测试'}</small></div>},
       {title:'广告主',width:125,ellipsis:true,render:(_,item)=>item.advertiser || upstreamField(item,'advertiser')},
       {title:'BD',width:95,ellipsis:true,render:(_,item)=>item.bd || upstreamField(item,'bd')},
-      {title:'运营状态',dataIndex:'operationStatus',width:95,render:value=><Tag className="state-tag" color={value==='limited'?'gold':value==='normal'?'green':'default'}>{value==='limited'?'限流':value==='normal'?'正常':'未设置'}</Tag>},
+      {title:'运营状态',dataIndex:'operationStatus',width:95,render:operationTag},
       {title:'启用',dataIndex:'enabled',width:85,render:value=><Tag className="state-tag" color={value?'green':'default'}>{value?'已启用':'已停用'}</Tag>},
       {title:'配置',width:230,render:(_,item)=><Space size={[4,4]} wrap><Tag className="account-status-tag" icon={<KeyOutlined/>} color={item.credentialConfigured?'blue':'red'}>{item.credentialConfigured?'密钥已配':'缺少密钥'}</Tag><Tag className="account-status-tag" icon={<LinkOutlined/>} color={item.status==='active'?'green':item.status==='error'?'red':'orange'}>{item.status==='active'?'连接可用':item.status==='error'?'连接失败':'待测试'}</Tag><Tag className="account-status-tag" icon={<SyncOutlined/>} color={item.syncEnabled?'green':'default'}>{item.syncEnabled?'同步启用':'同步暂停'}</Tag></Space>},
       {title:'操作',width:150,render:(_,item)=><Space size={4}><Button type="link" onClick={()=>openEdit(item)}>编辑</Button><Dropdown menu={{items:accountActions(item),onClick:({key})=>accountAction(item,key)}} trigger={['click']}><Button size="small">更多</Button></Dropdown></Space>}
@@ -886,7 +900,7 @@ function GamAccounts() {
           <Text type="secondary">密钥仅在服务器加密保存，页面不会回显明文。替换密钥或 Network Code 后，需重新测试和启用同步。</Text>
         </Form.Item>
         <Row gutter={16}>
-          <Col xs={24} md={12}><Form.Item name="operationStatus" label="运营状态"><Select options={[{value:'normal',label:'正常'},{value:'limited',label:'限流'},{value:'unknown',label:'未设置'}]}/></Form.Item></Col>
+          <Col xs={24} md={12}><Form.Item name="operationStatus" label="运营状态"><Select options={operationOptions}/></Form.Item></Col>
           <Col xs={24} md={12}><Form.Item name="enabled" label="启用状态" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item></Col>
         </Row>
         <Form.Item name="notes" label="备注"><Input.TextArea rows={2} maxLength={2000} showCount/></Form.Item>

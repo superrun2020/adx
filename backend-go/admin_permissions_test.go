@@ -29,7 +29,7 @@ func TestLinksOnlyAdminReceivesRestrictedGamAccountFields(t *testing.T) {
 		t.Fatalf("payload=%s", response.Body.String())
 	}
 	account := items[0].(map[string]any)
-	if account["name"] != "GAM" || account["networkCode"] != "123456" || account["accountEmail"] != nil || account["advertiserSharePercent"] != nil || account["notes"] != nil {
+	if account["name"] != "GAM" || account["networkCode"] != "123456" || account["operationStatus"] != "unknown" || account["accountEmail"] != nil || account["advertiserSharePercent"] != nil || account["notes"] != nil {
 		t.Fatalf("restricted account fields=%v", account)
 	}
 }
