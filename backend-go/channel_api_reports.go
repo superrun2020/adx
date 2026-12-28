@@ -33,7 +33,7 @@ func (a *app) channelAPIIdentity(w http.ResponseWriter, r *http.Request) (map[st
 		channelAPIError(w, 401, "invalid_api_key")
 		return nil, false
 	}
-	channel, err := firstMap(a.db, "SELECT id,name,email,status FROM channels WHERE api_secret_hash=?", sha256Hex(auth[1]))
+	channel, err := firstMap(a.db, "SELECT id,name,status FROM channels WHERE api_secret_hash=? AND internal_only=0", sha256Hex(auth[1]))
 	if err == sql.ErrNoRows {
 		channelAPIError(w, 401, "invalid_api_key")
 		return nil, false
@@ -149,15 +149,15 @@ func parseChannelAPI(q url.Values, channelID int64, legacy bool) (channelAPIPara
 		return p, fmt.Errorf("invalid_sort_order")
 	}
 	for _, key := range []string{"channel_id", "channelId"} {
-		if q.Has(key) && q.Get(key) != strconv.FormatInt(channelID, 10) {
+		if q.Has(key) && (len(q[key]) != 1 || q.Get(key) != strconv.FormatInt(channelID, 10)) {
 			return p, fmt.Errorf("channel_scope_forbidden")
 		}
 	}
-	where := []string{"rf.report_date BETWEEN ? AND ?", channelDomainScopeSQL("rf", channelID)}
+	where := []string{"rf.report_date BETWEEN ? AND ?", channelAPIFactScope()}
 	if legacy || slices.Contains(p.dimensions, "ad_unit") || slices.Contains(p.dimensions, "ad_unit_id") || q.Get("ad_unit") != "" || q.Get("ad_unit_id") != "" {
 		where = append(where, namedReportUnit)
 	}
-	p.args = []any{p.start, p.end}
+	p.args = []any{p.start, p.end, channelID}
 	for _, key := range []string{"account", "country", "ad_unit", "ad_unit_id", "raw_url", "advertiser", "bd", "network_code", "data_source", "hour"} {
 		if raw := q.Get(key); raw != "" {
 			values := strings.Split(raw, ",")
@@ -299,7 +299,7 @@ func (a *app) publicChannelDomains(w http.ResponseWriter, r *http.Request) {
 	a.serveChannelAPI(w, r, "domains")
 }
 
-func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string, channel map[string]any) {
+func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string, channel map[string]any, scope channelAPIScope) {
 	channelID := intMap(channel, "id")
 	p, err := parseChannelAPI(r.URL.Query(), channelID, kind == "revenue" && r.URL.Query().Get("dimensions") == "")
 	if err != nil {
@@ -317,8 +317,22 @@ func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		channelAPIError(w, 503, "report_unavailable")
+		return
+	}
+	defer tx.Rollback()
+	current, err := loadChannelAPIScope(ctx, tx, channelID)
+	if err != nil || !slices.Equal(current.sites, scope.sites) {
+		w.Header().Set("Retry-After", "1")
+		channelAPIError(w, 503, "channel_scope_changed_retry")
+		return
+	}
+	inventory, sites := scope.inventorySQL()
+	p.args = append([]any{sites}, p.args...)
 	query := func(sql string, args ...any) ([]map[string]any, error) {
-		rows, err := a.db.QueryContext(ctx, sql, args...)
+		rows, err := tx.QueryContext(ctx, sql, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -354,8 +368,8 @@ func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string,
 	if kind == "domains" {
 		// Include explicitly assigned sites even when the requested interval has no traffic.
 		assignedFilter, assignedArgs := channelAssignedDomainFilter(r.URL.Query())
-		cte := "WITH sites AS (SELECT " + mappedDomainSQL("rf") + " domain" + from + " UNION SELECT domain FROM (" + assignedSitesSQL() + ") owned WHERE channelId=?" + assignedFilter + ") "
-		args := append(append(append([]any{}, p.args...), channelID), assignedArgs...)
+		cte := inventory + ", sites AS (SELECT " + mappedDomainSQL("rf") + " domain" + from + " UNION SELECT domain FROM owned WHERE 1=1" + assignedFilter + ") "
+		args := append(append([]any{}, p.args...), assignedArgs...)
 		counts, e := query(cte+"SELECT COUNT(*) total FROM sites", args...)
 		if e != nil {
 			failure(e)
@@ -381,7 +395,7 @@ func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string,
 		if p.legacy {
 			rowID = ",rf.id row_id"
 		}
-		cte := "WITH filtered AS (SELECT " + strings.Join(selectDimensions, ",") + rowID + ",rf.requests,rf.matched_requests,rf.impressions,rf.clicks," + settledRevenueForChannelSQL("rf", channelID) + " revenue" + from + ")"
+		cte := inventory + ", filtered AS (SELECT " + strings.Join(selectDimensions, ",") + rowID + ",rf.requests,rf.matched_requests,rf.impressions,rf.clicks," + settledRevenueForChannelSQL("rf", channelID) + " revenue" + from + ")"
 		if p.legacy {
 			cte += ",grouped AS(SELECT *," + strings.Replace(channelMetricSQL, "requests,matched_requests,impressions,clicks,ROUND(revenue,6) revenue,", "", 1) + " FROM filtered) "
 		} else {
@@ -440,8 +454,12 @@ func (a *app) runChannelAPI(w http.ResponseWriter, r *http.Request, kind string,
 	meta["has_more"] = int64(p.page)*int64(p.size) < total
 	meta["generated_at"] = time.Now().UTC().Format(time.RFC3339)
 	var latestSync sql.NullString
-	if err := a.db.QueryRowContext(ctx, "SELECT MAX(finished_at) FROM soap_sync_runs WHERE status='success'").Scan(&latestSync); err == nil && latestSync.Valid {
+	if err := tx.QueryRowContext(ctx, inventory+" SELECT MAX(finished_at) FROM soap_sync_runs WHERE status='success' AND soap_account_id IN (SELECT account_id FROM owned)", sites).Scan(&latestSync); err == nil && latestSync.Valid {
 		meta["last_successful_sync_at"] = latestSync.String
+	}
+	if err := tx.Commit(); err != nil {
+		failure(err)
+		return
 	}
 	if p.legacy {
 		for _, row := range rows {

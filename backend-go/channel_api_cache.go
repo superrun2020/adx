@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,15 +14,25 @@ import (
 // Identical public queries share one execution. The authenticated channel is
 // part of the key and the database version invalidates reassigned sites.
 func (a *app) serveChannelAPI(w http.ResponseWriter, r *http.Request, kind string) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	channel, ok := a.channelAPIIdentity(w, r)
 	if !ok {
 		return
 	}
-	if a.reportCache == nil {
-		a.runChannelAPI(w, r, kind, channel)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	scope, err := loadChannelAPIScope(ctx, a.db, intMap(channel, "id"))
+	if err != nil {
+		channelAPIError(w, 503, "channel_scope_unavailable")
 		return
 	}
-	key := "channel-api:" + strconv.FormatInt(intMap(channel, "id"), 10) + ":" + kind + ":" + r.URL.Query().Encode()
+	if a.reportCache == nil {
+		a.runChannelAPI(w, r, kind, channel, scope)
+		return
+	}
+	scopeHash := sha256.Sum256([]byte(marshalText(scope.sites)))
+	key := "channel-api:" + strconv.FormatInt(intMap(channel, "id"), 10) + ":" + kind + ":" + time.Now().UTC().Format(time.DateOnly) + ":" + hex.EncodeToString(scopeHash[:]) + ":" + r.URL.Query().Encode()
 	serveHit := func() (string, bool) {
 		hit, version := a.reportCache.lookup(r.Context(), key)
 		if hit == nil {
@@ -37,8 +49,24 @@ func (a *app) serveChannelAPI(w http.ResponseWriter, r *http.Request, kind strin
 	}
 	digest := sha256.Sum256([]byte(key))
 	lock := &a.apiQueryLocks[int(digest[0])%len(a.apiQueryLocks)]
-	lock.Lock()
+	waited := false
+	for !lock.TryLock() {
+		waited = true
+		if sleepContext(ctx, 25*time.Millisecond) != nil {
+			channelAPIError(w, 504, "query_timeout_reduce_date_range")
+			return
+		}
+	}
 	defer lock.Unlock()
+	// A waiter must not reuse the old inventory after a reassignment.
+	if waited {
+		current, err := loadChannelAPIScope(ctx, a.db, intMap(channel, "id"))
+		if err != nil || sha256.Sum256([]byte(marshalText(current.sites))) != scopeHash {
+			w.Header().Set("Retry-After", "1")
+			channelAPIError(w, 503, "channel_scope_changed_retry")
+			return
+		}
+	}
 	version, hit := serveHit()
 	if hit {
 		return
@@ -54,7 +82,7 @@ func (a *app) serveChannelAPI(w http.ResponseWriter, r *http.Request, kind strin
 		return
 	}
 	recorder := httptest.NewRecorder()
-	a.runChannelAPI(recorder, r, kind, channel)
+	a.runChannelAPI(recorder, r, kind, channel, scope)
 	result := recorder.Result()
 	defer result.Body.Close()
 	body := recorder.Body.Bytes()

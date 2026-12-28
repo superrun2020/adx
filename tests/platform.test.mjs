@@ -53,6 +53,8 @@ test('admin creates channel, previews/imports JSON, and channel API receives set
   const secret = await request(`/api/admin/channels/${channelId}/api-secret`, { method: 'POST' });
   const publicResult = await fetch(`http://127.0.0.1:${port}/api/public/channel/revenue?start_date=2026-10-08&end_date=2026-10-08`, { headers: { Authorization: `Bearer ${secret.body.secret}` } }).then(r => r.json());
   assert.equal(publicResult.data[0].revenue, 15);
+  const otherChannel = await fetch(`http://127.0.0.1:${port}/api/public/channel/revenue?channel_id=99999`, { headers: { Authorization: `Bearer ${secret.body.secret}` } });
+  assert.equal(otherChannel.status, 403);
   assert.equal(publicResult.meta.total, 1);
 });
 

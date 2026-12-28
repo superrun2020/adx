@@ -1155,16 +1155,52 @@ function apiRateLimited(req, channelId) {
   if (recent.length >= 60) return true;
   recent.push(now); apiAttempts.set(key, recent); return false;
 }
+// Legacy SQLite endpoint. Keep the same assignment boundary as the Go API.
+// Older catalogs predate start dates and account-specific registration rows.
+const hasLinkStart = db.prepare("SELECT 1 FROM pragma_table_info('link_metadata') WHERE name='channel_start_date'").get();
+const hasDomainAccount = db.prepare("SELECT 1 FROM pragma_table_info('channel_domains') WHERE name='gam_account_id'").get();
+const legacyChannelFacts = `WITH scoped AS (
+  SELECT f.id, f.report_date, f.domain, f.ad_unit, f.country, f.account, f.requests,
+    f.matched_requests, f.impressions, f.clicks, f.revenue, ? AS channel_id
+  FROM revenue_facts f
+  WHERE f.report_date BETWEEN ? AND ? AND LOWER(TRIM(f.ad_unit)) <> 'default'
+    AND ((f.source_file NOT LIKE 'gam-rest:%' AND f.channel_id=?)
+     OR (f.source_file LIKE 'gam-rest:%' AND f.domain LIKE '%.%.%' AND f.domain=${mappedDomainSql('f')}
+       AND EXISTS (SELECT 1 FROM upstream_accounts u JOIN soap_accounts s ON s.id=u.soap_account_id
+         LEFT JOIN link_metadata m ON m.network_code=s.network_code AND m.domain=f.domain
+         WHERE u.account_key=f.account AND f.source_file LIKE 'gam-rest:'||s.network_code||':%'
+           AND ((m.channel_id=? AND m.notes NOT LIKE '__ADX_LINK_DELETED__%'
+             ${hasLinkStart ? "AND (m.channel_start_date IS NULL OR m.channel_start_date<=f.report_date)" : ""})
+             ${hasDomainAccount ? "OR (m.domain IS NULL AND EXISTS (SELECT 1 FROM channel_domains d WHERE d.domain=f.domain AND d.gam_account_id=s.id AND d.channel_id=?))" : ""})
+       )))
+)`;
 app.get('/api/public/channel/revenue', (req,res)=>{
-  const secret=String(req.headers.authorization||'').replace(/^Bearer\s+/i,''); if(!secret)return res.status(401).json({code:401,msg:'渠道密钥无效'});
-  const channel=db.prepare("SELECT * FROM channels WHERE api_secret_hash=?").get(sha256(secret)); if(!channel)return res.status(401).json({code:401,msg:'渠道密钥无效'}); if(channel.status!=='active')return res.status(403).json({code:403,msg:'渠道已被禁用'});
+  res.set('Cache-Control','private, no-store');
+  const secret = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
+  const channel = secret && db.prepare('SELECT id,email,status FROM channels WHERE api_secret_hash=? AND internal_only=0').get(sha256(secret));
+  if (!channel) return res.status(401).json({code:401,msg:'渠道密钥无效'});
+  if (channel.status!=='active') return res.status(403).json({code:403,msg:'渠道已被禁用'});
   if (apiRateLimited(req, channel.id)) return res.status(429).json({ code: 429, msg: '请求过于频繁' });
-  const start=validDate(req.query.start_date)?req.query.start_date:new Date(Date.now()-2*86400000).toISOString().slice(0,10), end=validDate(req.query.end_date)?req.query.end_date:new Date().toISOString().slice(0,10); const page=Math.max(1,Number(req.query.page||1)),pageSize=Math.min(5000,Math.max(1,Number(req.query.page_size||500))); if(Date.parse(end)-Date.parse(start)>90*86400000)return res.status(400).json({code:400,msg:'日期跨度不能超过90天'});
-  const detailWhere="channel_id=? AND report_date BETWEEN ? AND ? AND LOWER(TRIM(ad_unit)) <> 'default'";
-  const total=db.prepare('SELECT COUNT(*) n FROM revenue_facts WHERE '+detailWhere).get(channel.id,start,end).n;
-  const shareSql = effectiveShareSql('revenue_facts');
-  const rows=db.prepare(`SELECT report_date date,${mappedDomainSql('revenue_facts')} url,ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(${settledRevenueSql('revenue_facts')},6) revenue,CASE WHEN impressions>0 THEN ROUND(${settledRevenueSql('revenue_facts')}*1000.0/impressions,6) ELSE 0 END ecpm FROM revenue_facts WHERE ${detailWhere} ORDER BY url,ad_unit LIMIT ? OFFSET ?`).all(channel.id,start,end,pageSize,(page-1)*pageSize);
-  audit(channel.email,'api.revenue','channel',channel.id,JSON.stringify({start,end,page,pageSize}),'api'); res.json({code:0,msg:'ok',data:rows,meta:{total,page,page_size:pageSize}});
+  for (const key of ['channel_id','channelId']) {
+    if (key in req.query && req.query[key]!==String(channel.id)) return res.status(403).json({code:403,msg:'channel_scope_forbidden'});
+  }
+  const start=req.query.start_date ?? new Date(Date.now()-2*86400000).toISOString().slice(0,10);
+  const end=req.query.end_date ?? new Date().toISOString().slice(0,10);
+  const page=Number(req.query.page ?? 1), pageSize=Number(req.query.page_size ?? 500);
+  if (!validDate(start) || !validDate(end) || start>end || Date.parse(end)-Date.parse(start)>90*86400000)
+    return res.status(400).json({code:400,msg:'invalid_date_range'});
+  if (!Number.isSafeInteger(page) || page<1 || page>1000000 || !Number.isSafeInteger(pageSize) || pageSize<1 || pageSize>5000)
+    return res.status(400).json({code:400,msg:'invalid_pagination'});
+  const args=[channel.id,start,end,channel.id,channel.id];
+  if (hasDomainAccount) args.push(channel.id);
+  const settled=settledRevenueSql('scoped');
+  const total=db.prepare(legacyChannelFacts+' SELECT COUNT(*) n FROM scoped').get(...args).n;
+  const rows=db.prepare(`${legacyChannelFacts} SELECT report_date date,${mappedDomainSql('scoped')} url,
+    ad_unit,country,account,requests,matched_requests,impressions,clicks,ROUND(${settled},6) revenue,
+    CASE WHEN impressions>0 THEN ROUND(${settled}*1000.0/impressions,6) ELSE 0 END ecpm
+    FROM scoped ORDER BY url,ad_unit,id LIMIT ? OFFSET ?`).all(...args,pageSize,(page-1)*pageSize);
+  audit(channel.email,'api.revenue','channel',channel.id,JSON.stringify({start,end,page,pageSize}),'api');
+  res.json({code:0,msg:'ok',data:rows,meta:{total,page,page_size:pageSize}});
 });
 
 app.get('/api/admin/audit', requireAuth, requireAdmin, (_req,res)=>res.json({ok:true,items:db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200').all()}));

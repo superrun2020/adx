@@ -99,7 +99,7 @@ export default function ChannelApiDocs() {
         <Button size="small" icon={<CopyOutlined/>} onClick={() => copy(baseUrl)}>{tr('复制地址', 'Copy URL')}</Button>
       </div>
       <p>{tr('请求地址由 Base URL 和接口路径组成。所有接口使用 GET，返回 JSON。', 'Append the endpoint path to the Base URL. All endpoints use GET and return JSON.')}</p>
-      <p>{tr('从「我的 API Key」复制密钥，在请求头里替换 YOUR_CHANNEL_API_KEY。密钥会自动限定渠道和域名范围。', 'Copy your key from My API Key and replace YOUR_CHANNEL_API_KEY in the request header. The key sets the channel and domain scope.')}</p>
+      <p>{tr('从「我的 API Key」复制密钥，在请求头里替换 YOUR_CHANNEL_API_KEY。GAM 报表仅返回当前分配给本渠道的账号与子域名组合，按分配生效日过滤。取消分配、删除或转出后，原渠道无法再查询该链接。手动导入的数据按导入时指定的渠道隔离，已下发账单保留原归属。', 'Replace YOUR_CHANNEL_API_KEY with your channel key. GAM reports cover only currently assigned network and subdomain pairs from the effective date. Removing or transferring a link ends access. Imports follow the specified channel and issued bills retain their original owner.')}</p>
       <p>{tr('复制下方任一 cURL 示例后，把示例日期和域名换成你要查的值。', 'Copy a cURL example below and replace the sample dates and domain with the values you want to query.')}</p>
       <pre className="api-docs-code">{authorization}</pre>
     </Card>

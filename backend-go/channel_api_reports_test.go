@@ -64,9 +64,11 @@ func TestUnifiedUpstreamSettlementPreservesEarlierRates(t *testing.T) {
 func TestChannelShareChangeAppliesFromEffectiveDay(t *testing.T) {
 	a := testApp(t)
 	for _, statement := range []string{
+		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by,status) VALUES(1,'GAM','123','test','test','active')",
 		"INSERT INTO channels(id,name,email,share_percent,api_secret_hash) VALUES(1,'One','one@test.invalid',80,'" + sha256Hex("share-test-key") + "')",
 		"INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(1,80,'1900-01-01','test')",
-		"INSERT INTO upstream_accounts(id,account_key,name,share_percent) VALUES(1,'acc','Account',85)",
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent,soap_account_id) VALUES(1,'acc','Account',85,1)",
+		"INSERT INTO link_metadata(network_code,domain,channel_id,updated_by) VALUES('123','one.example.test',1,'test'),('123','two.example.test',1,'test')",
 		"INSERT INTO channel_domain_share_rules(id,upstream_account_id,channel_id,domain,share_percent,effective_from,created_by) VALUES(1,1,1,'one.example.test',70,'2026-11-01','test')",
 	} {
 		if _, err := a.db.Exec(statement); err != nil {
@@ -124,9 +126,10 @@ func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 	for _, statement := range []string{
 		"INSERT INTO channels(id,name,email,share_percent,api_secret_hash) VALUES(1,'One','one@test.invalid',90,'" + sha256Hex("key-one") + "'),(2,'Two','two@test.invalid',90,'" + sha256Hex("key-two") + "')",
 		"INSERT INTO channel_share_versions(channel_id,share_percent,effective_from,created_by) VALUES(1,90,'1900-01-01','test'),(2,90,'1900-01-01','test')",
-		"INSERT INTO upstream_accounts(id,account_key,name,share_percent) VALUES(1,'acc','Account',85)",
-		"INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES('moved.test',2,'1900-01-01','test')",
-		"INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file) VALUES(1,'2026-11-24',1,'news.example.test','news.example.test','acc','banner1','100','US',1000,500,400,20,100,'gam-rest:123:report'),(1,'2026-11-24',2,'news.example.test','news.example.test','acc','banner2','200','CA',1000,900,600,30,50,'gam-rest:123:report'),(1,'2026-11-24',2,'moved.test','moved.test','acc','private-unit','999','US',9999,9999,9999,999,999,'gam-rest:123:report')",
+		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by,status) VALUES(1,'GAM','123','test','test','active')",
+		"INSERT INTO upstream_accounts(id,account_key,name,share_percent,soap_account_id) VALUES(1,'acc','Account',85,1)",
+		"INSERT INTO link_metadata(network_code,domain,channel_id,updated_by) VALUES('123','news.example.test',1,'test'),('123','moved.example.test',2,'test')",
+		"INSERT INTO revenue_facts(channel_id,report_date,hour,url,domain,account,ad_unit,ad_unit_id,country,requests,matched_requests,impressions,clicks,revenue,source_file) VALUES(1,'2026-11-24',1,'news.example.test','news.example.test','acc','banner1','100','US',1000,500,400,20,100,'gam-rest:123:report'),(1,'2026-11-24',2,'news.example.test','news.example.test','acc','banner2','200','CA',1000,900,600,30,50,'gam-rest:123:report'),(1,'2026-11-24',2,'moved.example.test','moved.example.test','acc','private-unit','999','US',9999,9999,9999,999,999,'gam-rest:123:report')",
 	} {
 		if _, err := a.db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -224,14 +227,14 @@ func TestChannelAPIDimensionsSettlementAndOwnership(t *testing.T) {
 	if cachedResponse.Header().Get("Server-Timing") != "app-cache;desc=hit;dur=0" {
 		t.Fatalf("identical query missed cache: %s", cachedResponse.Header().Get("Server-Timing"))
 	}
-	if _, err := a.db.Exec("UPDATE gam_domain_channel_assignments SET channel_id=1 WHERE root_domain='moved.test'"); err != nil {
+	if _, err := a.db.Exec("UPDATE link_metadata SET channel_id=1 WHERE domain='moved.example.test'"); err != nil {
 		t.Fatal(err)
 	}
 	afterAssignment := get("/api/public/channel/reports"+dates, "key-one", 200)
 	if len(afterAssignment["data"].([]any)) != 2 {
 		t.Fatalf("ownership change served stale cache: %+v", afterAssignment)
 	}
-	if _, err := a.db.Exec("UPDATE gam_domain_channel_assignments SET channel_id=2 WHERE root_domain='moved.test'"); err != nil {
+	if _, err := a.db.Exec("UPDATE link_metadata SET channel_id=2 WHERE domain='moved.example.test'"); err != nil {
 		t.Fatal(err)
 	}
 	a.invalidateReportCache()
