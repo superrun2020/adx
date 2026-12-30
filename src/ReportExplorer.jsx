@@ -91,6 +91,7 @@ function metricColumns(selected, admin, sort, onSort) {
   });
 }
 
+import {snapshotDays} from './ledgerAmounts.js';
 import {reportColumnGroups} from './reportColumns.js';
 function ReportTable({columns,...props}) {
   const frame=React.useRef(null);
@@ -381,7 +382,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
           }
         }}>快照对比</Checkbox>}
         {compare && (showLedger || showDaily && dailyLedger) && <Select aria-label="快照基准" style={{width:122}} value={baseline}
-          options={Array.from({length:30},(_,i)=>({value:i+1,label:'基准 T+'+(i+1)}))}
+          options={snapshotDays.map(day=>({value:day,label:'基准 T+'+day}))}
           onChange={n=>{setBaseline(n);setPage(1);setDailyPage(1)}}/>}
         {admin && <Checkbox checked={includeHistory} onChange={e=>{setIncludeHistory(e.target.checked);setPage(1);setDailyPage(1);}}>包含旧账号未展示的请求</Checkbox>}
         <Button onClick={()=>{setPage(1);setSelectedDate(null);setSelectedDimensions(unitDetail ? defaultDimensions(admin) : admin ? ['url','account','adUnit','adUnitId'] : ['url','adUnit']);

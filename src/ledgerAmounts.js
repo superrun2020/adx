@@ -1,5 +1,7 @@
 import { finiteValue } from './formatAmounts.js';
 
+export const snapshotDays = [1, 3, 7, 15, 30];
+
 const formats = [2,6].map(digits=>new Intl.NumberFormat('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits}));
 export function formatUSD(value, signed=false, precise=false) {
   const n=finiteValue(value);

@@ -1,5 +1,5 @@
 import {USD,ageLabel,clockText,originText} from './LedgerCells.jsx';
-import {movement,formatUSD} from './ledgerAmounts.js';
+import {movement,formatUSD,snapshotDays} from './ledgerAmounts.js';
 import {sessionJson,records} from './sessionFetch.js';
 import React, {useEffect,useState} from 'react';
 import {Alert, Drawer, Button, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message} from 'antd';
@@ -53,7 +53,7 @@ export function SnapshotDrawer({target,month,close}) {
           {title:'渠道',dataIndex:'channel',width:92,render:value=><Text ellipsis={{tooltip:true}} className="bill-inline">{value||'待分配'}</Text>},
           {title:'首次留存',width:100,render:(_,r)=><Tooltip title={stamp(r.firstDay,r.pulledAt,r.batchId,r.origin,r.firstAmount)}>
             <span tabIndex={0} className="bill-inline">{formatUSD(r.firstAmount)}</span></Tooltip>},
-          ...[1,3,7,15,30].map(day=>({title:'T+'+day,dataIndex:'day'+day,width:90,render:precise})),
+          ...snapshotDays.map(day=>({title:'T+'+day,dataIndex:'day'+day,width:90,render:precise})),
           {title:'有效流水',width:105,render:(_,r)=><Tooltip title={stamp(r.currentDay,r.currentAt,r.currentBatchId,r.currentOrigin,r.currentAmount)}>
             <strong tabIndex={0} className="bill-inline">{formatUSD(r.currentAmount)}</strong></Tooltip>},
           {title:'较 T+1',width:104,render:(_,r)=><USD signed value={r.changeFromDay1} empty={r.day1==null?'缺少基准':'待复查'}/>},
@@ -87,7 +87,7 @@ export function Rules({close}) {
     <div className="ledger-rule"><strong>日表快照</strong>
       GAM REST v1 · AD_EXCHANGE_REVENUE · USD
       <div>账单中心按数据日、账号、域名和渠道取首次留存值。T+0 为当天，T+1 为次日。历史回填和迁移基准无法还原更早的变化。</div>
-      <div>数据报告默认取账号当地 T+1 最后一次成功抓取的快照，可改选 T+1 至 T+30，导入数据取首次导入值。缺少基准的流水不计作回升。</div>
+      <div>数据报告默认取账号当地 T+1 最后一次成功抓取的快照，可改选 T+3、T+7、T+15 或 T+30，导入数据取首次导入值。缺少基准的流水不计作回升。</div>
     </div>
     <div className="ledger-rule"><strong>快照变动</strong>
       每条明细先与期初比较，再分别加总增加和减少的部分。扣减已带负号，期初加回升再加扣减等于当前流水。仅有一次记录的明细待复查。合计先汇总再四舍五入。
