@@ -30,7 +30,7 @@ export default {
   "同一数据日的最新收入低于 T+1 才记为回退。各日取最后一次成功快照，空缺不按零计算。": "A rollback means the latest revenue for the same report date fell below T+1. Each day uses its last successful snapshot. Missing values are excluded.",
   "回退需同时满足基准金额和降幅。覆盖率按 2、6、12、24 小时及 3、7 天分别对比上一等长周期，当前低于 70% 才提醒。当前请求量达到门槛且匹配率低于 70% 时立即提醒。": "Both rollback thresholds must be met. Coverage below 70% is compared with the previous 2, 6, 12 or 24 hours, or 3 or 7 days. A website is alerted immediately when its request count reaches the threshold and its match rate is below 70%.",
   "GAM REST · 按账号时区复查同一数据日的收入": "GAM REST \u00b7 Rechecks for the same date in the account time zone",
-  "仅显示已分配域名的分成后收入回退和覆盖率告警。": "Post-share revenue rollbacks and coverage alerts for assigned domains only.",
+  "仅显示已分配域名的收入回退和覆盖率告警。": "Revenue rollbacks and coverage alerts for assigned domains only.",
   "T+1 基准大于（美元）": "T+1 baseline above (USD)",
   "当前范围暂无低于 T+1 基准的回退记录": "No revenue below the T+1 baseline in this range",
   "期初快照流水": "Opening snapshot",

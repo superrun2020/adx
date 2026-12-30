@@ -36,16 +36,11 @@ func TestChannelReportIncomeBasisAndNoFakeZero(t *testing.T) {
 			Items   []map[string]any
 			Summary map[string]any
 		}
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || len(data.Items) < 2 {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || len(data.Items) != 2 {
 			t.Fatal(w.Body.String())
 		}
-		var first, empty map[string]any
-		for _, item := range data.Items {
-			if (dims == "url" && item["url"] == "a.test") || (dims == "adUnit" && item["adUnit"] == "banner") { first = item }
-			if (dims == "url" && item["url"] == "c.test") || (dims == "adUnit" && item["adUnit"] == "empty") { empty = item }
-		}
-		if first == nil || empty == nil { t.Fatal(data) }
-		if first["incomeBasis"] != "raw" || first["dataSource"] != "gam" || first["matchRate"] != 80.0 || first["revenue"] != 100.0 || first["ecpm"] != 100.0 || data.Summary["revenue"] != 100.0 || first["adjustedEcpm"] != 100.0 || first["allocationStatus"] != "estimated" {
+		first, empty := data.Items[0], data.Items[1]
+		if first["incomeBasis"] != "channel_share" || first["dataSource"] != "gam" || first["matchRate"] != 80.0 || first["revenue"] != 68.0 || first["ecpm"] != 68.0 || data.Summary["revenue"] != 68.0 || first["adjustedEcpm"] != nil || first["allocationStatus"] != "missing" {
 			t.Fatal(data)
 		}
 		if empty["ecpm"] != nil || empty["matchRate"] != nil || empty["allocationStatus"] != "no_impressions" {
@@ -62,8 +57,12 @@ func TestChannelReportIncomeBasisAndNoFakeZero(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
+	ledgerCSV := read("dimensions=url&ledger=1&metrics=revenue,ecpm", true).Body.String()
+	if strings.Contains(ledgerCSV, "dataStatus") || !strings.Contains(ledgerCSV, `"a.test","68","68"`) {
+		t.Fatal(ledgerCSV)
+	}
 	csv := read("dimensions=url&basis=1&metrics=revenue,ecpm,matchRate,grossProfit,upstreamRevenue&minEcpm=0", true).Body.String()
-	if !strings.Contains(csv, `"a.test","100","100","80","gam","raw"`) || strings.Contains(csv, "c.test") || strings.Contains(csv, "grossProfit") || strings.Contains(csv, "upstreamRevenue") {
+	if !strings.Contains(csv, `"a.test","68","68","80","gam","channel_share"`) || strings.Contains(csv, "c.test") || strings.Contains(csv, "grossProfit") || strings.Contains(csv, "upstreamRevenue") {
 		t.Fatal(csv)
 	}
 }
@@ -105,7 +104,7 @@ func TestReportSnapshotUsesStoredShare(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.reports(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	var body struct{ Summary map[string]any }
-	if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Summary["firstRevenue"] != 100.0 || body.Summary["revenue"] != 80.0 || body.Summary["rollbackRevenue"] != 20.0 {
+	if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Summary["firstRevenue"] != 68.0 || body.Summary["revenue"] != 34.0 || body.Summary["rollbackRevenue"] != 34.0 {
 		t.Fatal(w.Body.String())
 	}
 }

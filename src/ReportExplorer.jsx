@@ -25,7 +25,7 @@ const allocationMetrics = [
   ['upstreamSharePercent','上游比例'], ['channelSharePercent','渠道比例'], ['adjustedEcpm','分摊参考 eCPM']
 ];
 const baseMetrics = admin => [
-  ['revenue',admin?'报表流水':'收入'], ['ecpm',admin?'eCPM':'eCPM'], ...trafficMetrics
+  ['revenue',admin?'报表流水':'收入'], ['ecpm','eCPM'], ...trafficMetrics
 ];
 const reportMetrics = admin => [...baseMetrics(admin), ...(admin ? allocationMetrics : [])];
 const defaultMetrics = admin => admin
@@ -86,6 +86,8 @@ function metricColumns(selected, admin, sort, onSort) {
       onSort={direction => onSort({ key, direction })}/>, dataIndex:key, align:'center',
       className:'numeric-sort-column report-detail-metric', render:(value,row) => {
         if(key==='adjustedEcpm' && value==null)return <Text type="secondary">{allocationStatus[row.allocationStatus]||'待核对'}</Text>;
+        if(admin && key==='adjustedEcpm' && row.allocationStatus==='estimated')
+          return <span className="report-inline">{render(value)}<Tag>{allocationStatus.estimated}</Tag></span>;
         return <span className="report-metric-value">{value==null?'—':render(value)}</span>;
       } };
   });
@@ -257,7 +259,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     setExporting(true);
     try {
       const query = params(selectedDimensions,1,50000,{
-        metrics:selectedMetrics.join(','), ledger:compare && showLedger?'1':'0',breakdown:'1',basis:'1',
+        metrics:selectedMetrics.join(','), ledger:compare && showLedger?'1':'0',breakdown:'1',basis:admin?'1':'0',
         ...(selectedDate && selectedDimensions.includes('date') ? {drill:JSON.stringify({date:selectedDate})} : {}),
         ...sortParams(sort,showLedger)
       });
@@ -292,7 +294,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     const directionFor=(key,dir)=>key==='rollbackRevenue'?(dir==='asc'?'desc':'asc'):dir;
     const sortable = (dataIndex,label,field,render) => ({
       dataIndex,render,align:'center',className:'numeric-sort-column',
-      title:<NumericSortHeader label={label} hint={field?<Hint label={label} field={field} baseline={baseline} report/>:null}
+      title:<NumericSortHeader label={label} hint={admin && field?<Hint label={label} field={field} baseline={baseline} report/>:null}
         direction={order?.key===dataIndex?directionFor(dataIndex,order.direction):''}
         onSort={direction=>onSort({key:dataIndex,direction:directionFor(dataIndex,direction)})}/>
     });
@@ -324,7 +326,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     ...ledgerColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);})];
   return <Space direction="vertical" size={12} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
-      <Text type="secondary">{admin?'报表流水为同步或导入的预估收入。月结核减以账单中心的付款单为准。':'收入和 eCPM 显示已分配链接的原始流水，渠道结算金额以已下发账单为准。'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
+      <Text type="secondary">{admin?'报表流水为同步或导入的预估收入。月结核减以账单中心的付款单为准。':'仅显示已分配链接的收入，结算金额以已下发账单为准。'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
       <Space><Button onClick={()=>setCollapsed(!collapsed)}>{collapsed?'展开筛选':'收起筛选'}</Button><Button icon={<ReloadOutlined/>} loading={loading} onClick={()=>setRefresh(n=>n+1)}>刷新</Button></Space></div>
     {error && <Alert type="error" showIcon message="报表加载失败" description={error}/>}
     <Card className="report-query-card" style={{display:collapsed?"none":undefined}}>

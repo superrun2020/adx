@@ -71,7 +71,7 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 		w := httptest.NewRecorder()
 		if strings.Contains(q, "metrics=") {
 			a.reportsExport(w, req)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "url,ecpm,adjustedEcpm") || !strings.Contains(w.Body.String(), `"a.test","15","10"`) {
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "url,ecpm,adjustedEcpm") || !strings.Contains(w.Body.String(), `"a.test","15","10"`) {
 				t.Fatal(w.Body.String())
 			}
 			return nil
@@ -100,7 +100,7 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 		}
 	}
 	rows = get("dimensions=url&sortBy=adjustedEcpm&sortDir=asc&page=2&pageSize=1", true)
-	if rows[0]["url"] != "a.test" || rows[0]["adjustedEcpm"] != 10.0 || rows[0]["adjustedRevenue"] != nil || rows[0]["grossRevenue"] != nil {
+	if rows[0]["url"] != "a.test" || rows[0]["adjustedEcpm"] != 5.0 || rows[0]["adjustedRevenue"] != nil || rows[0]["grossRevenue"] != nil {
 		t.Fatal(rows)
 	}
 	rows = get("dimensions=adUnit&domain=a.test&minAdjustedEcpm=9", false)
@@ -108,4 +108,10 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 		t.Fatal(rows)
 	}
 	get("dimensions=url&metrics=ecpm,adjustedEcpm&sortBy=adjustedEcpm&sortDir=desc", false)
+	for _, dims := range []string{"url,account", "adUnit,account"} {
+		rows = get("dimensions="+dims+"&minAdjustedEcpm=10&maxAdjustedEcpm=10&sortBy=adjustedEcpm&sortDir=desc", false)
+		if len(rows) != 1 || rows[0]["account"] != "c" || rows[0]["allocationStatus"] != "estimated" || rows[0]["adjustedEcpm"] != 10.0 {
+			t.Fatal(rows)
+		}
+	}
 }

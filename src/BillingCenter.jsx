@@ -219,8 +219,8 @@ function ChannelBillView({month, setMonth}) {
   return <Space direction="vertical" size={16} className="page-stack">
     <div className="page-heading"><div><Title level={2}>我的账单</Title><Text type="secondary">账单月份：{billMonthLabel} · 查看已下发的月度账单</Text></div><Space><DatePicker picker="month" value={dayjs(month + '-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></Space></div>
     {failed?<Alert type="error" showIcon message="账单读取失败，请刷新重试"/>:<Card className="channel-payment-card" loading={loading}>
-      <Statistic title="分成后结算金额" value={total ? total.currency+' '+amount(total.value) : workflow?'待下发':'暂无账单'}/>
-      <div><Text type="secondary">数据报告为分成后预估收入。账单按下发时的结算金额显示，已计入适用的月结核减和跨月调整。</Text></div>
+      <Statistic title="结算金额" value={total ? total.currency+' '+amount(total.value) : workflow?'待下发':'暂无账单'}/>
+      <div><Text type="secondary">账单按下发时的结算金额显示，已计入适用的月结核减和跨月调整。</Text></div>
       {total && workflow?.amountUsd != null && <Text type="secondary">下发时汇率折算 USD {usd(workflow.amountUsd)}</Text>}
     </Card>}
     {workflow && <Card title="账单处理状态" extra={<BillStatus status={workflow.status}/>}>

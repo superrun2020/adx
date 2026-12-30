@@ -224,7 +224,7 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     {title:'通知',dataIndex:'status',width:100,render:value=><Tag color={value==='sent'?'green':value==='failed'?'red':'default'}>{({sent:'已发送',failed:'发送失败',pending:'待发送',recovered:'已恢复',suppressed:'已跳过',hourly_disabled:'已停用'})[value] || value}</Tag>}
   ];
   return <Space direction="vertical" size={16} className="page-stack regression-monitor">
-    <div className="page-heading"><div><Title level={2}>{channelMode?'我的数据回退':'数据回退监测'}</Title><Text type="secondary">{channelMode?'仅显示已分配域名的分成后收入回退和覆盖率告警。':'GAM REST · 按账号时区复查同一数据日的收入'}</Text></div>
+    <div className="page-heading"><div><Title level={2}>{channelMode?'我的数据回退':'数据回退监测'}</Title><Text type="secondary">{channelMode?'仅显示已分配域名的收入回退和覆盖率告警。':'GAM REST · 按账号时区复查同一数据日的收入'}</Text></div>
       <Space><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { setMetaRevision(n => n+1); setSubmitted(domain); if (typing) setPage(1); setRefresh(n => n+1); }}>刷新记录</Button>
         {!channelMode&&<Button icon={<SendOutlined/>} loading={testing} disabled={!settings?.webhookConfigured} onClick={sendTest}>发送测试告警</Button>}
         {!channelMode&&<Button type="primary" icon={<SettingOutlined/>} disabled={!settings} onClick={openSettings}>通知条件设置</Button>}</Space></div>

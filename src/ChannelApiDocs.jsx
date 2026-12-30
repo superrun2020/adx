@@ -22,7 +22,7 @@ const endpoints = [
   { key: 'summary', path: '/api/public/channel/summary', zh: '区间汇总', en: 'Period summary', descriptionZh: '查询日期区间的请求、展示、点击、匹配率及渠道结算收入。', descriptionEn: 'Returns requests, impressions, clicks, rates, and channel settlement for a date range.' },
   { key: 'bills', path: '/api/public/channel/bills', zh: '月结账单', en: 'Monthly bills', descriptionZh: '查询本渠道已下发的月度账单总额及状态。', descriptionEn: 'Returns the total and status of your issued monthly bill.' },
   { key: 'domains', path: '/api/public/channel/domains', zh: '域名列表', en: 'Domain list', descriptionZh: '返回已分配域名，以及日期区间内有数据且属于本渠道的域名。', descriptionEn: 'Returns assigned domains and domains with channel-owned traffic in the date range.' },
-  { key: 'revenue', path: '/api/public/channel/revenue', zh: '原明细接口', en: 'Legacy detail', descriptionZh: '用于兼容已有接入，可逐条查询带渠道结算收入的明细。', descriptionEn: 'For existing integrations that need individual records with channel-settled revenue.' },
+  { key: 'revenue', path: '/api/public/channel/revenue', zh: '原明细接口', en: 'Legacy detail', descriptionZh: '用于兼容已有接入，可逐条查询带渠道结算收入的明细。', descriptionEn: 'For existing integrations that need individual records with channel revenue.' },
 ];
 
 const dimensions = [
@@ -37,11 +37,11 @@ const dimensions = [
 const metrics = [
   ['requests', '广告请求次数', 'Ad requests'], ['matched_requests', '匹配到广告的请求次数', 'Requests matched to an ad'],
   ['impressions', '广告展示次数', 'Ad impressions'], ['clicks', '广告点击次数', 'Ad clicks'],
-  ['revenue', '渠道预估结算收入（美元），按生效的分成规则计算。', 'Estimated channel earnings in USD under the applicable share rules.'],
+  ['revenue', '渠道收入（美元），按数据日生效的规则计算。', 'Channel revenue in USD under the applicable rules.'],
   ['match_rate', '匹配率（%）＝ 匹配请求 ÷ 总请求 × 100', 'Match rate (%) = matched requests ÷ requests × 100'],
   ['impression_rate', '展示率（%）＝ 展示 ÷ 匹配请求 × 100', 'Impression rate (%) = impressions ÷ matched requests × 100'],
   ['click_rate', '点击率（%）＝ 点击 ÷ 展示 × 100', 'Click rate (%) = clicks ÷ impressions × 100'],
-  ['ecpm', '每千次展示的渠道预估收入（美元）', 'Estimated channel earnings per 1,000 impressions in USD'],
+  ['ecpm', '每千次展示的渠道收入（美元）', 'Channel revenue per 1,000 impressions in USD'],
 ];
 
 const examples = {
@@ -82,10 +82,10 @@ export default function ChannelApiDocs() {
   const source = ['source', tr('默认 all（全部来源）。用 rest 查询 GAM 同步数据，与后台数据报告的默认来源一致。', 'Defaults to all sources. Use rest for GAM sync data, the default source in the dashboard report.')];
   const resultText = {
     reports: tr('data 每行是一个分组。summary 汇总所有符合条件的分组，跨全部分页。', 'Each data row is a group. summary totals all matching groups across pages.'),
-    summary: tr('读取 summary.revenue 获取整个区间的预估收入。data 第一行提供所选指标。', 'Read summary.revenue for estimated earnings over the full interval. The first data row contains the selected metrics.'),
+    summary: tr('读取 summary.revenue 获取整个区间的收入。data 第一行提供所选指标。', 'Read summary.revenue for earnings over the full interval. The first data row contains the selected metrics.'),
     bills: tr('value 为下发时锁定的账单总额，按字符串返回。amountUsd 为按下发时汇率折算并锁定的美元等值。status 为 pending_invoice、pending_payment 或 paid。待下发时 data 为空。', 'value is the issued and locked bill total as a string. amountUsd is the USD equivalent locked using the billing FX rate at dispatch. status is pending_invoice, pending_payment, or paid. data is empty before dispatch.'),
     domains: tr('读取 data[].domain。结果按域名排序并去重，已明确分配的网站即使区间内没有流量也会列出。', 'Read data[].domain. Results are distinct and sorted by domain. Explicitly assigned sites appear even with no traffic in the interval.'),
-    revenue: tr('省略 dimensions 时逐条返回明细，收入仍按渠道分成计算。指定 dimensions 后按所选字段分组。', 'Omit dimensions to return individual records with channel-settled revenue. Supply dimensions to group by the selected fields.'),
+    revenue: tr('省略 dimensions 时逐条返回明细。指定 dimensions 后按所选字段分组。', 'Omit dimensions to return individual records with channel revenue. Supply dimensions to group by the selected fields.'),
   };
   async function copy(value) {
     try { await navigator.clipboard.writeText(value); message.success(tr('已复制', 'Copied')); }
@@ -112,7 +112,7 @@ export default function ChannelApiDocs() {
       </nav>
     </Card>
     <Card title={tr('报表能查哪些数据', 'Available report metrics')}>
-      <p>{tr('revenue 是按数据日生效的分成规则计算的渠道预估收入，单位为美元。月结金额请查「月结账单」。请求、匹配、展示和点击按实际记录汇总。metrics 只控制 data 每行的指标，summary 仍返回全部九项。', 'revenue is estimated channel income in USD, calculated using the share rules in effect on the report date. Use Monthly bills for monthly settlement amounts. Traffic metrics come from observed counts. metrics controls the fields in data. summary still includes all nine metrics.')}</p>
+      <p>{tr('revenue 是按数据日生效的规则计算的渠道收入，单位为美元。月结金额请查「月结账单」。请求、匹配、展示和点击按实际记录汇总。metrics 只控制 data 每行的指标，summary 仍返回全部九项。', 'revenue is channel income in USD, calculated using the rules in effect on the report date. Use Monthly bills for monthly settlement amounts. Traffic metrics come from observed counts. metrics controls the fields in data. summary still includes all nine metrics.')}</p>
       <Fields rows={metrics.map(([key, zh, english]) => [key, tr(zh, english)])}/>
     </Card>
     {endpoints.map(item => {

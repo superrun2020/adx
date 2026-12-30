@@ -50,7 +50,7 @@ func reportBasis(row map[string]any, impressions float64, admin bool) {
 	default:
 		row["dataSource"] = "import"
 	}
-	row["incomeBasis"] = "raw"
+	row["incomeBasis"] = "channel_share"
 	if admin {
 		row["incomeBasis"] = "reported"
 	}
@@ -63,10 +63,8 @@ func reportBasis(row map[string]any, impressions float64, admin bool) {
 		row["allocationStatus"] = "allocated"
 	case numberValue(row["hasStatement"]) > 0:
 		row["allocationStatus"] = "partial"
-	case gam:
-		// Before a payment statement exists, expose the latest GAM snapshot
-		// as an estimate. It must remain visibly distinct from settled data.
-		row["adjustedEcpm"] = numberValue(row["revenue"]) * 1000 / impressions
+	case admin && gam && !imported:
+		row["adjustedEcpm"] = row["ecpm"]
 		row["allocationStatus"] = "estimated"
 	case !gam:
 		row["allocationStatus"] = "unmatched"
@@ -364,6 +362,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		"ecpm":           visible + "*1000.0/NULLIF(impressions,0)",
 		"adjustedEcpm":   "adjustedRevenue*1000.0/NULLIF(impressions,0)",
 	}
+	if isAdmin {
+		// Only a fully unbilled GAM group can use the displayed estimate.
+		rateSQL["adjustedEcpm"] = "(CASE WHEN hasStatement=0 AND hasGam=1 AND hasImport=0 THEN grossRevenue ELSE adjustedRevenue END)*1000.0/NULLIF(impressions,0)"
+	}
 	metricWhere := make([]string, 0)
 	metricArgs := make([]any, 0)
 	for key, expression := range rateSQL {
@@ -417,9 +419,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	includeSummary := !export && q.Get("summary") == "1"
 	statementJoin := " LEFT JOIN adx_payment_statements ps ON ps.network_code=" + factNetworkSQL("rf") + " AND ps.bill_month=SUBSTR(rf.report_date,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross "
-	// The report's visible revenue is the raw linked-site income for both
-	// roles. Channel settlement shares are calculated in billing, separately.
-	visibleRevenue := "rf.revenue"
+	visibleRevenue := channelRevenueExpression
+	if isAdmin {
+		visibleRevenue = "rf.revenue"
+	}
 	summaryAggregate := ""
 	if includeSummary {
 		// Round once after summing all qualifying groups, never per page or per link.
@@ -521,9 +524,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		delete(row, "totalRows")
 		revenue := gross
 		if !isAdmin {
-			// Channel reports show the linked site's raw GAM income. Settlement
-			// shares remain available in billing and admin-only settlement views.
-			revenue = gross
+			revenue = numberValue(row["channelRevenue"])
 		}
 		lookup := fmt.Sprint(rawURL)
 		if rawURL == nil || lookup == "" {
@@ -577,7 +578,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			}
 		}
 		if ledger && q.Get("ledger") == "1" {
-			columns = append(columns, "firstRevenue", "diffAmount", "rollbackRevenue", "postRollbackRevenue", "dataStatus")
+			columns = append(columns, "firstRevenue", "diffAmount", "rollbackRevenue", "postRollbackRevenue")
+			if isAdmin {
+				columns = append(columns, "dataStatus")
+			}
 			if q.Has("baselineDay") {
 				columns = append(columns, "baselineDay")
 			}
