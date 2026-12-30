@@ -1,9 +1,8 @@
-import {Hint,USD,ageLabel,clockText,originText,ledgerLabels} from './LedgerCells.jsx';
-import {movement,ledgerTotal,formatUSD} from './ledgerAmounts.js';
-import {finiteValue} from './formatAmounts.js';
+import {USD,ageLabel,clockText,originText} from './LedgerCells.jsx';
+import {movement,formatUSD} from './ledgerAmounts.js';
 import {sessionJson,records} from './sessionFetch.js';
 import React, {useEffect,useState} from 'react';
-import {Alert, Drawer, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message} from 'antd';
+import {Alert, Drawer, Button, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message} from 'antd';
 import Table from './FitTable.jsx';
 import dayjs from 'dayjs';
 
@@ -17,7 +16,7 @@ export function rollbackCell(ledger) {
   return <USD signed value={movement(ledger).loss} empty={ledger?'待复查':'暂无快照'}/>;
 }
 
-function SnapshotDrawer({target,month,close}) {
+export function SnapshotDrawer({target,month,close}) {
   const [page,setPage]=useState(1);
   const [result,setResult]=useState(null);
   const [date,setDate]=useState(null);
@@ -83,12 +82,12 @@ export function LedgerValue({ledger,field}) {
     empty={!ledger?'暂无快照':ledger.days===ledger.baselineOnly?'待复查':'待核对'}/>;
 }
 
-function Rules({close}) {
+export function Rules({close}) {
   return <Drawer open title="数据来源与结算口径" onClose={close} width={520}>
     <div className="ledger-rule"><strong>日表快照</strong>
       GAM REST v1 · AD_EXCHANGE_REVENUE · USD
       <div>账单中心按数据日、账号、域名和渠道取首次留存值。T+0 为当天，T+1 为次日。历史回填和迁移基准无法还原更早的变化。</div>
-      <div>数据报告按账号当地 T+1 最后一次成功抓取的快照对比，导入数据取首次导入值。缺少基准的流水不计作回升。</div>
+      <div>数据报告默认取账号当地 T+1 最后一次成功抓取的快照，可改选 T+1 至 T+30，导入数据取首次导入值。缺少基准的流水不计作回升。</div>
     </div>
     <div className="ledger-rule"><strong>快照变动</strong>
       每条明细先与期初比较，再分别加总增加和减少的部分。扣减已带负号，期初加回升再加扣减等于当前流水。仅有一次记录的明细待复查。合计先汇总再四舍五入。
@@ -100,43 +99,6 @@ function Rules({close}) {
       印尼盾按月末可用的最近一期 ECB 参考汇率折算为美元。具体汇率和日期见账户结算汇总。下发时的美元金额以保存的记录为准。
     </div>
   </Drawer>;
-}
-
-export function AccountLedger({data,month,period,bills,loadError}) {
-  const [rules,setRules]=useState(false);
-  const accounts=data.accounts||[];
-  const total=ledgerTotal(accounts);
-  const billByNetwork=new Map(bills.map(b=>[b.networkCode,b]));
-  const duplicateNetworks=new Set(accounts.filter((row,i)=>accounts.findIndex(other=>other.networkCode===row.networkCode)!==i).map(r=>r.networkCode));
-  const gap=r=>{
-    if(duplicateNetworks.has(r.networkCode))return null;
-    const bill=billByNetwork.get(r.networkCode);
-    const gross=finiteValue(bill?.grossUsd), current=finiteValue(r.current);
-    return gross==null||current==null?null:Math.round((current-gross)*1e9)/1e9;
-  };
-  const gaps=accounts.map(gap);
-  const gapTotal=gaps.every(v=>v!=null) && new Set(accounts.map(r=>r.networkCode)).size===accounts.length && accounts.length===bills.length
-    ?Math.round(gaps.reduce((a,b)=>a+b,0)*1e9)/1e9:null;
-  return <Card title={<MonthTitle title="GAM 流水回退" month={month}/>}
-    extra={<Button type="link" onClick={()=>setRules(true)}>数据来源与结算口径</Button>}>
-    <Table className="bill-table ledger-overview" rowKey={r=>r.total?'sum':'acct-'+r.account}
-      rowClassName={r=>r.total?'ledger-total':''} dataSource={total?[...accounts,total]:[]} pagination={false}
-      locale={{emptyText:'本月暂无日表快照'}} columns={[
-      {title:'GAM 账户',width:126,render:(_,r)=>r.total?'合计':r.networkCode},
-      {title:<Hint label="对比口径" field="basis"/>,width:142,render:(_,r)=>r.total?accounts.length+' 个账号':<BillBasis row={r} month={period}/>},
-      ...['first','gain','loss','net','current'].map(key=>({key,title:<Hint label={ledgerLabels[key]} field={key}/>,width:126,
-        render:(_,r)=><LedgerValue ledger={r} field={key}/>})),
-      {title:<Hint field="gap" label={ledgerLabels.gap}/>,width:138,render:(_,r)=>
-        <USD signed value={loadError?null:r.total?gapTotal:gap(r)} empty={loadError?'读取失败':r.total && bills.length?'待齐账':billByNetwork.has(r.networkCode)?'待核对':'待出账'}/>},
-      ...(data.locked?[{title:'关账后变动',width:120,render:(_,r)=><USD signed value={r.observed==null?null:Number(r.observed)-Number(r.current)}/> }]:[]),
-      {title:'可比记录',width:112,render:(_,r)=><>
-        {Number(r.days)-Number(r.baselineOnly)} / {r.days}
-        {Number(r.baselineOnly)>0 && <span className="ledger-sub">{Number(r.days)===Number(r.baselineOnly)?'仅有基准':'部分可比'}</span>}
-      </>}
-    ]}/>
-    <p className="ledger-note">此表对比首次留存和有效流水。点击“查看快照”按数据日核对 T+1、T+3、T+7、T+15 和 T+30。月结核减以付款单为准。</p>
-    {rules && <Rules close={()=>setRules(false)}/>}
-  </Card>;
 }
 
 export function ReconciliationControls({data, month, label, details, complete, submit}) {
@@ -160,17 +122,20 @@ export function ReconciliationControls({data, month, label, details, complete, s
     const {billId,channelId,domain}=lines[line];
     return save({...values,action:'adjust',billId,channelId,domain,applyMonth:applyMonth.format('YYYY-MM')});
   };
-  return <Card title={<MonthTitle title="回退告警与跨月调账" month={label}/>}>
+  const [expanded,setExpanded]=useState(false);
+  return <div className="recon-foot">
     <Space wrap size={[18,12]}>
-      <Form layout="inline" key={data.threshold} initialValues={{threshold:Number(data.threshold)}} onFinish={v=>save({...v,action:'threshold'})}>
-        <Form.Item name="threshold" label="渠道日流水下降超过" rules={[{required:true}]}><InputNumber min={0} max={100} precision={4} suffix="%"/></Form.Item>
-        <Button htmlType="submit" loading={saving}>保存全局阈值</Button>
-      </Form>
+      <Button type="link" onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'查看'}告警与调整记录（{(data.alerts?.length||0)+(data.entries?.length||0)}）</Button>
       {data.locked?<><Tag color="blue">已关账</Tag><Button onClick={()=>setOpen(true)} disabled={!lines.length}>新增跨月调整</Button></>:
         <Popconfirm title={<MonthTitle title="确认关账" month={label}/>} description="关账后原账金额冻结，后续变动只能跨月调整。" onConfirm={()=>save({action:'close'})}>
           <Button disabled={!complete || saving || month>=dayjs().format('YYYY-MM')}>关账</Button>
         </Popconfirm>}
     </Space>
+    {expanded && <>
+      <Form layout="inline" key={data.threshold} initialValues={{threshold:Number(data.threshold)}} onFinish={v=>save({...v,action:'threshold'})}>
+        <Form.Item name="threshold" label="渠道日流水下降超过" rules={[{required:true}]}><InputNumber min={0} max={100} precision={4} suffix="%"/></Form.Item>
+        <Button htmlType="submit" loading={saving}>保存全局阈值</Button>
+      </Form>
     <div className="recon-note">首次下发会锁定整月。调整单只计入入账月份，未核实的关账后变动不会自动扣款。</div>
     {data.alerts?.length>0 && <Table className="bill-table" rowKey="id" dataSource={data.alerts} pagination={{pageSize:5,hideOnSinglePage:true}} columns={[
       {title:'数据日',dataIndex:'statDate'},{title:'渠道',dataIndex:'channel'},{title:'批次',dataIndex:'batchId'},
@@ -184,6 +149,7 @@ export function ReconciliationControls({data, month, label, details, complete, s
       ...[['流水变动','rawDiff'],['上游变动','upstreamDiff'],['渠道变动','channelDiff']].map(([title,dataIndex])=>({title,dataIndex,align:'right',render:precise})),
       {title:'备注',dataIndex:'remark'}
     ]}/>}
+    </>}
     <Modal title={<MonthTitle title="新增跨月调整" month={label}/>} open={open} onCancel={()=>setOpen(false)} onOk={()=>form.submit()} confirmLoading={saving} okText="确认入账" cancelText="取消">
       <Form form={form} layout="vertical" onFinish={adjust} initialValues={{adjustmentType:'日常清洗'}}>
         <Form.Item label="原账域名" name="line" rules={[{required:true}]}>
@@ -196,5 +162,5 @@ export function ReconciliationControls({data, month, label, details, complete, s
         <Form.Item label="备注" name="remark" rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={1000} rows={2}/></Form.Item>
       </Form>
     </Modal>
-  </Card>;
+  </div>;
 }
