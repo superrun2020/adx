@@ -87,9 +87,10 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 		extra = ",SUM(rf.revenue*(" + up + ")/100.0) upstream,SUM((" + up + ")*" + weight + ") upWeight,SUM((" + share + ")*" + weight + ") channelWeight," + facts + " factCount"
 		outer = ",ROUND(SUM(" + frozen("upstream_payable", "upstream") + "),6) upstreamRevenue,ROUND(SUM(d.upWeight)/SUM(d.factCount),2) upstreamSharePercent,ROUND(SUM(d.channelWeight)/SUM(d.factCount),2) channelSharePercent"
 	} else {
-		// Never join a different owner's stored payout after a reassignment.
+		// Channel reports use the assigned link's raw GAM income. Settlement
+		// payout is calculated in billing and is not the report revenue metric.
 		owner = strconv.FormatInt(channelID, 10)
-		value = payout
+		value = gross
 	}
 	// Only admins can see internal batch IDs. The T+1 references are
 	// already ranked, so metadata needs no second scan of the journal.
@@ -105,10 +106,6 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 	outer += adjustedRevenueSQL(value, frozen("impressions", "impressions"), "d.ledgerKind='G'")
 	// Imports have no GAM calendar. Preserve their original import baseline.
 	first := "CASE WHEN d.ledgerKind='I' THEN l.first_raw_revenue ELSE ref.amount END"
-	if !admin {
-		// The T+1 mix of units and rates can differ from today's mix.
-		first = "CASE WHEN d.ledgerKind='I' THEN l.first_channel_settlement ELSE ref.payout END"
-	}
 	day := strconv.Itoa(baseline)
 	target := dbSQL("date(k.stat_date,'+"+day+" day')", "DATE_ADD(k.stat_date,INTERVAL "+day+" DAY)")
 	ranked := rankedRevenuePulls("revenue_daily_keys", "k.stat_date BETWEEN ? AND ? AND s.pull_date="+target)

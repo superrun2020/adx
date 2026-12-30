@@ -50,7 +50,7 @@ func reportBasis(row map[string]any, impressions float64, admin bool) {
 	default:
 		row["dataSource"] = "import"
 	}
-	row["incomeBasis"] = "channel_share"
+	row["incomeBasis"] = "raw"
 	if admin {
 		row["incomeBasis"] = "reported"
 	}
@@ -63,6 +63,11 @@ func reportBasis(row map[string]any, impressions float64, admin bool) {
 		row["allocationStatus"] = "allocated"
 	case numberValue(row["hasStatement"]) > 0:
 		row["allocationStatus"] = "partial"
+	case gam:
+		// Before a payment statement exists, expose the latest GAM snapshot
+		// as an estimate. It must remain visibly distinct from settled data.
+		row["adjustedEcpm"] = numberValue(row["revenue"]) * 1000 / impressions
+		row["allocationStatus"] = "estimated"
 	case !gam:
 		row["allocationStatus"] = "unmatched"
 	default:
@@ -412,10 +417,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	includeSummary := !export && q.Get("summary") == "1"
 	statementJoin := " LEFT JOIN adx_payment_statements ps ON ps.network_code=" + factNetworkSQL("rf") + " AND ps.bill_month=SUBSTR(rf.report_date,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross "
-	visibleRevenue := channelRevenueExpression
-	if isAdmin {
-		visibleRevenue = "rf.revenue"
-	}
+	// The report's visible revenue is the raw linked-site income for both
+	// roles. Channel settlement shares are calculated in billing, separately.
+	visibleRevenue := "rf.revenue"
 	summaryAggregate := ""
 	if includeSummary {
 		// Round once after summing all qualifying groups, never per page or per link.
@@ -517,7 +521,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		delete(row, "totalRows")
 		revenue := gross
 		if !isAdmin {
-			revenue = numberValue(row["channelRevenue"])
+			// Channel reports show the linked site's raw GAM income. Settlement
+			// shares remain available in billing and admin-only settlement views.
+			revenue = gross
 		}
 		lookup := fmt.Sprint(rawURL)
 		if rawURL == nil || lookup == "" {

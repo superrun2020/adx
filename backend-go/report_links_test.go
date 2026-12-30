@@ -62,7 +62,7 @@ func TestNewLinksBeforeAndAfterDelivery(t *testing.T) {
 	if own := get(a.reports, q+"&channelId=2", 0); intMap(object(own["summary"]), "requests") != 10 {
 		t.Fatal(own)
 	}
-	if own := get(a.reports, "dimensions=url", 2); object(own["summary"])["revenue"] != 0.00119 {
+	if own := get(a.reports, "dimensions=url", 2); object(own["summary"])["revenue"] != 0.002 {
 		t.Fatal(own)
 	}
 	if other := get(a.reports, "dimensions=url", 1); other["total"] != float64(0) {

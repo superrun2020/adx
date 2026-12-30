@@ -71,7 +71,7 @@ func TestReportAndMonitorUseSamePublisherDay(t *testing.T) {
 	check(100.0, nil, nil, 100)
 	pull(4, "2026-12-03", 80)
 	check(100.0, 20.0, -20.0, 80)
-	if row := read("channel"); row["firstRevenue"] != 50.0 || row["rollbackRevenue"] != 10.0 {
+	if row := read("channel"); row["firstRevenue"] != 100.0 || row["rollbackRevenue"] != 20.0 {
 		t.Fatal(row)
 	}
 	exec("DELETE FROM revenue_facts WHERE domain='x.test'")

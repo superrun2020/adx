@@ -46,7 +46,7 @@ function AlertRules({settings:s}) {
     </div>
     <div><strong>覆盖率下降</strong>{status(s.coverageFeishuEnabled)}
       <span><span>当前覆盖率</span> &lt; 70%</span><span><span>下降</span> ≥ {s.minCoverageDropPoints} <span>个百分点</span></span>
-      <span><span>两期请求各 ≥</span> {s.minCoverageRequests}</span><span>同步后检查</span>
+      <span><span>请求数门槛 ≥</span> {s.minCoverageRequests}</span><span>同步后检查</span>
     </div>
   </div>;
 }
@@ -245,14 +245,14 @@ export default function RegressionMonitor({ channelMode = false, reportRange, se
     <Card className="regression-table" title="覆盖率下降告警（最近 100 条）"><FitTable rowKey={row=>row.eventKey||row.id} loading={coverageLoading} dataSource={coverageRows}
       columns={coverageColumns} size="small" scroll={{x:1200}} pagination={false} locale={{emptyText:'暂无覆盖率告警；每次 GAM REST 同步成功后自动检测'}}/></Card>
     {!channelMode&&<Modal title="飞书告警设置" open={modal} onCancel={() => setModal(false)} onOk={() => form.submit()} confirmLoading={saving} okText="保存条件" destroyOnHidden>
-      <Alert showIcon type="info" style={{marginBottom:16}} message="回退需同时满足基准金额和降幅。覆盖率按 2、6、12、24 小时及 3、7 天分别对比上一等长周期，当前低于 70% 才提醒。当天零匹配按域名请求量单独提醒。"/>
+      <Alert showIcon type="info" style={{marginBottom:16}} message="回退需同时满足基准金额和降幅。覆盖率按 2、6、12、24 小时及 3、7 天分别对比上一等长周期，当前低于 70% 才提醒。当前请求量达到门槛且匹配率低于 70% 时立即提醒。"/>
       <Form form={form} layout="vertical" onFinish={saveSettings}>
         <Form.Item name="feishuEnabled" label="收入回退飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Form.Item name="coverageFeishuEnabled" label="覆盖率下降飞书通知" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="停用"/></Form.Item>
         <Space wrap align="start" style={{display:'flex'}}><Form.Item name="minRevenue" label="T+1 基准大于（美元）" rules={[{required:true}]}><InputNumber min={0} precision={2} style={{width:180}} prefix="$"/></Form.Item>
           <Form.Item name="minDropPercent" label="回退幅度不低于（%）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}} suffix="%"/></Form.Item></Space>
         <Space wrap align="start" style={{display:'flex'}}><Form.Item name="minCoverageDropPoints" label="覆盖率下降至少（百分点）" rules={[{required:true}]}><InputNumber min={0.01} max={100} precision={2} style={{width:180}}/></Form.Item>
-          <Form.Item name="minCoverageRequests" label="对比两周期各至少请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
+          <Form.Item name="minCoverageRequests" label="低匹配率告警最低请求数" rules={[{required:true}]}><InputNumber min={1} precision={0} style={{width:180}}/></Form.Item></Space>
         <Form.Item name="webhook" label={'飞书机器人 Webhook' + (settings?.webhookConfigured ? '（已配置；留空保持原值）' : '')}><Input.Password placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autoComplete="off"/></Form.Item>
         <Form.Item name="signingSecret" label="签名密钥（可选，留空保持原值）"><Input.Password autoComplete="off"/></Form.Item>
         <Form.Item name="clearSigningSecret" label="清除现有签名密钥" valuePropName="checked"><Switch/></Form.Item>

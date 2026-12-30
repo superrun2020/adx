@@ -90,20 +90,34 @@ func (a *app) runCoverageAlertsAt(ctx context.Context, account map[string]any, n
 }
 
 // Send an immediate alert when a live website receives meaningful traffic but
-// GAM returns zero matched requests. Completed-period alerts remain responsible
-// for the 24-hour, 3-day, 7-day and 30-day comparisons.
+// the match rate is below 70%. Completed-period alerts remain responsible for
+// the 24-hour, 3-day, 7-day and 30-day comparisons.
 func (a *app) runRealtimeZeroMatchAlerts(ctx context.Context, account map[string]any, config regressionConfig, now time.Time, send func(context.Context, string, string, string) error) error {
 	zone := importString(account["rest_network_timezone"])
-	date, err := localGamDateAt(zone, now, 0)
-	if err != nil {
-		return err
+	for _, offset := range []int{0, -1} {
+		date, err := localGamDateAt(zone, now, offset)
+		if err != nil {
+			return err
+		}
+		if err := a.runRealtimeLowMatchForDate(ctx, account, config, date, now, send); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (a *app) runRealtimeLowMatchForDate(ctx context.Context, account map[string]any, config regressionConfig, date string, now time.Time, send func(context.Context, string, string, string) error) error {
+	zone := importString(account["rest_network_timezone"])
 	network := importString(account["network_code"])
 	_, accountKey, err := a.gamMapping(account)
 	if err != nil {
 		return nil
 	}
-	rows, err := queryMaps(a.db, "SELECT domain,SUM(requests) requests,SUM(matched_requests) matched FROM "+dbSQL("revenue_facts", "adx_report_daily")+" WHERE account=? AND report_date=? AND source_file LIKE ? AND domain<>'' GROUP BY domain", accountKey, date, "gam-rest:"+network+":%")
+	rows, err := queryMaps(a.db, "SELECT domain,ad_unit_id,SUM(requests) requests,SUM(matched_requests) matched FROM "+dbSQL("revenue_facts", "adx_report_daily")+" WHERE account=? AND report_date=? AND source_file LIKE ? AND domain<>'' GROUP BY domain,ad_unit_id", accountKey, date, "gam-rest:"+network+":%")
+	if err != nil {
+		return err
+	}
+	archived, err := a.coverageArchivedUnits(ctx, network, now)
 	if err != nil {
 		return err
 	}
@@ -121,12 +135,19 @@ func (a *app) runRealtimeZeroMatchAlerts(ctx context.Context, account map[string
 		channel int64
 	}
 	byChannel := map[int64][]notice{}
+	byDomain := map[string]coverageCount{}
 	for _, row := range rows {
-		count := coverageCount{Requests: int64(numberValue(row["requests"])), Matched: int64(numberValue(row["matched"]))}
-		if count.Requests < config.MinCoverageRequests || count.Matched != 0 {
+		if adUnitID := importString(row["ad_unit_id"]); adUnitID != "" && archived[adUnitID] {
 			continue
 		}
+		count := coverageCount{Requests: int64(numberValue(row["requests"])), Matched: int64(numberValue(row["matched"]))}
 		domain := importString(row["domain"])
+		byDomain[domain] = coverageCount{Requests: byDomain[domain].Requests + count.Requests, Matched: byDomain[domain].Matched + count.Matched}
+	}
+	for domain, count := range byDomain {
+		if count.Requests < config.MinCoverageRequests || coveragePercent(count) >= 70 {
+			continue
+		}
 		owner := channelForGamDomainDate(assignments, date, domain, fallback)
 		if owner <= 0 || !a.exists("SELECT 1 FROM channels WHERE id=? AND status='active' AND internal_only=0", owner) {
 			continue
@@ -162,7 +183,7 @@ func (a *app) runRealtimeZeroMatchAlerts(ctx context.Context, account map[string
 		}
 		lines := []string{"【AdX 匹配率异常】", fmt.Sprintf("账号：%s（%s）", importString(account["name"]), network), "数据日：" + date + "（" + zone + "）", "渠道：" + channelName}
 		for _, item := range pending {
-			lines = append(lines, fmt.Sprintf("%s：请求 %d，匹配 0，匹配率 0.00%%", item.domain, item.count.Requests))
+			lines = append(lines, fmt.Sprintf("%s：请求 %d，匹配 %d，匹配率 %.2f%%", item.domain, item.count.Requests, item.count.Matched, coveragePercent(item.count)))
 		}
 		if err := send(ctx, importString(credential["url"]), importString(credential["secret"]), strings.Join(lines, "\n")); err != nil {
 			for _, item := range pending {

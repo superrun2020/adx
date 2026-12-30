@@ -124,3 +124,41 @@ func TestCoverageDailyRatioUsesAllHoursAndRequestWeights(t *testing.T) {
 		t.Fatal(pair)
 	}
 }
+
+func TestRealtimeCoverageAlertsWhenRequestsAreHighAndMatchRateIsLow(t *testing.T) {
+	a := testApp(t)
+	for _, q := range []string{
+		"INSERT INTO channels(id,name,email) VALUES(1,'Rinser','rinser@low-match.test')",
+		"INSERT INTO upstream_accounts(id,account_key,name,status,soap_account_id) VALUES(1,'acct','Upstream','active',1)",
+		"INSERT INTO soap_accounts(id,name,network_code,credential_ciphertext,created_by,status,rest_network_timezone,rest_channel_id,rest_upstream_account_id,rest_report_name,rest_money_divisor) VALUES(1,'GAM','123','test','test','active','Asia/Singapore',1,1,'networks/123/reports/1',1)",
+		"INSERT INTO gam_domain_channel_assignments(root_domain,channel_id,effective_from,created_by) VALUES('low-match.test',1,'1900-01-01','test')",
+		"INSERT INTO revenue_facts(channel_id,report_date,hour,domain,account,ad_unit,ad_unit_id,requests,matched_requests,source_file) VALUES(1,'2026-12-24',10,'low-match.test','acct','unit','100',1000,120,'gam-rest:123:test')",
+	} {
+		if _, err := a.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cipher, err := a.encryptCredential(map[string]any{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := regressionConfig{CoverageEnabled: true, Ciphertext: cipher, MinCoverageRequests: 100}
+	account, err := a.gamAccount(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sends := 0
+	sender := func(_ context.Context, _, _, message string) error {
+		sends++
+		if !strings.Contains(message, "【AdX 匹配率异常】") || !strings.Contains(message, "请求 1000，匹配 120，匹配率 12.00%") {
+			t.Fatalf("unexpected message: %s", message)
+		}
+		return nil
+	}
+	if err := a.runRealtimeZeroMatchAlerts(context.Background(), account, config, time.Date(2026, 12, 24, 4, 0, 0, 0, time.UTC), sender); err != nil {
+		t.Fatal(err)
+	}
+	if sends != 1 || !a.exists("SELECT 1 FROM coverage_alerts WHERE domain='low-match.test' AND status='sent' AND current_requests=1000 AND current_matched=120") {
+		t.Fatalf("sends=%d", sends)
+	}
+}

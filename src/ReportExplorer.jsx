@@ -25,13 +25,13 @@ const allocationMetrics = [
   ['upstreamSharePercent','上游比例'], ['channelSharePercent','渠道比例'], ['adjustedEcpm','分摊参考 eCPM']
 ];
 const baseMetrics = admin => [
-  ['revenue',admin?'报表流水':'分成后预估收入'], ['ecpm',admin?'eCPM':'分成后 eCPM'], ...trafficMetrics
+  ['revenue',admin?'报表流水':'收入'], ['ecpm',admin?'eCPM':'eCPM'], ...trafficMetrics
 ];
 const reportMetrics = admin => [...baseMetrics(admin), ...(admin ? allocationMetrics : [])];
 const defaultMetrics = admin => admin
   ? ['revenue','ecpm','requests','impressions','clicks','matchRate']
   : baseMetrics(false).map(([key])=>key);
-const allocationStatus = {no_impressions:'无展示',partial:'部分缺单',missing:'待补录付款单',unmatched:'无法匹配账号'};
+const allocationStatus = {no_impressions:'无展示',partial:'部分缺单',missing:'待补录付款单',estimated:'预估',unmatched:'无法匹配账号'};
 import { number, percent as pct } from './formatAmounts.js';
 const defaultFilters = { source:'rest', upstreamAccount:'', channelId:'', advertiser:'', bd:'',
   adUnit:'', adUnitId:'', domain:'', domainMatch:'contains', country:'', hour:'', minRequests:'',
@@ -298,15 +298,16 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     });
     const waiting=row=>row.firstRevenue==null?'缺少基准':'待复查';
     const current=metrics.find(c=>c.dataIndex==='revenue');
-    if(current)Object.assign(current,sortable('revenue',admin?'报表流水':'分成后预估收入','current',
+    if(current)Object.assign(current,sortable('revenue',admin?'报表流水':'收入','current',
       value=><USD value={value} strong/>));
     const status=sortable('dataStatus','数据状态',null,(value,row)=><span className="report-inline">
       <Tag color={value==='已关账'?'blue':value==='有回退'?'orange':'default'}>{value}</Tag>
       {compare && <ReportBasis row={row} admin={admin}/>}
     </span>);
-    if(!compare)return [status,...metrics];
+    if(!compare)return admin ? [status,...metrics] : metrics;
     status.compare=true;
-    return [status,
+    return [
+      ...(admin ? [status] : []),
       sortable('firstRevenue',admin?ledgerLabels.first:'期初快照收入','first',v=><USD value={v} empty="缺少基准"/>),
       sortable('recoveryRevenue',ledgerLabels.gain,'gain',(v,row)=><USD signed value={row.firstRevenue==null?null:v} empty={waiting(row)}/>),
       sortable('rollbackRevenue','快照回退','loss',(v,row)=><span className="report-inline">
@@ -323,7 +324,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
     ...ledgerColumns(dailyLedger,dailySort,value=>{setDailyPage(1);setDailySort(value);})];
   return <Space direction="vertical" size={12} className="page-stack report-explorer">
     <div className="page-heading"><div><Title level={2}>数据报告</Title>
-      <Text type="secondary">{admin?'报表流水为同步或导入的预估收入。月结核减以账单中心的付款单为准。':'收入和 eCPM 均已按生效日分成，流量指标保留原值。最终应付以已下发账单为准。'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
+      <Text type="secondary">{admin?'报表流水为同步或导入的预估收入。月结核减以账单中心的付款单为准。':'收入和 eCPM 显示已分配链接的原始流水，渠道结算金额以已下发账单为准。'}</Text>{cachedRows && <Text type="secondary" style={{marginLeft:10}}>已显示缓存数据{loading ? '，正在更新' : ''}</Text>}</div>
       <Space><Button onClick={()=>setCollapsed(!collapsed)}>{collapsed?'展开筛选':'收起筛选'}</Button><Button icon={<ReloadOutlined/>} loading={loading} onClick={()=>setRefresh(n=>n+1)}>刷新</Button></Space></div>
     {error && <Alert type="error" showIcon message="报表加载失败" description={error}/>}
     <Card className="report-query-card" style={{display:collapsed?"none":undefined}}>
@@ -371,7 +372,7 @@ export default function ReportExplorer({ range, setRange, admin, user }) {
         <Checkbox.Group value={selectedMetrics} options={allocationMetrics.map(([value,label])=>({value,label}))}
           onChange={value=>selectMetrics(value,allocationMetrics)}/></div>}
       {admin && selectedMetrics.includes('adjustedEcpm') && <div className="report-basis-note">
-        分摊参考 eCPM 按账号和月份的付款单核减率计算。Google 未提供域名实扣额，缺少付款单时不计算。
+        分摊参考 eCPM 有付款单时按核减后金额计算，未出账时显示当前快照预估值并标记“预估”。最终结算以正式账单为准。
       </div>}
       <div className="report-query-actions"><Button icon={<FilterOutlined/>} onClick={() => setFilterOpen(true)}>更多筛选</Button>
         {(showLedger || (showDaily && dailyLedger)) && <Checkbox checked={compare} onChange={e=>{

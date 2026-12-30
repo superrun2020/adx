@@ -93,7 +93,7 @@ function MetricCards({ summary, admin }) {
   const pending = !summary;
   const clickRate = ratioPercent(summary?.clicks, summary?.impressions);
   const items = [
-    [admin?'报表预估流水':'分成后预估收入', pending ? '—' : money(summary.revenue), <DollarOutlined />],
+    [admin?'报表预估流水':'收入', pending ? '—' : money(summary.revenue), <DollarOutlined />],
     ...(admin?[
       ['上游预估应付', summary?.upstreamSettlement == null ? '—' : money(summary.upstreamSettlement), <DollarOutlined />],
       ['预估平台留存', summary?.platformProfit == null ? '—' : money(summary.platformProfit), <DollarOutlined />],
