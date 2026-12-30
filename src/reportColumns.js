@@ -2,7 +2,7 @@
 // dimension) on every group, even if it was selected after another dimension.
 const widths = {
   url:156,account:132,channel:78,adUnit:135,adUnitId:96,date:90,advertiser:90,
-  dataSource:76,dataStatus:92,adjustedEcpm:130,revenue:106,ecpm:82,
+  dataStatus:92,adjustedEcpm:130,revenue:106,ecpm:82,
   firstRevenue:115,recoveryRevenue:126,rollbackRevenue:108,diffAmount:118,
   channelRevenue:106,upstreamRevenue:106,grossProfit:108,upstreamSharePercent:85,channelSharePercent:85
 };

@@ -236,6 +236,13 @@ func billShare(part, whole decimal.Decimal) decimal.Decimal {
 }
 
 func populateMonthlyBill(bill *monthlyBill, totals monthlyBillAmounts, lines map[monthlyBillOwner]monthlyBillAmounts) {
+	// From December 2026 the additional settlement factor applies once,
+	// after the configured upstream share, only to automatic monthly bills.
+	factor := decimal.NewFromInt(1)
+	if bill.Month >= "2026-12" {
+		factor = decimal.New(999, -3)
+	}
+	totals.upstream = totals.upstream.Mul(factor)
 	toIDR := func(value decimal.Decimal) decimal.Decimal { return value.Mul(bill.FXRate).Round(2) }
 	bill.Gross, bill.Upstream = toIDR(totals.gross.Round(2)), toIDR(totals.upstream.Round(2))
 	bill.UpstreamPercent = billShare(totals.upstream, totals.gross)
@@ -251,10 +258,16 @@ func populateMonthlyBill(bill *monthlyBill, totals monthlyBillAmounts, lines map
 	})
 	for _, owner := range owners {
 		line := lines[owner]
+		line.payout = line.payout.Mul(factor)
+		line.upstream = line.upstream.Mul(factor)
 		payoutUSD := line.payout.Round(2)
+		localPayout := toIDR(payoutUSD)
+		if bill.Month >= "2026-12" {
+			localPayout = toIDR(line.payout)
+		}
 		bill.Links = append(bill.Links, billLink{Domain: owner.domain, ChannelID: owner.channelID, ChannelName: owner.name,
 			SharePercent: billShare(line.payout, line.upstream), Gross: toIDR(line.gross), Upstream: toIDR(line.upstream),
-			Payout: toIDR(payoutUSD), PayoutUSD: payoutUSD})
+			Payout: localPayout, PayoutUSD: payoutUSD})
 	}
 }
 

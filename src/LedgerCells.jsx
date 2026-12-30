@@ -16,8 +16,8 @@ const hints={
   gap:'日表预估流水减去 GAM 月账单流水（USD），差额不等于月结核减。',
   basis:'T 是账号当地的数据日。点击查看各数据日的快照时间、来源和批次。',
 };
-export function Hint({label,field,report=false}) {
-  const tip=report && field==='first'?'GAM 取账号当地 T+1 最后一次成功抓取的预估金额，导入数据取首次导入值。':
+export function Hint({label,field,report=false,baseline=1}) {
+  const tip=report && field==='first'?'GAM 取账号当地 T+'+baseline+' 最后一次成功抓取的预估金额，导入数据取首次导入值。':
     report && field==='current'?'可比明细按期初快照加净变动计算，另含未参与对比的金额。已关账部分取锁定值。':hints[field];
   return <span className="ledger-heading">{label}{tip && <Tooltip title={tip} trigger={['hover','focus','click']}>
     <button type="button" className="ledger-help" aria-label={label+'说明'}><QuestionCircleOutlined/></button>
@@ -43,7 +43,7 @@ export function ageLabel(min,max=min) {
 export function ReportBasis({row,admin}) {
   const {firstAtMin,firstAtMax,firstBatchMin,firstBatchMax,baselineOrigins}=row;
   const mixed=baselineOrigins?.includes('import');
-  const label=row.firstRevenue==null?'缺少基准':mixed?(baselineOrigins==='import'?'首次导入':'混合基准'):'T+1';
+  const label=row.firstRevenue==null?'缺少基准':mixed?(baselineOrigins==='import'?'首次导入':'混合基准'):'T+'+(row.baselineDay||1);
   const comparison=row.firstRevenue==null?'缺少基准':row.rollbackRevenue==null?'待复查':
     row.baselineIncomplete||Number(row.baselineOnly)>0?'部分可比':'';
   const info=<div className="snapshot-tip">

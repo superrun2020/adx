@@ -126,3 +126,8 @@
   .ant-select-dropdown .ant-select-item-option { min-height: 42px; }
   .app-shell .header-actions { gap: 6px; }
 }
+
+/* Keep the gap inside the option so virtual lists measure its full height. */
+body .ant-select-dropdown .ant-select-item-option {min-height:42px;padding-block:8px;border-block:3px solid transparent;background-clip:padding-box}
+body .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item + .ant-dropdown-menu-item {margin-block-start:5px}
+body .ant-select-dropdown .rc-virtual-list-holder-inner {padding-inline:3px}

@@ -5,6 +5,7 @@ import {billingState,movement} from './ledgerAmounts.js';
 import {AccountLedger,BillBasis,LedgerValue, MonthTitle, ReconciliationControls} from './BillReconciliation.jsx';
 import { Popconfirm, Alert, Button, Card, DatePicker, Empty, Form, Input, Modal, Select, Segmented, Space, Statistic, Tag, Tooltip, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
+import SettlementSheet from './SettlementSheet.jsx';
 import BillSource from './BillSource.jsx';
 import { CheckOutlined, FileTextOutlined, ReloadOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -303,7 +304,7 @@ function AdminBillView({month, setMonth, refreshLinks,linkRefresh}) {
   const [bills, setBills] = useState([]);
   const [channelBills, setChannelBills] = useState([]);
   const [sourceBill,setSourceBill]=useState(null);
-  const [section,setSection]=useState('accounts');
+  const [section,setSection]=useState('sheet');
   const [before,setBefore]=useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -338,7 +339,7 @@ function AdminBillView({month, setMonth, refreshLinks,linkRefresh}) {
       if (id === sequence.current) setLoading(false);
     }
   };
-  useEffect(() => { void load(); return () => { sequence.current++; pending.current?.abort(); }; }, [month]);
+  useEffect(() => { setBills([]);setChannelBills([]);setRecon(null);void load(); return () => { sequence.current++; pending.current?.abort(); }; }, [month]);
 
   const dispatchBill = async row => {
     try {
@@ -442,7 +443,7 @@ function AdminBillView({month, setMonth, refreshLinks,linkRefresh}) {
     platformProfit:Number(link.upstream) - Number(link.payout),
   })));
   return <Space direction="vertical" size={10} className="page-stack billing-center">
-    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按账号核对月报和付款单，再按渠道分成结算</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); refreshLinks(); }}>刷新</Button></Space></div>
+    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">先核对付款单，再按渠道分摊。顶部为应计金额，总表另列实际收付款。</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); refreshLinks(); }}>刷新</Button></Space></div>
     {recon?.locked && bills.some(b=>!b.paymentStatement) && <Alert type="warning" showIcon message="历史账期已锁定，缺少付款单。保留已下发金额，不推算核减。"/>}
     {loadError ? <Alert showIcon type="error" message="账单读取失败，请刷新重试"/>:
       <Alert showIcon type={['部分出账','待核对','尚未生成'].includes(status)?'warning':'info'}
@@ -454,13 +455,14 @@ function AdminBillView({month, setMonth, refreshLinks,linkRefresh}) {
     </div>
     <div className="billing-sections">
       <Segmented aria-label="账单分类" value={section} onChange={setSection} options={[
-        {label:'账号对账',value:'accounts'}, {label:'域名明细',value:'domains'},
+        {label:'结算总表',value:'sheet'}, {label:'账号对账',value:'accounts'}, {label:'域名明细',value:'domains'},
         {label:'渠道下发',value:'channels'}, {label:'快照与调账',value:'ledger'}, {label:'本月链接',value:'links'},
       ]}/>
       <span className="bill-progress"><span>已录付款单</span> <b>{bills.filter(b=>b.paymentStatement).length} / {bills.length}</b></span>
     </div>
     {section==='links' && <CurrentBillingLinks refreshKey={linkRefresh}/>}
-    {section==='accounts' && !bills.length && recon && <AccountLedger data={recon} month={billMonthLabel} period={month} bills={bills} loadError={loadError}/>}
+    {section==='sheet' && bills.length>0 && <SettlementSheet key={month} bills={bills} channels={channelBills} month={month} reload={load} openAccounts={()=>setSection('accounts')}/>}
+    {['accounts','sheet'].includes(section) && !bills.length && recon && <AccountLedger data={recon} month={billMonthLabel} period={month} bills={bills} loadError={loadError}/>}
     {section==='accounts' && bills.length>0 && <>
     <Card className="bill-payment-card" title={<MonthTitle title="付款单核减对账" month={billMonthLabel}/>}>
       <Text type="secondary" className="billing-workflow-note">付款单由运营按账号和账期录入。2–9 日核减仅供参考，结算只扣整月核减一次。</Text>

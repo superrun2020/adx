@@ -47,6 +47,9 @@ func (a *app) channelReportAdUnits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	source := dbSQL("revenue_facts", "adx_report_daily")
+	if mysqlBackend && strings.TrimSpace(q.Get("country")) == "" {
+		source = "adx_unit_daily"
+	}
 	if raw := q.Get("hour"); raw != "" {
 		hour, err := strconv.Atoi(raw)
 		if err != nil || hour < 0 || hour > 23 {

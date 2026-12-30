@@ -52,6 +52,10 @@ type billLink struct {
 }
 
 type monthlyBill struct {
+	Cash          map[int64]cashRecord `json:"cash,omitempty"`
+	Allocation    []settlementRow      `json:"allocation,omitempty"`
+	AccountStatus string               `json:"accountStatus,omitempty"`
+
 	HasSource         bool              `json:"hasSource"`
 	Ledger            *ledgerAmounts    `json:"ledger,omitempty"`
 	AfterDeduction    *afterDeduction   `json:"afterDeduction,omitempty"`
@@ -345,6 +349,10 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := stmts.Err(); err != nil {
+		a.billingError(w, err)
+		return
+	}
+	if err = readSettlementCash(ctx, tx, month, byID); err != nil {
 		a.billingError(w, err)
 		return
 	}

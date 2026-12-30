@@ -80,6 +80,15 @@ func TestReportAndMonitorUseSamePublisherDay(t *testing.T) {
 	exec("INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,revenue,source_file) VALUES(1,'2026-11-30','x.test','x.test','acct','banner',110,'gam-rest:123:test')")
 	pull(5, "2026-12-07", 110)
 	check(100.0, 0.0, 10.0, 110)
+	for day, want := range map[string]any{"3": 80.0, "7": 110.0, "15": nil} {
+		r := httptest.NewRequest("GET", "/api/reports?start=2026-11-30&end=2026-11-30&dimensions=url&baselineDay="+day, nil)
+		w := httptest.NewRecorder()
+		a.reports(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user{Role: "admin"})))
+		var v struct{ Items []map[string]any }
+		if json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Items) != 1 || v.Items[0]["firstRevenue"] != want {
+			t.Fatal(day, w.Body.String())
+		}
+	}
 	exec("INSERT INTO revenue_facts(channel_id,report_date,url,domain,account,ad_unit,revenue,source_file) VALUES(1,'2026-11-30','y.test','y.test','acct','banner',10,'gam-rest:123:test')")
 	pull(6, "2026-12-08", 90)
 	check(100.0, 10.0, -10.0, 100)

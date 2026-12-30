@@ -188,6 +188,11 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		return
 	}
 	ledger := supportsDailyLedger(q, dimensions)
+	baseline, valid := validPage(q.Get("baselineDay"), 1, 30)
+	if !valid {
+		writeError(w, 400, "invalid_baseline_day")
+		return
+	}
 	ledgerSorts := map[string]string{
 		"firstRevenue":    "CASE WHEN baselineCount>0 THEN firstRevenue END",
 		"rollbackRevenue": "CASE WHEN comparedCount>0 THEN rollbackRevenue END",
@@ -379,6 +384,12 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	var sourceArgs []any
 	if mysqlBackend {
 		source, sourceArgs = groupedReportSource(q, dimensions, start, end)
+		// This report needs neither the original row-weighted admin rates
+		// nor country, hour or unit ID. Keep the unit name for share rules.
+		if ledger && !isAdmin {
+			source = "(SELECT u.*, '' ad_unit_id, 1 factRows FROM adx_unit_daily u WHERE u.report_date BETWEEN ? AND ?) rf"
+			sourceArgs = []any{start, end}
+		}
 	}
 	if isAdmin {
 		upstream := upstreamShareSQL("rf")
@@ -395,6 +406,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	channelJoin := ""
 	if isAdmin && (slices.Contains(dimensions, "channel") || q.Get("channelId") != "" || q.Get("drill") != "") {
 		channelJoin = " LEFT JOIN channels c ON c.id=" + factSettlementOwnerSQL("rf") + " AND c.status NOT IN ('sync_only','deleted')"
+	}
+	if mysqlBackend && isAdmin {
+		channelJoin = " LEFT JOIN link_metadata assignment ON assignment.network_code=" + factNetworkSQL("rf") + " AND assignment.domain=rf.domain AND assignment.channel_assigned=1" + channelJoin
 	}
 	includeSummary := !export && q.Get("summary") == "1"
 	statementJoin := " LEFT JOIN adx_payment_statements ps ON ps.network_code=" + factNetworkSQL("rf") + " AND ps.bill_month=SUBSTR(rf.report_date,1,7) AND ps.gross>0 AND ps.monthly_deduction BETWEEN 0 AND ps.gross "
@@ -416,7 +430,12 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		source = ledgerReportSource(source)
 		sourceArgs = append([]any{start, end}, append(sourceArgs, start, end)...)
 		from := " FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id WHERE " + strings.Join(where, " AND ")
-		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary, u.ChannelID.Int64)
+		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary, u.ChannelID.Int64, baseline)
+	}
+	if mysqlBackend && isAdmin {
+		// Resolve the unique settlement link once per row. The joins, payout
+		// rules and weighted share columns all use the same effective owner.
+		grouped = strings.ReplaceAll(grouped, factSettlementOwnerSQL("rf"), "(CASE WHEN assignment.network_code IS NULL THEN rf.channel_id WHEN assignment.channel_start_date>rf.report_date THEN 0 ELSE COALESCE(assignment.channel_id,0) END)")
 	}
 	grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows"
 	if includeSummary {
@@ -515,6 +534,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		row["domainType"] = kind
 		if ledger {
 			reportLedgerFields(row, revenue)
+			row["baselineDay"] = baseline
 		}
 		if _, present := row["adUnit"]; present {
 			row["adUnitArchived"] = isArchivedReportUnit(row, archivedUnits)
@@ -552,6 +572,9 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		if ledger && q.Get("ledger") == "1" {
 			columns = append(columns, "firstRevenue", "diffAmount", "rollbackRevenue", "postRollbackRevenue", "dataStatus")
+			if q.Has("baselineDay") {
+				columns = append(columns, "baselineDay")
+			}
 			if q.Get("breakdown") == "1" {
 				columns = append(columns, "recoveryRevenue", "uncomparedAmount")
 			}

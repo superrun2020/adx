@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS adx_bill_cash (
+ bill_id BIGINT NOT NULL, channel_id BIGINT NOT NULL,
+ amount DECIMAL(20,2) NOT NULL, memo VARCHAR(240) NOT NULL,
+ updated_by VARCHAR(255) NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(bill_id,channel_id), CHECK(amount>=0)
+);

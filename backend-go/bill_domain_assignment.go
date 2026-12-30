@@ -162,6 +162,16 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 	if err != nil {
 		return err
 	}
+	var policy string
+	if len(bills) > 0 && month >= "2026-12" {
+		for _, q := range []string{"SELECT id,share_percent,status,internal_only,name FROM channels ORDER BY id", "SELECT id,share_percent,status,account_key FROM upstream_accounts ORDER BY id", "SELECT * FROM channel_share_versions ORDER BY id", "SELECT * FROM channel_share_rules ORDER BY id", "SELECT * FROM channel_domain_share_rules ORDER BY id", "SELECT * FROM upstream_share_versions ORDER BY id"} {
+			values, e := queryMaps(tx, q)
+			if e != nil {
+				return e
+			}
+			policy += marshalText(values)
+		}
+	}
 	for _, b := range bills {
 		owners, err := readBillingOwners(ctx, tx, b.network)
 		if err == sql.ErrNoRows {
@@ -175,6 +185,9 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 			return err
 		}
 		stamp := billOwnerStamp(owners)
+		if policy != "" {
+			stamp = sha256Hex(stamp + policy)
+		}
 		if version > 0 {
 			stamp = sha256Hex(fmt.Sprintf("%s:%d", stamp, version))
 		}
@@ -202,14 +215,14 @@ func refreshBillMonthTx(ctx context.Context, tx *sql.Tx, month string) error {
 		if err != nil {
 			return err
 		}
-		bill := monthlyBill{FXRate: b.rate}
+		bill := monthlyBill{Month: month, FXRate: b.rate}
 		populateMonthlyBill(&bill, totals, byOwner)
 		var gross, upstream decimal.Decimal
 		if err := tx.QueryRowContext(ctx, "SELECT gross,upstream FROM adx_monthly_bills WHERE id=?", b.id).Scan(&gross, &upstream); err != nil {
 			return err
 		}
 		if !gross.Equal(bill.Gross) || !upstream.Equal(bill.Upstream) {
-			if len(revised) == 0 {
+			if len(revised) == 0 && (!gross.Equal(bill.Gross) || policy == "") {
 				return fmt.Errorf("bill %d source totals changed", b.id)
 			}
 			if _, err = tx.ExecContext(ctx, "UPDATE adx_monthly_bills SET gross=?,upstream=?,upstream_percent=? WHERE id=?", bill.Gross, bill.Upstream, bill.UpstreamPercent, b.id); err != nil {

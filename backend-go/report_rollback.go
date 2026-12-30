@@ -58,7 +58,7 @@ func nextDaySQL(statDate string) string {
 
 // Collapse to the journal grain before joining next-day observations. Both the
 // window totals and the export then use the same filtered groups as the list.
-func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue string, admin, summary bool, channelID int64) string {
+func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue string, admin, summary bool, channelID int64, baseline int) string {
 	names := []string{}
 	for _, key := range dimensions {
 		if key == "channel" {
@@ -109,7 +109,9 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 		// The T+1 mix of units and rates can differ from today's mix.
 		first = "CASE WHEN d.ledgerKind='I' THEN l.first_channel_settlement ELSE ref.payout END"
 	}
-	ranked := rankedRevenuePulls("revenue_daily_keys", "k.stat_date BETWEEN ? AND ? AND s.pull_date="+nextDaySQL("k.stat_date"))
+	day := strconv.Itoa(baseline)
+	target := dbSQL("date(k.stat_date,'+"+day+" day')", "DATE_ADD(k.stat_date,INTERVAL "+day+" DAY)")
+	ranked := rankedRevenuePulls("revenue_daily_keys", "k.stat_date BETWEEN ? AND ? AND s.pull_date="+target)
 	delta := "CASE WHEN (d.ledgerKind='I' AND l.latest_id<>l.first_id) OR l.pull_date>ref.pullDate THEN ROUND((" + value + ")-(" + first + "),9) END"
 	return "WITH ranked AS (" + ranked + "), daily AS (SELECT " + strings.Join(selects, ",") + ",rf.report_date ledgerDate,rf.account ledgerAccount," + mappedDomainSQL("rf") + " ledgerDomain," + owner + ` ledgerChannel,
  CASE WHEN rf.source_file LIKE 'gam-rest:%' THEN 'G' ELSE 'I' END ledgerKind,

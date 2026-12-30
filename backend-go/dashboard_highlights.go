@@ -60,7 +60,7 @@ func (a *app) queryDashboardHighlights(periods []dashboardAccountPeriod, month b
 	if scope > 0 {
 		if channel {
 			source = groupedChannelFacts(where, alias)
-			where = channelDomainScopeSQL(alias, scope)
+			where = dashboardDomainScopeSQL(alias, scope)
 		} else {
 			where += " AND " + alias + ".channel_id=?"
 			args = append(args, scope)

@@ -133,3 +133,13 @@
   .bill-checkpoints .ant-table-tbody .ant-table-cell {padding-inline:4px;white-space:nowrap}
   .bill-checkpoints .ledger-money {display:inline-block;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;max-width:100%;white-space:nowrap}
 }
+
+.settlement-grid{width:100%;table-layout:fixed;border-collapse:collapse;font-size:clamp(11px,.75vw,13px);font-variant-numeric:tabular-nums;color:#243657}
+.settlement-grid :is(td,th){text-align:right;padding:9px 4px;white-space:nowrap;border-bottom:1px solid #e7edf5}
+.settlement-grid :is(th,tfoot td){background:#f3f7fc;color:#284473;font-weight:600}
+.settlement-grid :first-child:is(th,td){text-align:left;width:9%}
+.settlement-grid td:nth-child(2){overflow:hidden;text-overflow:ellipsis}
+.settlement-grid tbody tr:hover{background:#f9fbfe}
+.settlement-grid .ant-btn{font-size:inherit;padding:0;height:auto}
+.cash-note{color:#586c8a;margin-top:8px;font-size:12px}
+@media(max-width:1500px){.settlement-grid{font-size:11px}.settlement-grid :is(td,th){padding:8px 1px}}

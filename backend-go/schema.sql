@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS gam_ad_unit_creations (
   created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, published_at TEXT,
   UNIQUE(network_code,ad_unit_code), FOREIGN KEY(gam_account_id) REFERENCES soap_accounts(id)
 );
+CREATE TABLE IF NOT EXISTS adx_bill_cash (
+ bill_id BIGINT NOT NULL, channel_id BIGINT NOT NULL,
+ amount DECIMAL(20,2) NOT NULL, memo VARCHAR(240) NOT NULL,
+ updated_by VARCHAR(255) NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(bill_id,channel_id), CHECK(amount>=0)
+);
 CREATE TABLE IF NOT EXISTS adx_payment_statements (
   network_code VARCHAR(32) NOT NULL,
   bill_month CHAR(7) NOT NULL,

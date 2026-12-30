@@ -83,7 +83,7 @@ func numberValue(value any) float64 {
 // individual URLs before applying the same rules to each site's daily revenue.
 func groupedChannelFacts(where, alias string) string {
 	if mysqlBackend {
-		return "(SELECT * FROM adx_unit_daily rf WHERE " + where + ") " + alias
+		return "(SELECT rf.*, " + mappedDomainSQL("rf") + " scope_site, " + factNetworkSQL("rf") + " scope_network FROM adx_unit_daily rf WHERE " + where + " LIMIT 18446744073709551615) " + alias
 	}
 	return "(SELECT rf.report_date,rf.source_file,rf.account,rf.ad_unit,rf.domain,rf.channel_id," +
 		"SUM(rf.revenue) revenue,SUM(rf.requests) requests,SUM(rf.matched_requests) matched_requests," +
@@ -131,7 +131,7 @@ func (a *app) dashboard(w http.ResponseWriter, r *http.Request) {
 	if scope > 0 {
 		if u.Role == "channel" {
 			source = groupedChannelFacts(where, "revenue_facts")
-			where = channelDomainScopeSQL("revenue_facts", scope)
+			where = dashboardDomainScopeSQL("revenue_facts", scope)
 		} else {
 			where += " AND channel_id=?"
 			args = append(args, scope)

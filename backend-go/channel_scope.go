@@ -88,8 +88,24 @@ func factNetworkSQL(alias string) string {
 	return "CASE WHEN " + source + " LIKE 'gam-rest:%' THEN substr(" + source + ",10,instr(substr(" + source + ",10)||':',':')-1) ELSE '' END"
 }
 
+func dashboardDomainScopeSQL(alias string, channelID int64) string {
+	s := channelDomainScopeSQL(alias, channelID)
+	if !mysqlBackend {
+		return s
+	}
+	return strings.NewReplacer(mappedDomainSQL(alias), alias+".scope_site", factNetworkSQL(alias), alias+".scope_network").Replace(s)
+}
 func channelDomainScopeSQL(alias string, channelID int64) string {
-	return "COALESCE(" + channelDomainOwnerAtSQL(mappedDomainSQL(alias), alias+".report_date", factNetworkSQL(alias)) + "," + alias + ".channel_id)=" + strconv.FormatInt(channelID, 10)
+	domain, network := mappedDomainSQL(alias), factNetworkSQL(alias)
+	owner := channelDomainOwnerAtSQL(domain, alias+".report_date", network)
+	if mysqlBackend {
+		// An exact explicit assignment wins over every parent, legacy link
+		// and dated root. Resolve it on the unique (network,domain) key.
+		// Explicitly unassigned and not-yet-effective links must return 0.
+		exact := "(SELECT CASE WHEN x.channel_start_date>" + alias + ".report_date THEN 0 ELSE COALESCE(x.channel_id,0) END FROM link_metadata x WHERE x.network_code=" + network + " AND x.domain=LOWER(TRIM(TRAILING '.' FROM SUBSTRING_INDEX(" + domain + ",'/',1))) COLLATE utf8mb4_0900_as_ci AND x.channel_assigned=1 LIMIT 1)"
+		owner = exact + "," + owner
+	}
+	return "COALESCE(" + owner + "," + alias + ".channel_id)=" + strconv.FormatInt(channelID, 10)
 }
 
 func channelRuleShareForSQL(alias string, channelID int64) string {
