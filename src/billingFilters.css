@@ -172,3 +172,10 @@
 .allocation-heading{display:flex;align-items:center;justify-content:space-between;margin:14px 0 10px}
 @media(max-width:1250px){.close-grid :is(th,td){padding-inline:2px}.close-links{gap:4px;flex-wrap:wrap}.close-grid .ledger-money{font-size:10px}}
 @media(max-width:850px){.close-ledger .ant-card-body{overflow:auto}.close-grid{min-width:870px}.close-data{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.close-ledger .ant-card-head-title {white-space:normal}
+.bill-title-rate,.bill-rates,.bill-rate{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.bill-title-rate{gap:16px}
+.bill-rate{font-size:12px;font-weight:400;color:#536889;font-variant-numeric:tabular-nums}
+.bill-rate strong{font-weight:600;color:#214d9b}
+.bill-rate>span{color:#60728b}

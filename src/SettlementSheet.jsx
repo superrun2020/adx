@@ -15,6 +15,25 @@ const cell=(title,key,usd=false)=>[title,r=>format(r[key],usd),key,usd];
 const account=['GAM 账号',r=><Tooltip title={r.b.gamAccountName+' · 1 USD = '+r.b.fxRate+' '+r.b.currency}><b>{r.b.networkCode}</b></Tooltip>];
 const channel=['渠道',r=><Tooltip title={r.name}>{r.name}</Tooltip>];
 
+const rateFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:8});
+function BillRates({bills}){
+ const grouped=new Map();
+ for(const b of bills){
+  const rate=Number(b.fxRate);
+  if(!b.currency||!Number.isFinite(rate)||rate<=0)continue;
+  const key=[b.currency,rate,b.fxDate].join('/');
+  if(!grouped.has(key))grouped.set(key,{rate,currency:b.currency,date:b.fxDate,codes:[]});
+  grouped.get(key).codes.push(b.networkCode);
+ }
+ if(!grouped.size)return <span className="bill-rate">结算汇率待出账</span>;
+ return <div className="bill-rates">{[...grouped].map(([key,{rate,currency,date,codes}])=>
+  <span key={key} className="bill-rate">
+   {codes.length===bills.length?'结算汇率':codes.join('、')}
+   <strong>1 USD = {rateFormat.format(rate)} {currency}</strong>
+   <span>{date?'ECB · '+date:'手动录入'}</span>
+  </span>)}</div>;
+}
+
 function Grid({columns,rows}){
  return <table className="settlement-grid"><thead><tr>{columns.map(([t])=><th key={t}>{t}</th>)}</tr></thead>
  <tbody>{rows.map(r=><tr key={r.id}>{columns.map(([t,f])=><td key={t}>{f(r)}</td>)}</tr>)}</tbody>
@@ -84,7 +103,7 @@ export default function SettlementSheet({bills,channels,month,reload,recon,loadi
  const original=v=>v==null?'—':currency+' '+amount(v);
  const pct=v=>s&&Number(s.gross)>0?' · '+Number((Number(v)*100/Number(s.gross)).toFixed(4))+'%':'';
  const data=movement(selected?.ledger);
- return <><Card className="close-ledger" title={'月度对账 · '+month+'（USD）'} extra={<Button type="link" size="small" onClick={()=>setRules(true)}>计算口径</Button>}>
+ return <><Card className="close-ledger" title={<div className="bill-title-rate"><span>月度对账 · {month}（USD）</span><BillRates bills={bills}/></div>} extra={<Button type="link" size="small" onClick={()=>setRules(true)}>计算口径</Button>}>
  {lines.length?<table aria-label="月度对账" className="close-grid">
  <thead><tr><th rowSpan={2}>GAM 账号</th><th colSpan={3}>日表快照</th><th colSpan={3}>付款单</th><th colSpan={3}>核减后分成</th><th rowSpan={2}>操作</th></tr>
  <tr>{['首次留存','净变动','有效流水','核减前','整月核减','净收入','我方应收','渠道应付','我方留存'].map(t=><th key={t}>{t}</th>)}</tr></thead>
@@ -103,7 +122,7 @@ export default function SettlementSheet({bills,channels,month,reload,recon,loadi
  {selected&&<Drawer title={month+' · '+selected.code+' 对账明细'} width="min(1200px,96vw)" open onClose={()=>setFocus(null)}
  extra={<Space>{editDeduction(b)}{b?.hasSource&&<Button onClick={()=>openSource(b)}>查看月报域名</Button>}</Space>}>
  <div className="close-data">
- {b&&<>{[['账户状态',({active:'正常',removed:'已移除',disabled:'停用'}[b.accountStatus]||b.accountStatus||'待核对')],['账单汇率','1 USD = '+b.fxRate+' '+currency],['汇率日期',b.fxDate||b.settlementDate],['上游比例',Number(b.upstreamPercent)+'%'],
+ {b&&<>{[['账户状态',({active:'正常',removed:'已移除',disabled:'停用'}[b.accountStatus]||b.accountStatus||'待核对')],['账单汇率','1 USD = '+b.fxRate+' '+currency],['汇率日期',b.fxDate||'手动录入，未记录取价日'],['上游比例',Number(b.upstreamPercent)+'%'],
  ['月报流水',original(b.gross)],['付款单收入',original(s?.gross)],['付款单减月报',original(diff(s?.gross,b.gross))],['2–9 日核减（参考）',original(s?.early)+pct(s?.early)],
  ['整月核减',original(s?.monthly)+pct(s?.monthly)],['核减后净额',original(detail.net)],['Google 已付',cashButton(detail,0,'Google 已付 · '+currency,detail.received)],['未结算 / 超额',format(detail.outstanding)+' / '+format(detail.over)],
  ['核减前上游',original(b.upstream)],['核减后上游',original(b.afterDeduction?.upstream)],['渠道应付',original(b.afterDeduction?.channel)],['应计留存',original(b.afterDeduction?.retained)]].map(([k,v])=><div key={k}><span>{k}</span><strong>{v}</strong></div>)}</>}

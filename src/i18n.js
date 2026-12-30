@@ -7,6 +7,9 @@ let loading;
 let activeLocale;
 const originals = new WeakMap();
 const overrides = {
+  '结算汇率待出账':'Rate pending billing',
+  '手动录入，未记录取价日':'Manual rate, date not recorded',
+  '结算汇率':'Settlement rate',
   "报表流水为同步或导入的预估收入。月结核减以账单中心的付款单为准。":"Reported revenue is an estimate. Monthly deductions follow the payment statement in Billing.",
   "收入和 eCPM 均已按生效日分成，流量指标保留原值。最终应付以已下发账单为准。":"Revenue and eCPM reflect your share on each date. Traffic counts stay unchanged. Issued bills determine the final amount.",
   "分摊参考 eCPM 按账号和月份的付款单核减率计算。Google 未提供域名实扣额，缺少付款单时不计算。":"Allocated eCPM uses each account’s monthly statement rate. It requires complete statements and does not measure site-level deductions.",
