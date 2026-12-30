@@ -99,16 +99,40 @@ func (a *app) billSnapshotRows(w http.ResponseWriter, r *http.Request, month str
 		filter += " AND l.account_id=?"
 		args = append(args, q.Get("account"))
 	}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT l.stat_date statDate,l.site_domain domain,c.name channel,
- s.raw_revenue firstAmount,eff.raw_revenue currentAmount,f.origin,f.id batchId,f.pulled_at pulledAt,
- v.id currentBatchId,v.pulled_at currentAt,v.origin currentOrigin,`+snapshotAgeSQL("s.pull_date", "l.stat_date")+` firstDay,`+snapshotAgeSQL("eff.pull_date", "l.stat_date")+` currentDay,
- COUNT(*) OVER() totalRows FROM revenue_daily_keys l
- JOIN revenue_raw_snapshots s ON s.id=l.first_id JOIN revenue_pull_batches f ON f.id=s.pull_batch_id
- JOIN revenue_raw_snapshots eff ON eff.id=l.latest_id JOIN revenue_pull_batches v ON v.id=eff.pull_batch_id
+	if day := q.Get("statDate"); day != "" {
+		if _, e := time.Parse(time.DateOnly, day); e != nil || !strings.HasPrefix(day, month+"-") {
+			writeError(w, 400, "invalid_snapshot_filter")
+			return
+		}
+		filter += " AND l.stat_date=?"
+		args = append(args, day)
+	}
+	// Page keys before ranking. One checkpoint is the last successful observation
+	// on that exact account-local day, not the maximum dollar amount or a fill.
+	ranked := rankedRevenuePulls("page_keys", snapshotAgeSQL("s.pull_date", "k.stat_date")+" IN (1,3,7,15,30)")
+	rows, err := a.db.QueryContext(r.Context(), `WITH page_keys AS (
+ SELECT l.*,COUNT(*) OVER() totalRows FROM revenue_daily_keys l
  LEFT JOIN upstream_accounts u ON u.account_key=l.account_id LEFT JOIN soap_accounts sa ON sa.id=u.soap_account_id
+ WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND COALESCE(sa.network_code,l.account_id)=?`+filter+`
+ ORDER BY l.stat_date DESC,l.site_domain,l.channel_id,l.first_id LIMIT 40 OFFSET ?
+ ), ranked AS (`+ranked+`), stages AS (
+ SELECT keyId,MAX(CASE WHEN ageDays=1 THEN amount END) day1,
+ MAX(CASE WHEN ageDays=3 THEN amount END) day3, MAX(CASE WHEN ageDays=7 THEN amount END) day7,
+ MAX(CASE WHEN ageDays=15 THEN amount END) day15, MAX(CASE WHEN ageDays=30 THEN amount END) day30
+ FROM ranked WHERE dayRank=1 GROUP BY keyId
+ )
+ SELECT l.first_id rowId,l.totalRows,l.stat_date statDate,l.site_domain domain,c.name channel,
+ s.raw_revenue firstAmount,eff.raw_revenue currentAmount,f.origin,f.id batchId,f.pulled_at pulledAt,
+ observed.raw_revenue observedAmount,observed.pull_date observedDate,
+ dates.day1,dates.day3,dates.day7,dates.day15,dates.day30,
+ CASE WHEN `+snapshotAgeSQL("eff.pull_date", "l.stat_date")+`>1 THEN ROUND(eff.raw_revenue-dates.day1,9) END changeFromDay1,
+ v.id currentBatchId,v.pulled_at currentAt,v.origin currentOrigin,`+snapshotAgeSQL("s.pull_date", "l.stat_date")+` firstDay,`+snapshotAgeSQL("eff.pull_date", "l.stat_date")+` currentDay
+ FROM page_keys l JOIN revenue_raw_snapshots s ON s.id=l.first_id JOIN revenue_pull_batches f ON f.id=s.pull_batch_id
+ JOIN revenue_raw_snapshots eff ON eff.id=l.latest_id JOIN revenue_pull_batches v ON v.id=eff.pull_batch_id
+ JOIN revenue_raw_snapshots observed ON observed.id=l.observed_id
+ LEFT JOIN stages dates ON dates.keyId=l.first_id
  LEFT JOIN channels c ON c.id=l.channel_id
- WHERE l.source_kind='G' AND l.stat_date BETWEEN ? AND ? AND COALESCE(sa.network_code,l.account_id)=?`+filter+
-		" ORDER BY l.stat_date DESC,l.site_domain,l.channel_id,l.first_id LIMIT 40 OFFSET ?", append(args, (page-1)*40)...)
+ ORDER BY l.stat_date DESC,l.site_domain,l.channel_id,l.first_id`, append(args, (page-1)*40)...)
 	if err != nil {
 		a.billingError(w, err)
 		return
@@ -149,6 +173,15 @@ func readBillLedger(ctx context.Context, tx *sql.Tx, b *monthlyBill) error {
 		return err
 	}
 	defer rows.Close()
+	type ownerKey struct {
+		domain  string
+		channel int64
+	}
+	links := make(map[ownerKey]*billLink, len(b.Links))
+	for i := range b.Links {
+		link := &b.Links[i]
+		links[ownerKey{link.Domain, link.ChannelID}] = link
+	}
 	for rows.Next() {
 		var domain string
 		var channel int64
@@ -177,10 +210,8 @@ func readBillLedger(ctx context.Context, tx *sql.Tx, b *monthlyBill) error {
 		sum.Observed = sum.Observed.Add(m.Observed)
 		sum.Days += m.Days
 		sum.BaselineOnly += m.BaselineOnly
-		for i := range b.Links {
-			if b.Links[i].ChannelID == channel && b.Links[i].Domain == domain {
-				b.Links[i].Ledger = &m
-			}
+		if link := links[ownerKey{domain, channel}]; link != nil {
+			link.Ledger = &m
 		}
 	}
 	return rows.Err()

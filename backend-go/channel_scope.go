@@ -100,7 +100,12 @@ func channelRuleShareAtSQL(alias, id string) string {
 	return channelRuleShareForDomainSQL(alias, id, mappedDomainSQL(alias))
 }
 func channelRuleShareForDomainSQL(alias, id, domain string) string {
-	return channelRuleShareWithFallbackSQL(alias, id, domain, "100")
+	return channelRuleShareWithFallbackSQL(alias, id, domain, configuredChannelShareSQL(id))
+}
+
+// A missing version must never silently turn a partial share into 100%.
+func configuredChannelShareSQL(id string) string {
+	return "COALESCE((SELECT ch.share_percent FROM channels ch WHERE ch.id=" + id + " AND ch.status NOT IN ('sync_only','deleted') AND ch.internal_only=0),0)"
 }
 func channelRuleShareWithFallbackSQL(alias, id, domain, fallback string) string {
 	return "COALESCE(" +

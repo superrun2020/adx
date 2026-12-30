@@ -125,6 +125,12 @@ func TestReportAndMonitorUseSamePublisherDay(t *testing.T) {
 	check(100.0, 10.0, -10.0, 100)
 	detail := billRead("&snapshotNetwork=123&domain=x.test&channelId=1&page=1")
 	snap := detail["items"].([]any)[0].(map[string]any)
+	if snap["day1"] != 100.0 || snap["day3"] != 80.0 || snap["day7"] != 110.0 || snap["day15"] != nil || snap["changeFromDay1"] != -10.0 || snap["observedAmount"] != 50.0 {
+		t.Fatal("wrong day, missing checkpoint or frozen amount", snap)
+	}
+	if filtered := billRead("&snapshotNetwork=123&statDate=2026-11-29&page=1"); filtered["total"] != 0.0 {
+		t.Fatal(filtered)
+	}
 	if detail["total"] != 1.0 || snap["batchId"] != 1.0 || snap["currentAmount"] != 90.0 || snap["firstDay"] != 0.0 || snap["currentDay"] != 8.0 || snap["pulledAt"] == nil {
 		t.Fatal(detail)
 	}

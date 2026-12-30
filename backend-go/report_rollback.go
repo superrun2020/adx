@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -57,7 +58,7 @@ func nextDaySQL(statDate string) string {
 
 // Collapse to the journal grain before joining next-day observations. Both the
 // window totals and the export then use the same filtered groups as the list.
-func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue string, admin, summary bool) string {
+func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue string, admin, summary bool, channelID int64) string {
 	names := []string{}
 	for _, key := range dimensions {
 		if key == "channel" {
@@ -86,6 +87,8 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 		extra = ",SUM(rf.revenue*(" + up + ")/100.0) upstream,SUM((" + up + ")*" + weight + ") upWeight,SUM((" + share + ")*" + weight + ") channelWeight," + facts + " factCount"
 		outer = ",ROUND(SUM(" + frozen("upstream_payable", "upstream") + "),6) upstreamRevenue,ROUND(SUM(d.upWeight)/SUM(d.factCount),2) upstreamSharePercent,ROUND(SUM(d.channelWeight)/SUM(d.factCount),2) channelSharePercent"
 	} else {
+		// Never join a different owner's stored payout after a reassignment.
+		owner = strconv.FormatInt(channelID, 10)
 		value = payout
 	}
 	// Only admins can see internal batch IDs. The T+1 references are
@@ -99,14 +102,15 @@ func linkReportSQL(dimensions, selects, groups []string, from, channelRevenue st
 	if summary {
 		outer += ",SUM(" + value + ") summaryAmount"
 	}
-	outer += adjustedRevenueSQL(value, frozen("impressions", "impressions"))
+	outer += adjustedRevenueSQL(value, frozen("impressions", "impressions"), "d.ledgerKind='G'")
 	// Imports have no GAM calendar. Preserve their original import baseline.
 	first := "CASE WHEN d.ledgerKind='I' THEN l.first_raw_revenue ELSE ref.amount END"
 	if !admin {
-		first = "(CASE WHEN d.ledgerKind='G' AND ref.amount IS NULL THEN NULL WHEN (" + first + ")=0 THEN 0 WHEN (" + gross + ")=0 THEN CASE WHEN d.ledgerKind='I' THEN l.first_channel_settlement ELSE ref.payout END ELSE (" + first + ")*(" + payout + ")/(" + gross + ") END)"
+		// The T+1 mix of units and rates can differ from today's mix.
+		first = "CASE WHEN d.ledgerKind='I' THEN l.first_channel_settlement ELSE ref.payout END"
 	}
 	ranked := rankedRevenuePulls("revenue_daily_keys", "k.stat_date BETWEEN ? AND ? AND s.pull_date="+nextDaySQL("k.stat_date"))
-	delta := "CASE WHEN d.ledgerKind='I' OR l.pull_date>ref.pullDate THEN ROUND((" + value + ")-(" + first + "),9) END"
+	delta := "CASE WHEN (d.ledgerKind='I' AND l.latest_id<>l.first_id) OR l.pull_date>ref.pullDate THEN ROUND((" + value + ")-(" + first + "),9) END"
 	return "WITH ranked AS (" + ranked + "), daily AS (SELECT " + strings.Join(selects, ",") + ",rf.report_date ledgerDate,rf.account ledgerAccount," + mappedDomainSQL("rf") + " ledgerDomain," + owner + ` ledgerChannel,
  CASE WHEN rf.source_file LIKE 'gam-rest:%' THEN 'G' ELSE 'I' END ledgerKind,
  ` + factNetworkSQL("rf") + ` ledgerNetwork,
@@ -142,7 +146,7 @@ func reportLedgerFields(row map[string]any, revenue float64) {
 	} else if locked > 0 {
 		row["dataStatus"] = "部分关账"
 	} else if numberValue(row["rollbackRevenue"]) > 0 {
-		row["dataStatus"] = "已核减"
+		row["dataStatus"] = "有回退"
 	}
 	compared := numberValue(row["comparedCount"])
 	row["baselineIncomplete"] = coverage < count

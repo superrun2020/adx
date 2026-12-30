@@ -2,9 +2,10 @@ import { previousMonth } from './viewReads.js';
 import React, { useEffect, useRef, useState } from 'react';
 import {Hint,USD,ledgerLabels} from './LedgerCells.jsx';
 import {billingState,movement} from './ledgerAmounts.js';
-import {AccountLedger,BillBasis,LedgerValue, MonthTitle, ReconciliationControls, rollbackCell} from './BillReconciliation.jsx';
-import { Popconfirm, Alert, Button, Card, DatePicker, Empty, Form, Input, Modal, Select, Space, Statistic, Tag, Typography, message } from 'antd';
+import {AccountLedger,BillBasis,LedgerValue, MonthTitle, ReconciliationControls} from './BillReconciliation.jsx';
+import { Popconfirm, Alert, Button, Card, DatePicker, Empty, Form, Input, Modal, Select, Segmented, Space, Statistic, Tag, Tooltip, Typography, message } from 'antd';
 import Table from './FitTable.jsx';
+import BillSource from './BillSource.jsx';
 import { CheckOutlined, FileTextOutlined, ReloadOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import NumericSortHeader from './NumericSortHeader.jsx';
@@ -49,7 +50,9 @@ function BillStatus({ status }) {
 }
 
 function BillDetailTable({ items, loading, month, period }) {
-  const [mode,setMode]=useState('ledger');
+  const [mode,setMode]=useState('settlement');
+  const [network,setNetwork]=useState();
+  const networks=Array.from(new Set(items.map(row=>row.networkCode)),value=>({value,label:value}));
   const [sort, setSort] = useState({key:'netPayout', direction:'desc'});
   const [page, setPage] = useState(1);
   const [channelId, setChannelId] = useState();
@@ -64,10 +67,10 @@ function BillDetailTable({ items, loading, month, period }) {
     }).filter(Boolean);
   const visible = items.filter(row => {
     const domain = row.domain.toLowerCase();
-    return (channelId === undefined || row.channelId === channelId) &&
+    return (!network || row.networkCode===network) && (channelId === undefined || row.channelId === channelId) &&
       (!terms.length || terms.some(term => domainMatch === 'exact' ? domain === term : domain.includes(term)));
   });
-  const filtered = channelId !== undefined || terms.length > 0;
+  const filtered = !!network || channelId !== undefined || terms.length > 0;
   const subtotalByCurrency = new Map();
   const subtotalFields = {siteGross:'域名流水', siteUpstream:'上游分摊', payout:'渠道应付'};
   if (filtered) {
@@ -87,7 +90,7 @@ function BillDetailTable({ items, loading, month, period }) {
     platformProfit: row => usdEquivalent(row.platformProfit, row),
     fxRate: row => Number(row.fxRate),
     loss: row => movement(row.ledger).loss,
-    netPayout: row => usdEquivalent(row.netPayout||0,row),
+    netPayout: row => row.netPayout==null?null:usdEquivalent(row.netPayout,row),
   };
   const sorted = visible.sort((a, b) => {
     const left=values[sort.key](a),right=values[sort.key](b);
@@ -101,14 +104,20 @@ function BillDetailTable({ items, loading, month, period }) {
       resetPage();
     }}/>, dataIndex:key, width, align:'right', className:'numeric-sort-column', render,
   });
-  const moneyCell = (value, row, inUSD = usdEquivalent(value, row)) => <>
-    <Text strong>{row.currency} {amount(value)}</Text><br/><Text type="secondary">{usd(inUSD)}</Text>
-  </>;
+  const moneyCell = (value, row, inUSD = usdEquivalent(value, row)) =>
+    <Tooltip title={row.currency+' '+amount(value)+' · '+usd(inUSD)}>
+      <strong tabIndex={0} className="bill-inline">{row.currency} {amount(value)}</strong>
+    </Tooltip>;
   const columns = [
-    { title:'域名', dataIndex:'domain', width:220, render:value => <Text strong copyable>{value}</Text> },
+    { title:'域名', dataIndex:'domain', width:245, render:value => <Text strong className="bill-inline" ellipsis={{tooltip:value}} copyable>{value}</Text> },
     { title:'渠道', dataIndex:'channelName', width:165 },
-    { title:'GAM 账户', width:155, render:(_, row) => <><Text>{row.gamAccountName}</Text><br/><Text type="secondary">{row.networkCode}</Text></> },
-    ...(mode==='ledger'?[
+    { title:'GAM 账户', width:137, render:(_, row) => <Tooltip title={row.gamAccountName}>{row.networkCode}</Tooltip> },
+    ...(mode==='settlement'?[
+      sortable('账单流水','siteGross',(value,row)=>moneyCell(value,row),170),
+      sortable('渠道比例','sharePercent',value=>amount(value)+'%',110),
+      sortable('核减前渠道应付','payout',(value,row)=>moneyCell(value,row,row.payoutUsd),170),
+      sortable('分摊后渠道应付','netPayout',(value,row)=>value==null?(row.hasStatement?'待核对':row.locked?'无付款单记录':'待补录付款单'):moneyCell(value,row),175),
+    ]:mode==='ledger'?[
       {title:<Hint label="对比口径" field="basis"/>,width:142,render:(_,row)=><BillBasis row={row} month={period}/>},
       ...['first','gain','loss','net','current'].map(key=>{
         const render=(_,row)=><>
@@ -120,7 +129,6 @@ function BillDetailTable({ items, loading, month, period }) {
         </>;
         return key==='loss'?sortable(ledgerLabels.loss,key,render):{key,title:<Hint label={ledgerLabels[key]} field={key}/>,width:130,render};
       }),
-      sortable('核减后渠道应付','netPayout',(value,row)=>value==null?'—':moneyCell(value,row),170),
     ]:[
     sortable('域名流水', 'siteGross', (value,row) => moneyCell(value,row)),
     sortable('上游分摊', 'siteUpstream', (value,row) => moneyCell(value,row)),
@@ -133,12 +141,16 @@ function BillDetailTable({ items, loading, month, period }) {
   ];
   return <Card title={<MonthTitle title="域名结算明细" month={month}/>}>
     <Space wrap className="billing-workflow-note">
-      <Select value={mode} style={{minWidth:200}} onChange={v=>{setMode(v);setSort({key:v==='ledger'?'netPayout':'payout',direction:'desc'});resetPage();}}
-        options={[{label:'回退与核减后应付',value:'ledger'},{label:'核减前分成明细',value:'source'}]}/>
-      <Text type="secondary">{mode==='ledger'?'流水与回退为 USD，核减后应付不含跨月调整。':'金额按美元等值排序'}</Text>
+      <Select value={mode} style={{minWidth:200}} onChange={v=>{setMode(v);setSort({key:v==='settlement'?'netPayout':v==='ledger'?'loss':'payout',direction:'desc'});resetPage();}}
+        options={[{label:'分摊后应付',value:'settlement'},{label:'日表快照变动',value:'ledger'},{label:'核减前分成明细',value:'source'}]}/>
+      <Text type="secondary">{mode==='settlement'?'各域名应付按所属账号的付款单净额和分成权重分摊，不含跨月调整。':mode==='ledger'?'快照变动按美元显示。':'金额按美元等值排序'}</Text>
     </Space>
     <div className="billing-filter-panel">
       <div className="billing-filter-fields">
+          <label className="report-filter-field"><span>GAM 账户</span>
+            <Select allowClear showSearch aria-label="GAM 账户" placeholder="全部账号" options={networks} value={network}
+              onChange={value=>{setNetwork(value);resetPage();}}/>
+          </label>
           <label className="report-filter-field"><span>渠道</span>
             <Select aria-label="渠道" allowClear showSearch optionFilterProp="label"
               placeholder="全部渠道" value={channelId} options={channelOptions}
@@ -154,8 +166,8 @@ function BillDetailTable({ items, loading, month, period }) {
                 value={domainQuery} autoSize={{minRows:1, maxRows:3}} maxLength={4096}
                 onChange={event => { setDomainQuery(event.target.value); resetPage(); }}/>
           </label>
-          <Button disabled={channelId === undefined && !domainQuery && domainMatch === 'contains'}
-            onClick={() => { setChannelId(undefined); setDomainQuery(''); setDomainMatch('contains'); resetPage(); }}>重置</Button>
+          <Button disabled={!network && channelId === undefined && !domainQuery && domainMatch === 'contains'}
+            onClick={() => { setNetwork(undefined); setChannelId(undefined); setDomainQuery(''); setDomainMatch('contains'); resetPage(); }}>重置</Button>
       </div>
       {mode==='source' && filtered && !loading && subtotalByCurrency.size > 0 && <Space direction="vertical" size={4}>
         <Text strong>筛选小计</Text>
@@ -177,7 +189,8 @@ function BillDetailTable({ items, loading, month, period }) {
 
 function ChannelBillView({month, setMonth}) {
   const [workflow, setWorkflow] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [failed,setFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
   const sequence=useRef(0);
   const pending = useRef(null);
   const load = async () => {
@@ -186,9 +199,9 @@ function ChannelBillView({month, setMonth}) {
     const controller = new AbortController();
     pending.current = controller;
     const signal = controller.signal;
-    setLoading(true); setWorkflow(null);
+    setLoading(true); setWorkflow(null); setFailed(false);
     try { const result = await request('/api/channel/billing?month=' + month, {signal}); if (id === sequence.current) {setWorkflow(result.workflow || null);} }
-    catch (error) { if (id === sequence.current) message.error('账单读取失败：' + error.message); }
+    catch (error) { if (id === sequence.current) setFailed(true); }
     finally { if (id === sequence.current) setLoading(false); }
   };
   useEffect(() => { void load(); return () => { sequence.current++; pending.current?.abort(); }; }, [month]);
@@ -199,15 +212,16 @@ function ChannelBillView({month, setMonth}) {
     await load();
   };
   const fileUrl = kind => previewApiPath(`/api/channel/billing/${month}/files/${kind}`);
-  const total = workflow?.amount;
+  const total = workflow?.status==='pending_dispatch' ? null : workflow?.amount;
   const readOnly = previewUserId() !== null;
   const billMonthLabel = dayjs(month+'-01').format('YYYY年M月');
   return <Space direction="vertical" size={16} className="page-stack">
     <div className="page-heading"><div><Title level={2}>我的账单</Title><Text type="secondary">账单月份：{billMonthLabel} · 查看已下发的月度账单</Text></div><Space><DatePicker picker="month" value={dayjs(month + '-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={load}>刷新</Button></Space></div>
-    <Card loading={loading}>
-      <Statistic title="月度账单总额" value={total ? `${total.currency} ${amount(total.value)}` : '—'}/>
-      {workflow?.amountUsd != null && <Text type="secondary">下发时汇率折算 USD {usd(workflow.amountUsd)}</Text>}
-    </Card>
+    {failed?<Alert type="error" showIcon message="账单读取失败，请刷新重试"/>:<Card className="channel-payment-card" loading={loading}>
+      <Statistic title="分成后结算金额" value={total ? total.currency+' '+amount(total.value) : workflow?'待下发':'暂无账单'}/>
+      <div><Text type="secondary">数据报告为分成后预估收入。账单按下发时的结算金额显示，已计入适用的月结核减和跨月调整。</Text></div>
+      {total && workflow?.amountUsd != null && <Text type="secondary">下发时汇率折算 USD {usd(workflow.amountUsd)}</Text>}
+    </Card>}
     {workflow && <Card title="账单处理状态" extra={<BillStatus status={workflow.status}/>}>
       <Space wrap>
         {workflow?.status === 'pending_dispatch' && <Text type="secondary">账单已生成，等待运营下发后可查看金额并上传发票。</Text>}
@@ -268,7 +282,7 @@ function CurrentBillingLinks({ refreshKey }) {
   return <Card title={<><span>本月待入账链接</span>{inventory?.month && <Text type="secondary"> · {inventory.month}</Text>}</>}
     extra={inventory && <Text type="secondary">{links.length} / {inventory.items.length}</Text>}>
     <Space direction="vertical" size={12} style={{width:'100%'}}>
-      <Text type="secondary">正式结算金额以 GAM 月结报表为准。</Text>
+      <Text type="secondary">此处列出本月链接，结算以付款单核减和渠道分成结果为准。</Text>
       <Input aria-label="搜索账单链接" placeholder="搜索域名、GAM 账号或渠道" allowClear
         style={{width:'min(360px, 100%)'}} value={keyword}
         onChange={event => { setKeyword(event.target.value); setPage(1); }}/>
@@ -280,7 +294,7 @@ function CurrentBillingLinks({ refreshKey }) {
   </Card>;
 }
 
-function AdminBillView({month, setMonth, refreshLinks}) {
+function AdminBillView({month, setMonth, refreshLinks,linkRefresh}) {
   const [recon,setRecon]=useState(null);
   const reconcilePath='/api/admin/billing/reconciliation?month='+month;
   const [statementBill,setStatementBill]=useState(null);
@@ -288,6 +302,9 @@ function AdminBillView({month, setMonth, refreshLinks}) {
   const [statementForm]=Form.useForm();
   const [bills, setBills] = useState([]);
   const [channelBills, setChannelBills] = useState([]);
+  const [sourceBill,setSourceBill]=useState(null);
+  const [section,setSection]=useState('accounts');
+  const [before,setBefore]=useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const sequence = useRef(0);
@@ -356,15 +373,17 @@ function AdminBillView({month, setMonth, refreshLinks}) {
     finally{setSavingStatement(false);}
   };
   const statementFields=[['gross','付款单收入'],['early','2–9'],['monthly',monthlyLabel]];
+  const missingLabel=recon?.locked?'无付款单记录':'待补录付款单';
   const deductionCell=(row,key)=>{
     const entry=row.paymentStatement;
-    if(!entry)return '待补录付款单';
-    return <><Text strong>{(Number(entry[key])*100/Number(entry.gross)).toFixed(4)}%</Text><br/><Text type="secondary">{row.currency} {amount(entry[key])}</Text></>;
+    if(!entry)return missingLabel;
+    const rate=(Number(entry[key])*100/Number(entry.gross)).toFixed(4)+'%';
+    return <Tooltip title={row.currency+' '+amount(entry[key])+' · '+rate}><strong tabIndex={0} className="bill-inline">{amount(entry[key])} · {rate}</strong></Tooltip>;
   };
 
   const columns = [
     { title:'GAM 账户', render:(_, row)=><Space direction="vertical" size={0}><Text strong>{row.gamAccountName}</Text><Text type="secondary">{row.networkCode}</Text></Space> },
-    { title:'账单来源', render:(_, row)=>row.fxDate ? 'GAM 自动生成' : '历史账单' },
+    { title:'账单来源', render:(_, row)=>row.hasSource ? 'GAM 自动生成' : '历史账单' },
     { title:'账户流水', dataIndex:'gross', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.grossUsd)}</> },
     { title:'上游应结算', dataIndex:'upstream', align:'right', render:(v,r)=><>{r.currency} {amount(v)}<br/>{usd(r.upstreamUsd)}</> },
     { title:'上游结算比例', dataIndex:'upstreamPercent', align:'right', render:v=>`${Number(v||0)}%` },
@@ -419,11 +438,12 @@ function AdminBillView({month, setMonth, refreshLinks}) {
   const details = bills.flatMap(bill => (bill.links || []).map(link => ({
     ...link, billId:bill.id, currency:bill.currency, fxRate:bill.fxRate, fxDate:bill.fxDate,
     gamAccountName:bill.gamAccountName, networkCode:bill.networkCode, settlementDate:bill.settlementDate,
-    siteGross:link.gross, siteUpstream:link.upstream,
+    siteGross:link.gross, siteUpstream:link.upstream, hasStatement:!!bill.paymentStatement,locked:recon?.locked,
     platformProfit:Number(link.upstream) - Number(link.payout),
   })));
-  return <Space direction="vertical" size={16} className="page-stack billing-center">
-    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按 GAM 月度收入自动生成账单</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); refreshLinks(); }}>刷新</Button></Space></div>
+  return <Space direction="vertical" size={10} className="page-stack billing-center">
+    <div className="page-heading"><div><Title level={2}>账单中心</Title><Text type="secondary">按账号核对月报和付款单，再按渠道分成结算</Text></div><Space><DatePicker picker="month" value={dayjs(month+'-01')} onChange={value=>value&&setMonth(value.format('YYYY-MM'))} allowClear={false}/><Button icon={<ReloadOutlined/>} loading={loading} onClick={() => { load(); refreshLinks(); }}>刷新</Button></Space></div>
+    {recon?.locked && bills.some(b=>!b.paymentStatement) && <Alert type="warning" showIcon message="历史账期已锁定，缺少付款单。保留已下发金额，不推算核减。"/>}
     {loadError ? <Alert showIcon type="error" message="账单读取失败，请刷新重试"/>:
       <Alert showIcon type={['部分出账','待核对','尚未生成'].includes(status)?'warning':'info'}
         message={<><strong>当前状态 · {status}</strong> {waiting[status]}</>}/>}
@@ -432,46 +452,74 @@ function AdminBillView({month, setMonth, refreshLinks}) {
         <Card key={title}><Statistic title={title} value={value??status} formatter={()=>value==null?<span className="ledger-status">{complete||recon?.locked?'待核对':status}</span>:<USD value={value}/>}/></Card>)}
       <Card><Statistic title="GAM 账户账单数" value={bills.length} formatter={()=>bills.length||<span className="ledger-status">{status}</span>}/></Card>
     </div>
-    {recon&&<AccountLedger data={recon} month={billMonthLabel} period={month} bills={bills} loadError={loadError}/>}
-    <Card title={<MonthTitle title="付款单核减对账" month={billMonthLabel}/>}>
-      <Text type="secondary" className="billing-workflow-note">2–9 日核减仅供参考，结算只扣当月核减额</Text>
+    <div className="billing-sections">
+      <Segmented aria-label="账单分类" value={section} onChange={setSection} options={[
+        {label:'账号对账',value:'accounts'}, {label:'域名明细',value:'domains'},
+        {label:'渠道下发',value:'channels'}, {label:'快照与调账',value:'ledger'}, {label:'本月链接',value:'links'},
+      ]}/>
+      <span className="bill-progress"><span>已录付款单</span> <b>{bills.filter(b=>b.paymentStatement).length} / {bills.length}</b></span>
+    </div>
+    {section==='links' && <CurrentBillingLinks refreshKey={linkRefresh}/>}
+    {section==='accounts' && !bills.length && recon && <AccountLedger data={recon} month={billMonthLabel} period={month} bills={bills} loadError={loadError}/>}
+    {section==='accounts' && bills.length>0 && <>
+    <Card className="bill-payment-card" title={<MonthTitle title="付款单核减对账" month={billMonthLabel}/>}>
+      <Text type="secondary" className="billing-workflow-note">付款单由运营按账号和账期录入。2–9 日核减仅供参考，结算只扣整月核减一次。</Text>
       <Table className="bill-table" rowKey="id" dataSource={bills} pagination={false} columns={[
-        {title:'GAM 账户',dataIndex:'networkCode'},
-        {title:'付款单收入',align:'right',render:(_,r)=>r.paymentStatement?r.currency+' '+amount(r.paymentStatement.gross):'待补录付款单'},
-        {title:'账户流水',align:'right',render:(_,r)=><>{r.currency} {amount(r.gross)}<br/><Text type="secondary">日表回退 </Text>{rollbackCell(r.ledger)}</>},
-        {title:'付款单收入减账户流水',align:'right',render:(_,r)=>r.paymentStatement?r.currency+' '+amount(Number(r.paymentStatement.gross)-Number(r.gross)):'待补录付款单'},
-        {title:<><span>核减比例</span> · 2–9</>,align:'right',render:(_,r)=>deductionCell(r,'early')},
-        {title:<><span>核减比例</span> · {monthlyLabel}</>,align:'right',render:(_,r)=>deductionCell(r,'monthly')},
-        {title:'操作',width:90,render:(_,r)=>recon?.locked?<Tag color="blue">已关账</Tag>:<Button disabled={loading||loadError} size="small" onClick={()=>{statementForm.resetFields();statementForm.setFieldsValue(r.paymentStatement||{});setStatementBill(r);}}>录入核减</Button>}
+        {title:'GAM 账户 · 币种',dataIndex:'networkCode',width:138,render:(v,row)=><Tooltip title={row.gamAccountName}><strong>{v} · {row.currency}</strong></Tooltip>},
+        {title:'付款单收入',align:'right',render:(_,r)=>r.paymentStatement?amount(r.paymentStatement.gross):missingLabel},
+        {title:'账单流水',align:'right',render:(_,r)=>amount(r.gross)},
+        {title:'月报快照',width:98,render:(_,r)=>r.hasSource?<Button type="link" size="small" onClick={()=>setSourceBill(r)}>查看月报域名</Button>:<Text type="secondary">无月报快照</Text>},
+        {title:'付款单减账单',align:'right',render:(_,r)=>r.paymentStatement?amount(Number(r.paymentStatement.gross)-Number(r.gross)):missingLabel},
+        {title:<><span>核减额及比例</span> · 2–9</>,width:165,align:'right',render:(_,r)=>deductionCell(r,'early')},
+        {title:<><span>核减额及比例</span> · {monthlyLabel}</>,width:180,align:'right',render:(_,r)=>deductionCell(r,'monthly')},
+        {title:'付款单净收入',align:'right',render:(_,r)=>r.paymentStatement?amount(Number(r.paymentStatement.gross)-Number(r.paymentStatement.monthly)):missingLabel},
+        {title:'操作',width:90,render:(_,r)=>recon?.locked?<Tag color="blue">已关账</Tag>:<Button type={r.paymentStatement?'default':'primary'} disabled={loading||loadError} size="small" onClick={()=>{statementForm.resetFields();statementForm.setFieldsValue(r.paymentStatement||{});setStatementBill(r);}}>{r.paymentStatement?'编辑核减':'录入核减'}</Button>}
       ]}/>
     </Card>
-    <Card title={<MonthTitle title="核减后结算" month={billMonthLabel}/>}>
+    <Card title={<MonthTitle title={before?'核减前分成明细':'核减后结算'} month={billMonthLabel}/>}
+      extra={<Button size="small" onClick={()=>setBefore(v=>!v)}>{before?'查看核减后':'查看核减前'}</Button>}>
+      {before?<Table className="bill-table" rowKey="id" loading={loading} dataSource={bills} columns={columns} pagination={false}/>:<>
       <Text type="secondary" className="billing-workflow-note">按付款单净收入和回退后的分成权重计算。跨月调整单独列示，已计入顶部汇总和下发总额。</Text>
       <Table className="bill-table" rowKey="id" dataSource={bills} pagination={false} columns={[
-        {title:'GAM 账户',dataIndex:'networkCode'},
-        {title:'付款单净收入',align:'right',render:(_,r)=>r.paymentStatement?r.currency+' '+amount(Number(r.paymentStatement.gross)-Number(r.paymentStatement.monthly)):'待补录付款单'},
+        {title:'GAM 账户',dataIndex:'networkCode',width:132,render:(v,row)=><Tooltip title={row.gamAccountName}><strong>{v}</strong></Tooltip>},
+        {title:'付款单净收入',align:'right',render:(_,r)=>r.paymentStatement?r.currency+' '+amount(Number(r.paymentStatement.gross)-Number(r.paymentStatement.monthly)):missingLabel},
         ...[['核减后上游结算','upstream'],['核减后平台留存','retained'],['核减后渠道结算','channel']].map(([title,key])=>({
-          title,key,align:'right',render:(_,row)=>row.afterDeduction ? <Text strong>{row.currency} {amount(row.afterDeduction[key])}</Text> : row.paymentStatement?'待核对':'待补录付款单'
+          title,key,align:'right',render:(_,row)=>row.afterDeduction ? <Text strong>{row.currency} {amount(row.afterDeduction[key])}</Text> : row.paymentStatement?'待核对':missingLabel
         }))
       ]}/>
+      </>}
     </Card>
-    <Modal open={Boolean(statementBill)} title={<><span>录入核减</span> · {statementBill?.networkCode} · {month}</>}
-      okText="保存" cancelText="取消" confirmLoading={savingStatement} onCancel={()=>setStatementBill(null)} onOk={()=>statementForm.submit()}>
-      <Form layout="vertical" form={statementForm} onFinish={saveStatement} preserve={false}>
-        {statementFields.map(([key,label])=><Form.Item key={key} name={key} label={<><span>{key==='gross'?label:'核减金额'}</span> {key!=='gross'&&label} ({statementBill?.currency})</>}
-          rules={[{required:true},{pattern:/^\d{1,12}(\.\d{1,2})?$/},{validator:(_,value)=>key==='gross'&&Number(value)===0?Promise.reject(new Error('收入须大于零')):Promise.resolve()}]}>
-          <Input inputMode="decimal"/></Form.Item>)}
-      </Form>
-    </Modal>
-    {(!loadError || channelBills.length > 0) && <Card title={<Space size={10}><span>渠道账单处理</span><Text type="secondary">{billMonthLabel}</Text></Space>}>
+    </>}
+    {section==='domains' && (
+    <BillDetailTable period={month} items={details} loading={loading} month={billMonthLabel}/>
+    )}
+    {section==='channels' && (
+    <Card title={<Space size={10}><span>渠道账单处理</span><Text type="secondary">{billMonthLabel}</Text></Space>}>
       <Text type="secondary" className="billing-workflow-note">渠道下发金额按付款单扣除当月核减后，先计算上游结算，再按渠道分成比例计算。</Text>
       <Table className="bill-table" rowKey={row=>`${row.channelId}:${row.month}`} loading={loading} dataSource={channelBills} columns={workflowColumns}
         pagination={{pageSize:20,showSizeChanger:true}} locale={{emptyText:<Empty description="该月份暂无可下发账单"/>}}/>
-    </Card>}
-    <BillDetailTable period={month} items={details} loading={loading} month={billMonthLabel}/>
+    </Card>
+    )}
+    {section==='ledger' && <>
+    {recon&&<AccountLedger data={recon} month={billMonthLabel} period={month} bills={bills} loadError={loadError}/>}
     {recon&&!loadError&&<ReconciliationControls data={recon} details={details} month={month} label={billMonthLabel} complete={complete&&!loading}
       submit={async values=>{await request(reconcilePath,{method:'POST',body:JSON.stringify(values)});await load();}}/>}
-    <Card title={<MonthTitle title="GAM 账户结算汇总" month={billMonthLabel}/>}><Text className="billing-workflow-note" type="secondary">核减前分成明细</Text><Table className="bill-table" rowKey="id" loading={loading} dataSource={bills} columns={columns} pagination={{pageSize:20,showSizeChanger:true}} locale={{emptyText:<Empty description="该月份暂无已生成账单"/>}}/></Card>
+    </>}
+    {sourceBill && <BillSource key={sourceBill.id} bill={sourceBill} close={()=>setSourceBill(null)}/>}
+    <Modal open={Boolean(statementBill)} title={<><span>录入核减</span> · {statementBill?.networkCode} · {month}</>}
+      okText="保存" cancelText="取消" confirmLoading={savingStatement} onCancel={()=>setStatementBill(null)} onOk={()=>statementForm.submit()}>
+      <p>请按付款单原币录入，核减额填正数。确认没有核减时填 0，未出账请暂缓录入。</p>
+      <Form layout="vertical" form={statementForm} onFinish={saveStatement} preserve={false}>
+        {statementFields.map(([key,label])=><Form.Item key={key} name={key} label={<><span>{key==='gross'?label:'核减金额'}</span> {key!=='gross'&&label} ({statementBill?.currency})</>}
+          dependencies={key==='monthly'?['gross']:[]}
+          rules={[{required:true},{pattern:/^\d{1,12}(\.\d{1,2})?$/},{validator:(_,value)=>{
+            if(key==='gross' && Number(value)===0)return Promise.reject(new Error('收入须大于零'));
+            if(key==='monthly' && Number(value)>Number(statementForm.getFieldValue('gross')))return Promise.reject(new Error('整月核减不能超过付款单收入'));
+            return Promise.resolve();
+          }}]}>
+          <Input inputMode="decimal"/></Form.Item>)}
+      </Form>
+    </Modal>
     </>}
     {loading && bills.length === 0 && channelBills.length === 0 && <Card loading/>}
   </Space>;
@@ -481,8 +529,5 @@ export default function BillingCenter({publisher=false}) {
   const [month, setMonth] = useState(previousMonth);
   const [linkRefresh, setLinkRefresh] = useState(0);
   if (publisher) return <ChannelBillView key={month} month={month} setMonth={setMonth}/>;
-  return <>
-    <AdminBillView key={month} month={month} setMonth={setMonth} refreshLinks={() => setLinkRefresh(value => value + 1)}/>
-    <div style={{marginTop:16}}><CurrentBillingLinks refreshKey={linkRefresh}/></div>
-  </>;
+  return <AdminBillView key={month} month={month} setMonth={setMonth} linkRefresh={linkRefresh} refreshLinks={() => setLinkRefresh(value => value + 1)}/>;
 }

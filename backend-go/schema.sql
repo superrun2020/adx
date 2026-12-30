@@ -425,6 +425,7 @@ CREATE TABLE IF NOT EXISTS revenue_raw_snapshots (
  FOREIGN KEY(pull_batch_id) REFERENCES revenue_pull_batches(id)
 );
 
+CREATE INDEX IF NOT EXISTS idx_snap_reconcile_day ON revenue_raw_snapshots(stat_date,site_domain,channel_id,source_kind,pull_date,account_id,pull_batch_id);
 CREATE TABLE IF NOT EXISTS revenue_period_locks (
  original_month CHAR(7) PRIMARY KEY,
  locked_by VARCHAR(320) NOT NULL,

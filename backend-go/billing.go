@@ -52,6 +52,7 @@ type billLink struct {
 }
 
 type monthlyBill struct {
+	HasSource         bool              `json:"hasSource"`
 	Ledger            *ledgerAmounts    `json:"ledger,omitempty"`
 	AfterDeduction    *afterDeduction   `json:"afterDeduction,omitempty"`
 	PaymentStatement  *paymentStatement `json:"paymentStatement,omitempty"`
@@ -243,7 +244,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		}
 		var published any
 		if workflow != nil {
-			if workflow.Amount == nil {
+			if workflow.Status == billPendingDispatch || workflow.Amount == nil {
 				published = map[string]any{"status": workflow.Status, "month": workflow.Month}
 			} else {
 				published = map[string]any{"status": workflow.Status, "month": workflow.Month, "amount": workflow.Amount, "amountUsd": workflow.AmountUSD, "invoiceFileName": workflow.InvoiceFileName, "proofFileName": workflow.ProofFileName, "paidAt": workflow.PaidAt, "dispatchedAt": workflow.DispatchedAt, "invoiceUploadedAt": workflow.InvoiceUploaded, "proofUploadedAt": workflow.ProofUploaded}
@@ -262,7 +263,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT "+billSelect+" FROM adx_monthly_bills WHERE bill_month=? ORDER BY network_code", month)
+	rows, err := tx.QueryContext(ctx, "SELECT "+billSelect+",EXISTS(SELECT 1 FROM adx_bill_source_snapshots s WHERE s.bill_id=b.id) FROM adx_monthly_bills b WHERE bill_month=? ORDER BY network_code", month)
 	if err != nil {
 		a.billingError(w, err)
 		return
@@ -271,7 +272,7 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item monthlyBill
 		if err = rows.Scan(&item.ID, &item.Month, &item.GAMAccountID, &item.NetworkCode, &item.GAMAccountName, &item.SettlementAccount,
-			&item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate, &item.Gross, &item.Upstream, &item.UpstreamPercent, &item.Revision); err != nil {
+			&item.Currency, &item.SettlementDate, &item.FXRate, &item.FXDate, &item.Gross, &item.Upstream, &item.UpstreamPercent, &item.Revision, &item.HasSource); err != nil {
 			rows.Close()
 			a.billingError(w, err)
 			return
@@ -312,6 +313,10 @@ func (a *app) listMonthlyBills(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i := range items {
+		if !items[i].FXRate.IsPositive() {
+			a.billingError(w, errors.New("invalid_bill_fx_rate"))
+			return
+		}
 		items[i].convertTotals()
 		if err = readBillLedger(ctx, tx, &items[i]); err != nil {
 			a.billingError(w, err)

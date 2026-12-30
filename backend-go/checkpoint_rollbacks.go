@@ -15,9 +15,9 @@ func checkpointRollbacksSQL(where []string, channel bool) string {
 	value, latest := "d.amount", "n.amount"
 	identity := "k.accountName,k.networkCode,k.channelName,k.soap_account_id,k.channel_id,b.id baselineId,l.id latestId,"
 	if channel {
-		// Use one payout ratio for all observations of a given data day. A rate
-		// edit must not appear as a GAM rollback. Match linkReportSQL at zero.
-		value = "CASE WHEN n.amount=0 THEN d.payout ELSE ROUND(d.amount*n.payout/n.amount,9) END"
+		// Match the stored payout used by reports. The raw decline condition
+		// below still prevents a rate-only edit from creating a GAM alert.
+		value = "d.payout"
 		identity = ""
 		latest = "n.payout"
 	}

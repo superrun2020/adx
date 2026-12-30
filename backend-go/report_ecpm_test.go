@@ -87,6 +87,9 @@ func TestAdjustedEcpmAndLedgerOrdering(t *testing.T) {
 	if len(rows) != 4 || rows[0]["url"] != "a.test" || rows[0]["ecpm"] != 15.0 || rows[0]["adjustedEcpm"] != 10.0 || rows[1]["adjustedEcpm"] != 3.2 || rows[2]["adjustedEcpm"] != nil || rows[3]["adjustedEcpm"] != nil {
 		t.Fatal(rows)
 	}
+	if rows[0]["allocationStatus"] != "allocated" || rows[1]["dataStatus"] != "有回退" || rows[2]["allocationStatus"] != "partial" || rows[3]["allocationStatus"] != "no_impressions" {
+		t.Fatal(rows)
+	}
 	for _, order := range []struct{ key, dir, want string }{
 		{"adjustedEcpm", "asc", "b.test"}, {"firstRevenue", "desc", "a.test"}, {"firstRevenue", "asc", "c.test"},
 		{"rollbackRevenue", "desc", "b.test"}, {"dataStatus", "desc", "b.test"},

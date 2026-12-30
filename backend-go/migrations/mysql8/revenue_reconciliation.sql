@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS revenue_raw_snapshots (
  UNIQUE(pull_batch_id,stat_date,site_domain,account_digest,channel_id,source_kind),
  KEY idx_snap_link(account_id(100),site_domain(100),stat_date,id),
  KEY idx_snap_channel(channel_id,stat_date),
+ KEY idx_snap_reconcile_day (stat_date,site_domain(80),channel_id,source_kind,pull_date,account_id(64),pull_batch_id),
  FOREIGN KEY(pull_batch_id) REFERENCES revenue_pull_batches(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 

@@ -46,7 +46,7 @@ func channelRuleShareSQL(alias string) string {
 		"(SELECT r.share_percent FROM channel_domain_share_rules r JOIN upstream_accounts u ON u.id=r.upstream_account_id WHERE r.channel_id=" + alias + ".channel_id AND u.account_key=" + alias + ".account" + noCaseSQL + " AND (r.domain='' OR r.domain=" + domain + noCaseSQL + ") AND r.effective_from<=" + alias + ".report_date ORDER BY CASE WHEN r.domain='' THEN 1 ELSE 0 END,r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='ad_unit' AND r.scope_value=" + alias + ".ad_unit" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
 		"(SELECT r.share_percent FROM channel_share_rules r WHERE r.channel_id=" + alias + ".channel_id AND r.scope_type='account' AND r.scope_value=" + alias + ".account" + noCaseSQL + " AND r.effective_from<=" + alias + ".report_date ORDER BY r.effective_from DESC,r.id DESC LIMIT 1)," +
-		effectiveShareSQL(alias) + ",0)"
+		effectiveShareSQL(alias) + "," + configuredChannelShareSQL(alias+".channel_id") + ")"
 	owner := factSettlementOwnerSQL(alias)
 	// Sync-only owners have no share history. Their gross revenue still belongs in the dashboard.
 	return "CASE WHEN " + owner + "=0 THEN 0 ELSE " + strings.ReplaceAll(rules, alias+".channel_id", owner) + " END"

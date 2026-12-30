@@ -6,7 +6,7 @@ import {formatUSD} from './ledgerAmounts.js';
 import {monitorTime} from './monitorTime.js';
 import './ledgerCells.css';
 
-export const ledgerLabels={first:'期初快照流水',gain:'回升/补录金额',loss:'扣减金额（回退）',net:'较期初净变动',current:'当前最新流水',gap:'预估与账单差额'};
+export const ledgerLabels={first:'期初快照流水',gain:'回升/补录金额',loss:'快照回退',net:'较期初净变动',current:'当前最新流水',gap:'预估与账单差额'};
 const hints={
   first:'每个数据日、账号、域名和渠道首次留存的预估金额之和。',
   gain:'只加总高于期初快照的可比明细，包含回升和补录。',

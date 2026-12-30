@@ -1,5 +1,5 @@
 import {Hint,USD,ageLabel,clockText,originText,ledgerLabels} from './LedgerCells.jsx';
-import {movement,ledgerTotal} from './ledgerAmounts.js';
+import {movement,ledgerTotal,formatUSD} from './ledgerAmounts.js';
 import {finiteValue} from './formatAmounts.js';
 import {sessionJson,records} from './sessionFetch.js';
 import React, {useEffect,useState} from 'react';
@@ -20,9 +20,11 @@ export function rollbackCell(ledger) {
 function SnapshotDrawer({target,month,close}) {
   const [page,setPage]=useState(1);
   const [result,setResult]=useState(null);
+  const [date,setDate]=useState(null);
   useEffect(()=>{
     const controller=new AbortController();
     const params=new URLSearchParams({month,snapshotNetwork:target.networkCode,page});
+    if(date)params.set('statDate',date.format('YYYY-MM-DD'));
     if(target.domain) { params.set('domain',target.domain);params.set('channelId',target.channelId); }
     else params.set('account',target.account);
     setResult(null);
@@ -30,23 +32,34 @@ function SnapshotDrawer({target,month,close}) {
       .then(data=>{if(!controller.signal.aborted)setResult({rows:records(data.items),total:data.total});})
       .catch(()=>{if(!controller.signal.aborted)setResult({error:true});});
     return ()=>controller.abort();
-  },[page,target,month]);
-  const stamp=(day,time,id,origin)=><>
+  },[page,target,month,date]);
+  const stamp=(day,time,id,origin,amount)=><>
+    <div>{formatUSD(amount,false,true)}</div>
     <strong>{ageLabel(day)}</strong> · {originText(origin)}
     <div>{clockText(time)}</div><span className="ledger-sub">批次 #{id}</span>
   </>;
-  return <Drawer open onClose={close} width={920} title={'快照记录 · '+month+' · '+target.networkCode}>
-    <p>抓取时间为北京时间，T 按账号当地数据日计算。已关账月份只对比至锁定批次。</p>
+  return <Drawer open onClose={close} width="min(1320px, 96vw)" title={'快照记录 · '+month+' · '+target.networkCode}>
+    <Space wrap style={{marginBottom:14}}>
+      <DatePicker placeholder="筛选数据日" value={date} defaultPickerValue={dayjs(month+'-01')}
+        disabledDate={d=>d.format('YYYY-MM')!==month} onChange={day=>{setDate(day);setPage(1);}}/>
+      <Text type="secondary">各节点取账号当地当天最后一次成功快照，缺失留空。较 T+1 仅比较有效快照，关账后观测不改原账。</Text>
+    </Space>
     {result?.error?<Alert type="error" message="快照读取失败，请重新打开"/>:
-      <Table rowKey={r=>[r.statDate,r.domain,r.batchId,r.currentBatchId,r.channel].join(':')}
+      <Table rowKey="rowId" className="bill-table bill-checkpoints"
         size="small" loading={!result} dataSource={result?.rows||[]}
         pagination={{current:page,pageSize:40,showSizeChanger:false,total:result?.total||0,onChange:setPage}}
         columns={[
-          {title:'数据日',dataIndex:'statDate',width:106},
-          {title:'域名 / 渠道',render:(_,r)=><>{r.domain}<span className="ledger-sub">{r.channel||'待分配'}</span></>},
-          {title:'期初快照',width:190,render:(_,r)=>stamp(r.firstDay,r.pulledAt,r.batchId,r.origin)},
-          {title:'有效快照',width:190,render:(_,r)=>stamp(r.currentDay,r.currentAt,r.currentBatchId,r.currentOrigin)},
-          {title:'期初 → 当前',width:128,render:(_,r)=><><USD value={r.firstAmount}/><div>→ <USD value={r.currentAmount}/></div></>}
+          {title:'数据日',dataIndex:'statDate',width:108},
+          {title:'域名',dataIndex:'domain',width:200,render:value=><Text ellipsis={{tooltip:true}} className="bill-inline">{value||'未识别域名'}</Text>},
+          {title:'渠道',dataIndex:'channel',width:92,render:value=><Text ellipsis={{tooltip:true}} className="bill-inline">{value||'待分配'}</Text>},
+          {title:'首次留存',width:100,render:(_,r)=><Tooltip title={stamp(r.firstDay,r.pulledAt,r.batchId,r.origin,r.firstAmount)}>
+            <span tabIndex={0} className="bill-inline">{formatUSD(r.firstAmount)}</span></Tooltip>},
+          ...[1,3,7,15,30].map(day=>({title:'T+'+day,dataIndex:'day'+day,width:90,render:precise})),
+          {title:'有效流水',width:105,render:(_,r)=><Tooltip title={stamp(r.currentDay,r.currentAt,r.currentBatchId,r.currentOrigin,r.currentAmount)}>
+            <strong tabIndex={0} className="bill-inline">{formatUSD(r.currentAmount)}</strong></Tooltip>},
+          {title:'较 T+1',width:104,render:(_,r)=><USD signed value={r.changeFromDay1} empty={r.day1==null?'缺少基准':'待复查'}/>},
+          {title:'最近观测',width:104,render:(_,r)=><Tooltip title={r.observedDate?.slice(0,10)+' · '+formatUSD(r.observedAmount,false,true)}>
+            <span tabIndex={0} className="bill-inline">{formatUSD(r.observedAmount)}</span></Tooltip>},
         ]}/>}
   </Drawer>;
 }
@@ -57,7 +70,7 @@ export function BillBasis({row,month}) {
   if(!ledger.days)return <span className="ledger-empty">暂无快照</span>;
   return <>
     <Tooltip title="查看快照记录"><button className="baseline-link" type="button" onClick={()=>setOpen(true)}>
-      {ageLabel(ledger.firstDayMin,ledger.firstDayMax)}
+      <span>查看快照</span> · {ageLabel(ledger.firstDayMin,ledger.firstDayMax)}
     </button></Tooltip>
     <span className="ledger-sub">{originText(ledger.baselineOrigins)}</span>
     {open && <SnapshotDrawer target={row} month={month} close={()=>setOpen(false)}/>}
@@ -121,7 +134,7 @@ export function AccountLedger({data,month,period,bills,loadError}) {
         {Number(r.baselineOnly)>0 && <span className="ledger-sub">{Number(r.days)===Number(r.baselineOnly)?'仅有基准':'部分可比'}</span>}
       </>}
     ]}/>
-    <p className="ledger-note">本表用于监控 GAM 日表预估波动。最终分成以正式账单及付款记录为准。</p>
+    <p className="ledger-note">此表对比首次留存和有效流水。点击“查看快照”按数据日核对 T+1、T+3、T+7、T+15 和 T+30。月结核减以付款单为准。</p>
     {rules && <Rules close={()=>setRules(false)}/>}
   </Card>;
 }

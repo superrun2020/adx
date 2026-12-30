@@ -31,8 +31,53 @@ var reportMetrics = map[string]bool{
 
 // Only apply the account's full-month statement deduction. Revenue already
 // reflects daily revisions. Never project a partial statement onto a mixed group.
-func adjustedRevenueSQL(revenue, impressions string) string {
-	return ",CASE WHEN MAX(CASE WHEN ps.gross IS NULL AND ((" + revenue + ")<>0 OR (" + impressions + ")<>0) THEN 1 ELSE 0 END)=0 THEN SUM((" + revenue + ")*(ps.gross-ps.monthly_deduction)*1.0000000000/NULLIF(ps.gross,0)) END adjustedRevenue"
+func adjustedRevenueSQL(revenue, impressions, gam string) string {
+	active := "((" + revenue + ")<>0 OR (" + impressions + ")<>0)"
+	return ",MAX(CASE WHEN " + gam + " THEN 1 ELSE 0 END) hasGam" +
+		",MAX(CASE WHEN " + gam + " THEN 0 ELSE 1 END) hasImport" +
+		",MAX(CASE WHEN ps.gross IS NOT NULL AND " + active + " THEN 1 ELSE 0 END) hasStatement" +
+		",CASE WHEN MAX(CASE WHEN ps.gross IS NULL AND " + active + " THEN 1 ELSE 0 END)=0 THEN SUM((" + revenue + ")*(ps.gross-ps.monthly_deduction)*1.0000000000/NULLIF(ps.gross,0)) END adjustedRevenue"
+}
+
+// A payment statement covers a network and month, never an individual site.
+func reportBasis(row map[string]any, impressions float64, admin bool) {
+	gam, imported := numberValue(row["hasGam"]) > 0, numberValue(row["hasImport"]) > 0
+	switch {
+	case gam && imported:
+		row["dataSource"] = "mixed"
+	case gam:
+		row["dataSource"] = "gam"
+	default:
+		row["dataSource"] = "import"
+	}
+	row["incomeBasis"] = "channel_share"
+	if admin {
+		row["incomeBasis"] = "reported"
+	}
+	row["adjustedEcpm"] = nil
+	switch {
+	case impressions <= 0:
+		row["allocationStatus"] = "no_impressions"
+	case row["adjustedRevenue"] != nil:
+		row["adjustedEcpm"] = numberValue(row["adjustedRevenue"]) * 1000 / impressions
+		row["allocationStatus"] = "allocated"
+	case numberValue(row["hasStatement"]) > 0:
+		row["allocationStatus"] = "partial"
+	case !gam:
+		row["allocationStatus"] = "unmatched"
+	default:
+		row["allocationStatus"] = "missing"
+	}
+	for _, key := range []string{"hasGam", "hasImport", "hasStatement", "adjustedRevenue"} {
+		delete(row, key)
+	}
+}
+
+func reportRatio(numerator, denominator float64) any {
+	if denominator <= 0 {
+		return nil
+	}
+	return numerator / denominator
 }
 
 func selectedKeys(raw string, defaults string, allowed map[string]bool) []string {
@@ -124,6 +169,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	u := currentUser(r)
 	isAdmin := u.Role == "admin"
+	if !isAdmin && (u.Role != "channel" || !u.ChannelID.Valid || u.ChannelID.Int64 < 1 || (q.Has("channelId") && q.Get("channelId") != strconv.FormatInt(u.ChannelID.Int64, 10))) {
+		writeError(w, 403, "channel_scope_forbidden")
+		return
+	}
 	for _, key := range dimensions {
 		if !isAdmin && (key == "channel" || key == "advertiser" || key == "bd" || key == "adUnitId") {
 			writeError(w, 403, "report_dimension_forbidden")
@@ -299,10 +348,10 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		"requests": "requests", "matchedRequests": "matchedRequests", "impressions": "impressions", "clicks": "clicks",
 		"revenue": visible, "upstreamRevenue": "upstreamRevenue", "channelRevenue": "channelRevenue",
 		"grossProfit": "upstreamRevenue-channelRevenue", "upstreamSharePercent": "upstreamSharePercent", "channelSharePercent": "channelSharePercent",
-		"matchRate":      "CASE WHEN requests=0 THEN 0 ELSE matchedRequests*100.0/requests END",
-		"impressionRate": "CASE WHEN matchedRequests=0 THEN 0 ELSE impressions*100.0/matchedRequests END",
-		"clickRate":      "CASE WHEN impressions=0 THEN 0 ELSE clicks*100.0/impressions END",
-		"ecpm":           "CASE WHEN impressions=0 THEN 0 ELSE " + visible + "*1000.0/impressions END",
+		"matchRate":      "matchedRequests*100.0/NULLIF(requests,0)",
+		"impressionRate": "impressions*100.0/NULLIF(matchedRequests,0)",
+		"clickRate":      "clicks*100.0/NULLIF(impressions,0)",
+		"ecpm":           visible + "*1000.0/NULLIF(impressions,0)",
 		"adjustedEcpm":   "adjustedRevenue*1000.0/NULLIF(impressions,0)",
 	}
 	metricWhere := make([]string, 0)
@@ -360,14 +409,14 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 	}
 	grouped := "WITH grouped AS (SELECT " + strings.Join(selects, ",") + ",MAX(rf.report_date) sortDate," +
 		"SUM(rf.requests) requests,SUM(rf.matched_requests) matchedRequests,SUM(rf.impressions) impressions,SUM(rf.clicks) clicks," +
-		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + adjustedRevenueSQL(visibleRevenue, "rf.impressions") + " " +
+		"ROUND(SUM(" + channelRevenueExpression + "),6) channelRevenue" + adminAggregates + summaryAggregate + adjustedRevenueSQL(visibleRevenue, "rf.impressions", "rf.source_file LIKE 'gam-rest:%'") + " " +
 		"FROM " + source + channelJoin + statementJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id " +
 		"WHERE " + strings.Join(where, " AND ") + " GROUP BY " + strings.Join(groups, ",") + ") "
 	if ledger {
 		source = ledgerReportSource(source)
 		sourceArgs = append([]any{start, end}, append(sourceArgs, start, end)...)
 		from := " FROM " + source + channelJoin + " LEFT JOIN upstream_accounts ua ON ua.account_key=rf.account LEFT JOIN soap_accounts sa ON sa.id=ua.soap_account_id WHERE " + strings.Join(where, " AND ")
-		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary)
+		grouped = linkReportSQL(dimensions, selects, groups, from, channelRevenueExpression, isAdmin, includeSummary, u.ChannelID.Int64)
 	}
 	grouped += "SELECT grouped.*,COUNT(*) OVER() totalRows"
 	if includeSummary {
@@ -387,7 +436,7 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 			expression = expr
 		}
 		order = "(" + expression + ") " + strings.ToUpper(sortDir) + "," + order
-		if sortBy == "firstRevenue" || sortBy == "rollbackRevenue" || sortBy == "adjustedEcpm" || sortBy == "recoveryRevenue" || sortBy == "diffAmount" {
+		if sortBy == "ecpm" || sortBy == "clickRate" || sortBy == "matchRate" || sortBy == "impressionRate" || sortBy == "firstRevenue" || sortBy == "rollbackRevenue" || sortBy == "adjustedEcpm" || sortBy == "recoveryRevenue" || sortBy == "diffAmount" {
 			order = "CASE WHEN (" + expression + ") IS NULL THEN 1 ELSE 0 END," + order
 		}
 	}
@@ -472,15 +521,11 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 		}
 		row["revenue"] = revenue
 		impressions, matched, requests, clicks := numberValue(row["impressions"]), numberValue(row["matchedRequests"]), numberValue(row["requests"]), numberValue(row["clicks"])
-		row["ecpm"] = ratio(revenue*1000, impressions)
-		row["adjustedEcpm"] = nil
-		if row["adjustedRevenue"] != nil && impressions > 0 {
-			row["adjustedEcpm"] = numberValue(row["adjustedRevenue"]) * 1000 / impressions
-		}
-		delete(row, "adjustedRevenue")
-		row["matchRate"] = ratio(matched*100, requests)
-		row["impressionRate"] = ratio(impressions*100, matched)
-		row["clickRate"] = ratio(clicks*100, impressions)
+		row["ecpm"] = reportRatio(revenue*1000, impressions)
+		reportBasis(row, impressions, isAdmin)
+		row["matchRate"] = reportRatio(matched*100, requests)
+		row["impressionRate"] = reportRatio(impressions*100, matched)
+		row["clickRate"] = reportRatio(clicks*100, impressions)
 		if isAdmin {
 			row["grossProfit"] = numberValue(row["upstreamRevenue"]) - numberValue(row["channelRevenue"])
 		} else {
@@ -511,9 +556,18 @@ func (a *app) serveReports(w http.ResponseWriter, r *http.Request, export bool) 
 				columns = append(columns, "recoveryRevenue", "uncomparedAmount")
 			}
 		}
+		headers := slices.Clone(columns)
+		if q.Get("basis") == "1" {
+			columns = append(columns, "dataSource", "incomeBasis")
+			if i := slices.Index(headers, "adjustedEcpm"); i >= 0 {
+				headers[i] = "allocatedEcpm"
+				columns = append(columns, "allocationStatus")
+			}
+			headers = append(headers, columns[len(headers):]...)
+		}
 		var output bytes.Buffer
 		output.Write([]byte{0xef, 0xbb, 0xbf})
-		output.WriteString(strings.Join(columns, ","))
+		output.WriteString(strings.Join(headers, ","))
 		for _, item := range items {
 			output.WriteString("\r\n")
 			for i, key := range columns {
