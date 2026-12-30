@@ -143,3 +143,6 @@
 .settlement-grid .ant-btn{font-size:inherit;padding:0;height:auto}
 .cash-note{color:#586c8a;margin-top:8px;font-size:12px}
 @media(max-width:1500px){.settlement-grid{font-size:11px}.settlement-grid :is(td,th){padding:8px 1px}}
+
+.settlement-tables{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);scroll-margin-top:80px}
+.billing-center .billing-sections .ant-segmented-item-label{padding-inline:24px}
